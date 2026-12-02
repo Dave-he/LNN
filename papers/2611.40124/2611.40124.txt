@@ -1,0 +1,929 @@
+
+
+===== PAGE 1 =====
+LiquidMPPI: Liquid Neural Networks for
+Model-Based Control of Aerial Robots
+Amaras Nazarians Aren Karapetyan Astghik Hakobyan
+Abstract—Sampling-based quadrotor control requires repeated
+dynamics predictions, motivating compact models that balance
+predictive accuracy, computational efficiency, and tracking per-
+formance. We present LiquidMPPI, which embeds liquid neural
+dynamics within model predictive path integral (MPPI) con-
+trol. Training combines structured excitation, MPPI-generated
+trajectories, and controller-in-the-loop data aggregation. We
+compare liquid time-constant (LTC) and closed-form continuous-
+time (CfC) networks with long short-term memory (LSTM)
+networks, neural ordinary differential equation models, and an
+analytical baseline, without deployment-specific retraining. CfC
+achieves the lowest mean aggressive-sine prediction errors across
+three hidden dimensions, while compact CfC and LTC support
+effective software-in-the-loop tracking under a shared controller.
+In hardware demonstrations, an eight-unit CfC predictor tracks
+all five nominal trajectories and achieves approximately 19%
+lower sine-tracking position root-mean-square error than LSTM.
+These results highlight liquid networks as effective compact
+rollout models and the importance of jointly evaluating prediction
+accuracy and closed-loop performance.
+I. INTRODUCTION
+Predictive quadrotor control requires more than accurate
+one-step predictions: a dynamics model must support effective
+control decisions across candidate future maneuvers. Model
+predictive control (MPC) addresses this objective through
+repeated finite-horizon optimization and has enabled agile
+quadrotor flight [1], [2]. Model predictive path integral (MPPI)
+control is a sampling-based MPC method that evaluates control
+sequences without requiring dynamics derivatives [3], [4],
+making it attractive for quadrotor control [5], [6]. Evaluating
+thousands of trajectories per update motivates compact rollout
+models that balance predictive accuracy, computational cost,
+and closed-loop tracking performance.
+Learned dynamics have expanded predictive quadrotor con-
+trol through Gaussian-process corrections [7], neural predic-
+tion models [8], physics-inspired temporal networks [9], and
+real-time neural MPC [10], among other methods. Recurrent
+architectures incorporate temporal information: long short-
+term memory (LSTM) networks [11] have been used to pre-
+dict quadrotor states within MPC for formation control [12].
+Neural ordinary differential equations (NODEs) [13] provide
+This work was supported in part by the Higher Education and Science
+Committee of the RA under Grant 24FP-C017.
+A. Nazarians is with the Center for Scientific Innovation and Education,
+Yerevan, Armenia (amaras_nazarians26@alumni.aua.am). A.
+Karapetyan is with the Center for Scientific Innovation and Educa-
+tion, Yerevan, Armenia and Belimo Automation AG, Z¨urich, Switzerland
+(aren.karapetyan@alumni.ethz.ch). A. Hakobyan is with the
+American University of Armenia and National Polytechnic University of
+Armenia, Yerevan, Armenia (astghik.hakobyan@aua.am).
+Tracking Interval Takeoff / landing
+Fig. 1: Aggressive sine tracking on a physical Crazyflie
+using LiquidMPPI with an eight-unit CfC predictor. Solid and
+dashed paths indicate tracking and takeoff/landing, respec-
+tively. See the accompanying video.
+a continuous-time modeling alternative. KNODE-MPC com-
+bines such learned dynamics with first-principles models for
+quadrotor predictive control [14], with related work enabling
+online adaptation [15].
+Within MPPI, prior work has investigated neural quadro-
+tor dynamics [16], meta-learned adaptation with uncertainty-
+aware planning [17], and transformer-based control-sequence
+initialization [18]. Against this background, we examine a
+focused question: how effectively can compact recurrent ar-
+chitectures predict quadrotor motion and support closed-loop
+tracking within the same MPPI framework?
+Liquid neural networks offer a promising architecture for
+compact rollout modeling. Liquid time-constant (LTC) net-
+works use state- and input-dependent response rates [19],
+whereas closed-form continuous-time (CfC) networks provide
+explicit recurrent updates that avoid numerical integration
+of ordinary differential equations [20]. Related architectures
+have supported compact autonomous policies [21], vision-
+based flight navigation [22], and disturbance learning within
+quadrupedal MPC [23]. Here, we investigate LTC and CfC as
+quadrotor rollout models within MPPI: the networks predict
+motion under candidate control sequences, while the controller
+selects commands according to the tracking objective.
+Evaluating these networks as rollout models requires exam-
+ining both prediction accuracy and closed-loop performance:
+lower prediction error need not yield better control [24].
+Control decisions influence the states and commands encoun-
+tered during execution, while feedback repeatedly updates
+arXiv:2611.40124v1  [cs.RO]  29 Nov 2026
+
+===== PAGE 2 =====
+the predicted plan. Our evaluation therefore examines both
+outcomes under nominal tracking, aggressive maneuvers, and
+deployment beyond the training environment.
+We present LiquidMPPI, a framework that learns the rollout
+dynamics while retaining the MPPI optimization procedure.
+Training combines pseudo-random binary sequence (PRBS)
+excitation, MPPI-generated trajectories, and controller-in-the-
+loop data aggregation, building on iterative collection prin-
+ciples in model-based learning [25]. The predictor learns
+velocity and attitude increments, while position is updated
+using known kinematics. All training data are generated using
+the analytical model. The trained predictors are then evaluated
+without retraining in the analytical environment, CrazySim
+software-in-the-loop (SITL), which couples Gazebo physics
+with Crazyflie firmware [26], and hardware demonstrations
+(Fig. 1).
+Our contributions are threefold:
+1) Liquid rollout models for MPPI. We integrate LTC
+and CfC dynamics predictors through a reduced-state
+representation and controller-in-the-loop data aggrega-
+tion, preserving the standard MPPI control interface and
+optimization procedure.
+2) Joint evaluation of prediction and control. We com-
+pare LTC and CfC with LSTM networks and recurrent
+NODE models across hidden dimensions, alongside an
+analytical baseline. The evaluation emphasizes compact
+predictors and aggressive tracking under a shared MPPI
+configuration.
+3) Hardware deployment without retraining. We demon-
+strate an eight-unit CfC predictor on a physical Crazyflie
+across five nominal trajectories and an aggressive sine
+maneuver, including a tracking comparison with LSTM
+under shared controller settings.
+The remainder of this paper is organized as follows. Sec-
+tion II introduces the problem setup, MPPI formulation, and
+recurrent architectures. Section III presents LiquidMPPI. Sec-
+tion IV reports the experimental evaluation, and Section V
+concludes with future directions.
+II. PRELIMINARIES
+A. Problem Setup
+We consider the Crazyflie quadrotor with a cascaded control
+architecture: an external controller computes desired attitude
+and collective-thrust commands, while an onboard low-level
+controller stabilizes the attitude. We represent the outer-loop
+dynamics using a reduced-order analytical model with transla-
+tional dynamics and a first-order closed-loop attitude response,
+without explicitly modeling individual motors or rotational
+rigid-body dynamics.
+To this end, we define the quadrotor state as x =
+[p⊤, v⊤, η⊤]⊤ ∈ R9, where p = [x, y, z]⊤ and v = [ ˙x, ˙y, ˙z]⊤
+are world-frame position and velocity, and η = [ϕ, θ, ψ]⊤
+contains roll, pitch, and yaw. The control input is u =
+[η⊤ cmd, ∆T ]⊤ ∈ R4, T = mg + ∆T , where ηcmd is the
+commanded attitude, m is the nominal vehicle mass, T is the
+collective thrust and g is gravitational acceleration. The input
+∆T is relative to the nominal level-hover thrust mg.
+Neglecting aerodynamic drag and taking thrust along the
+positive body vertical axis, the translational dynamics are
+˙p = v, ˙v = T m R(η)e3 − ge3,
+where e3 = [0, 0, 1]⊤. The rotation matrix R(η) ∈ SO(3)
+maps body-frame vectors to the world frame, whose vertical
+axis points upward. The closed-loop attitude response is ap-
+proximated by
+˙η = D−1 τ (ηcmd − η),
+where Dτ = diag(τϕ, τθ , τψ ) contains the attitude response
+time constants. Forward-Euler discretization with sampling
+period ∆t yields the analytical transition model Fmath. This
+model generates training transitions, provides the MPPI rollout
+baseline, and serves as the analytical evaluation environment.
+Tracking objective: Given a reference state trajectory {rt}
+and state observations, compute commands ut ∈ U that
+minimize the tracking error and the control effort over a finite
+prediction horizon, where U is the admissible input set. We
+investigate how the rollout model affects prediction accuracy
+and closed-loop tracking, particularly for compact recurrent
+models and aggressive trajectories.
+B. Model Predictive Path Integral Control
+MPPI evaluates sampled control sequences without requir-
+ing dynamics derivatives, allowing analytical and learned
+rollout models to share the same optimization procedure.
+At control step t, the controller maintains a nominal se-
+quence Ut = (ut, . . . , ut+H−1) with prediction horizon H.
+Predicted states satisfy
+ˆxt+i+1 = F (ˆxt+i, ut+i), ˆxt = xt,
+where xt is the measured state and F denotes either the
+analytical model Fmath or a learned predictor Fθ . History
+dependence for recurrent predictors is omitted here for clarity.
+For the predicted trajectory Xt = {ˆxt+1, . . . , ˆxt+H }, the
+tracking objective is
+J (Xt, Ut) =
+H−1∑
+i=0
+[
+∥ˆxt+i+1 − rt,i∥2 Q + ∥ut+i∥2 R
+]
++ ∥ˆxt+H − rt,H ∥2 Qf .
+(1)
+Here, rt,i denotes the stage reference for i = 0, . . . , H − 1,
+and rt,H the terminal reference. We define ∥a∥2 W = a⊤W a;
+Q ⪰ 0, R ≻ 0, and Qf ⪰ 0 weight running tracking error,
+control effort, and terminal error, respectively.
+At each update, MPPI generates N candidate sequences
+V n t = (vn t , . . . , vn t+H−1) by sampling ϵn t+i ∼ N (0, Σ) and
+setting vn t+i = clipU (ut+i + ϵn t+i). Here, Σ ≻ 0 is the
+sampling covariance, and clipping enforces the input bounds.
+Each candidate is propagated through F to obtain X n t . With
+
+===== PAGE 3 =====
+effective perturbations δun t+i = vn t+i − ut+i, the sampling
+score is
+Sn = 1 2 J (X n t , V n t ) + λ
+H−1∑
+i=0
+u⊤ t+iΣ−1δun t+i.
+The normalized weights and updated commands are
+wn = exp[−(Sn − ρ)/λ]∑N
+j=1 exp[−(Sj − ρ)/λ] , u∗ t+i = ut+i +
+N∑
+n=1
+wnδun t+i,
+where ρ = minn Sn improves numerical stability. The temper-
+ature λ > 0 controls sensitivity to rollout cost differences, with
+smaller values favoring lower-cost candidates more strongly.
+Only the first updated command is applied. The sequence
+is then shifted and extended to initialize the next optimization
+from a new state observation. LiquidMPPI retains this proce-
+dure while replacing the analytical rollout model with learned
+liquid dynamics, as detailed in Section III.
+C. Recurrent Dynamics Learning
+We compare two liquid neural network architectures, LTC
+and CfC, with two recurrent baselines, LSTM and a recurrent
+NODE model, within the same MPPI framework. All four
+predict velocity and attitude increments from recent state–
+control history, excluding absolute position from the network
+inputs and outputs. Position is updated using known kinemat-
+ics, yielding a common rollout interface across architectures.
+Let st = [v⊤ t , η⊤ t ]⊤ ∈ R6 denote the reduced state and
+zt = [s⊤ t , u⊤ t ]⊤ ∈ R10 the state–control input. For a history
+of length L, the complete learned transition is
+ˆxt+1 = Fθ (xt, Ht), Ht = (zt−L+1, . . . , zt).
+Here, θ collects the learned parameters, and the final history
+input includes the candidate control ut. The history provides
+temporal context from recent states and commands.
+All architectures process the L inputs sequentially and
+map the final hidden state h(L) ∈ Rnh , where nh is the
+hidden dimension, to a predicted increment through a linear
+readout: ˆ∆st+1 = Wouth(L) + bout, where Wout ∈ R6×nh
+and bout ∈ R6 are the readout weight matrix and bias
+vector, respectively. They are trained jointly with the recurrent
+parameters to predict the target increment ∆st+1 = st+1 − st.
+The full state is reconstructed as
+ˆpt+1 = pt + ∆t vt, ˆst+1 = st + ˆ∆st+1.
+Input and output scaling are omitted from the notation. During
+MPPI rollouts, each candidate starts from the available ob-
+servation history. At subsequent prediction steps, the window
+is shifted and extended using predicted reduced states and
+candidate controls.
+a) Discrete-time recurrent baseline: We use an LSTM as
+the discrete-time recurrent baseline [11]. Its single-step update
+is applied L times:
+(h(j), c(j)) = f LSTM θ (h(j−1), c(j−1), zt−L+j ),
+for j = 1, . . . , L, where h(j), c(j) ∈ Rnh are the hidden
+and cell states. Gates regulate how information is retained
+and modified across the window. The final hidden state h(L)
+supplies the common readout.
+b) Neural ODE baseline: The NODE baseline advances
+its hidden state by integrating a learned vector field [13]:
+dh(ξ)
+dξ = f NODE θ (h(ξ), zt−L+j ),
+where ξ denotes internal integration time and f NODE θ :
+Rnh × R10 → Rnh . During interval j = 1, . . . , L, the
+input is held fixed while the hidden state evolves. The next
+interval uses the next history input and inherits the preceding
+interval’s final hidden state. Our vector field uses an affine
+transformation followed by a hyperbolic tangent and fixed-
+step fourth-order Runge–Kutta integration, requiring multiple
+vector-field evaluations per interval.
+c) Liquid time-constant networks: LTC networks intro-
+duce state- and input-dependent effective time constants [19],
+[27]. A representative formulation is
+dh
+dξ = −[τ −1 + f LTC θ (h, z)] ⊙ h + f LTC θ (h, z) ⊙ A.
+Here, z = zt−L+j during interval j = 1, . . . , L, τ ∈ Rnh >0
+contains the baseline time constants, A ∈ Rnh is a learned
+parameter vector, and f LTC θ is a nonnegative modulation func-
+tion. Products and reciprocals are element-wise. The effective
+time constants (τ −1 + f LTC θ )−1 allow hidden components
+to respond at input- and state-dependent rates. We use a
+conductance-based implementation with a fixed number of
+numerical solver substeps per recurrent interval, carrying the
+hidden state between intervals.
+d) Closed-form continuous-time networks: CfC networks
+use an explicit, time-modulated recurrent update inspired by
+LTC dynamics [20]. For j = 1, . . . , L, the gated variant is
+α(j) = σ ( aθ (h(j−1), zt−L+j )δ + bθ (h(j−1), zt−L+j ) ) ,
+h(j) = (1 − α(j)) ⊙ gθ (h(j−1), zt−L+j )
++ α(j) ⊙ pθ (h(j−1), zt−L+j ),
+where δ is the recurrent interval, aθ , bθ , gθ , pθ are learned
+mappings into Rnh , and σ is the element-wise sigmoid.
+Unlike the NODE and LTC implementations, CfC requires
+no numerical solver substeps.1
+III. LIQUIDMPPI FRAMEWORK
+LiquidMPPI couples dynamics learning with the controller
+that uses its predictions. Its central idea is to train rollout
+models using both initial excitation and tracking data,
+then expand the dataset through learned-model MPPI.
+The pipeline combines data generation, recurrent prediction
+with known position kinematics, and controller-in-the-loop
+data aggregation. Additional transitions capture states and
+commands encountered when the learned predictor guides
+control. Figure 2 summarizes the framework.
+1We use uniformly sampled data and a normalized CfC interval δ = 1,
+distinct from the physical sampling period ∆t.
+
+===== PAGE 4 =====
+Fig. 2: Data collection and controller-in-the-loop training
+pipeline of LiquidMPPI.
+A. Rollout Integration
+The learned transition model Fθ defined in Section II-C
+replaces the analytical model during MPPI prediction. At each
+control update, candidate rollouts share the same observed
+state and recorded past state–control history, but use different
+sampled control sequences.
+Each candidate maintains its own history window, append-
+ing predicted reduced states and candidate commands as the
+horizon advances. Predictions are evaluated in batches, and
+the reconstructed nine-dimensional states are scored using the
+MPPI objective. After the selected command is applied, the
+next optimization starts from a new state observation rather
+than the previous prediction.
+LTC, CfC, LSTM, and NODE share this rollout interface,
+allowing comparisons without changing the state representa-
+tion or command interface.
+B. Data Collection
+The initial dataset combines structured excitation and
+trajectory-tracking data, D(0) = DPRBS ∪DMPPI, generated in
+the analytical environment Fmath. These components provide
+complementary coverage of responses to changing commands
+and transitions encountered during trajectory tracking.
+a) Structured excitation: We use PRBS, a standard exci-
+tation signal in system identification [28], to probe responses
+to changing attitude and thrust commands. Attitude commands
+switch between prescribed levels, while thrust excitation is
+expressed relative to nominal hover. These inputs broaden
+coverage of command variations that may be infrequent during
+nominal tracking.
+b) MPPI tracking data: For selected training references,
+MPPI uses Fmath to select commands u∗ t , which are optionally
+perturbed before execution:
+˜ut = u∗ t + ν t, ν t ∼ N (0, Σaug), (2)
+where Σaug is the collection-noise covariance, distinct from
+the MPPI sampling covariance Σ. The applied command is
+executed in the same environment used for initial data gen-
+eration. Perturbations broaden the sampled transitions without
+introducing additional physical effects.
+Recorded trajectories are converted into history–target pairs
+with target ∆st+1 = st+1 − st. Each input ut in the training
+history Ht is the command actually applied to the environ-
+ment, including any perturbation, rather than necessarily the
+optimizer output u∗ t .
+C. Controller-in-the-Loop Training
+The predictor is trained on history–increment pairs using a
+squared-error objective in normalized target coordinates:
+L(θ; D) = 1 |D| ∑ (H,∆s)∈D ‖‖‖T∆(∆s) − T∆ ( ˆ∆sθ (H) )‖‖‖ 2 2 ,
+where ˆ∆sθ (H) is the predicted increment in physical units
+and T∆ is the target-scaling transformation.
+Initial excitation and tracking data may not cover the states
+and commands encountered when a learned predictor guides
+MPPI. LiquidMPPI therefore periodically embeds the current
+predictor in the controller and collects additional transitions
+under its control decisions.
+At aggregation iteration k, MPPI uses Fθ(k) for prediction,
+while the environment generates the executed transitions:
+u∗ t = MPPI ( Fθ(k) , xt, H− t , {rt,i}H i=0 ) ,
+xt+1 = Fmath(xt, ˜ut),
+where ˜ut is defined in (2) and H− t = (zt−L+1, . . . , zt−1)
+contains the preceding L−1 recorded state–control pairs. Each
+candidate completes its input window by appending the current
+reduced state and candidate command.
+The dataset is expanded as D(k+1) = D(k) ∪ D(k) agg, and
+training continues on the accumulated data. Thus, the learned
+predictor guides control decisions, while the environment
+supplies the supervision.
+After training, the predictor and its scaling transformations
+are frozen; evaluation uses neither online model adaptation nor
+additional data aggregation.
+IV. EXPERIMENTS
+We compare LTC and CfC liquid networks against LSTM
+and recurrent NODE baselines across three hidden dimen-
+sions, evaluating prediction accuracy and closed-loop tracking.
+The evaluation emphasizes compact models and deployment
+beyond the training environment. MPPI with the analytical
+rollout model provides an additional control baseline in the
+simulation comparisons.
+We conduct five complementary evaluations:
+1) Open-loop prediction: autoregressive prediction under
+prescribed controls on nominal and aggressive sinusoidal
+trajectories, complemented by PRBS tests with increas-
+ing command amplitudes.
+
+===== PAGE 5 =====
+2) Analytical-environment tracking: closed-loop evalua-
+tion of learned rollout models in the analytical environ-
+ment.
+3) Nominal SITL tracking: evaluation in CrazySim [26],
+coupling Gazebo physics with Crazyflie firmware, under
+a fixed MPPI configuration shared across architectures
+and hidden dimensions.
+4) Aggressive SITL tracking: sinusoidal tracking in the
+same simulation stack under a separately selected MPPI
+configuration, also shared across architectures and hid-
+den dimensions.
+5) Hardware demonstrations: nominal and aggressive si-
+nusoidal tracking on a physical Crazyflie using compact
+CfC and LSTM predictors within MPPI.
+A. Experimental Setup
+a) Models and training: We consider hidden dimensions
+nh ∈ {8, 32, 64}. Initial datasets contain 2,000 samples for
+nh = 8 and 20,000 for nh ∈ {32, 64}, with equal proportions
+of MPPI tracking and PRBS data. Larger-model settings also
+collect ten times as many transitions from a broader trajectory
+set. Thus, cross-dimension comparisons do not isolate model
+capacity from training-data volume and coverage.
+Training uses the normalized objective in Section III-C,
+learning rate 0.01, batch size 32, and at most 5,000 epochs,
+stopping after 2,000 epochs without validation-loss improve-
+ment. The training workstation has an NVIDIA RTX 5080
+GPU and Intel Core i9 CPU. Unless otherwise stated, we use
+history length L = 10 in analytical-environment experiments
+and L = 4 in SITL and hardware experiments, independently
+of the MPPI horizon H.
+b) Fixed-controller tracking experiments: The fixed con-
+figuration uses H = 10, N = 10,000, λ = 3.3, and sam-
+pling covariance Σ = diag(0.1, 0.1, 0.01, 0.01), whose entries
+are variances before clipping. The optimization weights are
+Qbase = diag(28.65, 20.17, 28.56, 25.64, 30.00, 1.40, 16.00,
+20.53, 57.50) and Rbase = diag(5.80, 8.72, 3.10, 0.01). Ob-
+tained through L-SHADE tuning and manual refinement [29],
+this configuration is shared across architectures. Reported costs
+follow the quadratic form in (1), evaluated on executed states
+and applied commands over the evaluation interval, using
+Qeval = Qbase and Reval = Rbase. No terminal penalty is
+included in the reported costs. Tracking and control costs de-
+note the accumulated state-error and input terms, respectively;
+total cost is their sum.
+c) Shared-controller aggressive-sine experiment: This
+SITL study uses H = 10, N = 2,000, and L = 4. A nine-
+candidate local sweep evaluates shared configurations across
+architectures and dimensions using three validation sampling
+seeds. Candidates are ranked by failure count, then mean
+evaluation cost per step. The selected settings are frozen before
+testing with separate sampling seeds. This procedure is distinct
+from the L-SHADE tuning; parameters and the failure criterion
+accompany the results.
+103
+104
+105
+Position (m)
+102
+103
+104
+Velocity (m=s)
+100
+102
+103
+Attitude (rad)
+8 32 64
+5 × 103
+5 × 104
+5 × 105
+8 32 64
+103
+104
+105
+8 32 64
+101
+103
+104
+NominalSine
+Hidden dimension nh
+CfC LTC LSTM NODE
+Fig. 3: Accumulated Euclidean prediction errors on nominal
+(top) and aggressive sine (bottom) trajectories. Dots show ten
+checkpoint averages; large markers show their mean. Each
+averages 100 trials per trajectory, equally weighting the five
+nominal trajectories.
+B. Results
+1) Open-Loop Dynamics Prediction: We evaluate learned-
+model prediction accuracy using control sequences generated
+by MPPI with the analytical rollout model for tracking the
+nominal and aggressive sine trajectories. Each predictor starts
+from the same initial state and receives the same controls, but
+propagates its own predicted states without measurement cor-
+rection. Predictions are compared with the resulting analytical-
+environment states, measuring accumulated rollout error rather
+than one-step accuracy.
+The nominal evaluation includes tilted square, horizontal
+spiral, vertical figure-eight, horizontal square, and tilted circle
+trajectories. An aggressive sinusoidal trajectory provides a
+separate stress test. For each rollout, we compute accumu-
+lated Euclidean errors: Epos = ∑Teval −1 t=1 ∥ˆpt − pt∥2, Evel =∑Teval −1
+t=1 ∥ˆvt − vt∥2, Eatt = ∑Teval −1 t=1 ∥ˆηt − ηt∥2. Each
+rollout contains Teval = 1000 state samples. Each checkpoint
+is evaluated in 100 trials per trajectory. Nominal trial-mean
+errors are averaged equally over the five trajectories within
+each checkpoint.
+a) Nominal versus aggressive prediction: Figure 3 sum-
+marizes ten checkpoints per architecture and hidden dimen-
+sion. CfC performs particularly well in the compact setting: at
+nh = 8, its mean nominal position, velocity, and attitude errors
+are approximately 37%, 58%, and 73% lower than LSTM’s,
+respectively. These results demonstrate effective prediction
+
+===== PAGE 6 =====
+15 20 25 30 35 40 45 50
+Attitude Limit (deg)
+0.0
+0.2
+0.4
+0.6Total MSE
+Hidden dimension 8
+15 20 25 30 35 40 45 50
+Attitude Limit (deg)
+0.0
+0.1
+0.2
+0.3Total MSE
+Hidden dimension 32
+15 20 25 30 35 40 45 50
+Attitude Limit (deg)
+−0.02
+0.00
+0.02
+0.04
+0.06
+0.08
+Total MSE
+Hidden dimension 64
+LSTM NODE CfC LTC
+Fig. 4: Prediction error under increasing PRBS attitude-command limits, using one selected checkpoint per architecture and
+dimension and 100 rollouts of 50 steps per amplitude.
+with a small hidden state and limited training data.
+Under aggressive sine inputs, CfC achieves the lowest mean
+error in every state group across all three dimensions. Al-
+though NODE and LSTM become competitive or lead on nom-
+inal trajectories at larger dimensions, CfC retains its advantage
+on the aggressive trajectory. The results therefore highlight
+both compact prediction and performance under demanding
+motion as strengths of CfC, while the checkpoint distributions
+reveal variation across independently trained models.
+b) Increased-amplitude excitation: We further evaluate
+PRBS attitude-command limits from 15◦ to 50◦, extending
+beyond the training PRBS limit of 15◦. Each amplitude uses
+100 rollouts of 50 steps with one selected checkpoint per
+architecture and hidden dimension.
+Figure 4 shows that compact CfC and LTC maintain
+comparatively low errors as command amplitude increases,
+whereas LSTM exhibits marked error growth. This supports
+the ability of the evaluated compact liquid models to predict
+responses to strong excitation.
+Architectural differences narrow in the larger settings. At
+nh = 64, the curves become closely grouped, although CfC
+retains a modest advantage at the largest amplitudes. These
+observations highlight the compact setting as particularly
+informative for architectural comparison; the larger settings
+combine increased capacity with more extensive training data.
+2) Nominal Tracking in the Analytical Environment: We
+evaluate five checkpoints selected by open-loop performance
+per architecture and dimension, using 100 trials on each of the
+five nominal trajectories. Table I reports the means and sample
+standard deviations across checkpoint-level costs, averaged
+over trials and equally over trajectories.
+All evaluated configurations complete the nominal tasks
+without reported failures. Compact liquid models combine
+favorable tracking and control costs: LTC achieves the low-
+est tracking cost and smallest between-checkpoint tracking
+variation, while CfC achieves the lowest control cost. Their
+tracking performance therefore does not come at the expense
+of increased control effort.
+At nh = 32, the closely grouped costs indicate comparable
+nominal performance across architectures. Increasing the di-
+mension further does not consistently improve tracking: LSTM
+TABLE I: Nominal tracking in the analytical environment.
+Costs are means ± sample standard deviations across five
+selected checkpoints, each averaged over trials and five tra-
+jectories.
+Dim Model Tracking Cost Control Cost
+8
+LSTM 917.30 ± 76.82 2.9496 ± 0.5302
+NODE 1007.27 ± 67.14 2.7516 ± 0.0275
+CfC 887.08 ± 18.93 2.7093 ± 0.0240
+LTC 872.49 ± 8.40 2.7222 ± 0.0090
+32
+LSTM 868.61 ± 4.99 2.7256 ± 0.0179
+NODE 868.48 ± 7.63 2.7231 ± 0.0216
+CfC 865.94 ± 5.32 2.7191 ± 0.0132
+LTC 868.78 ± 2.11 2.7269 ± 0.0145
+64
+LSTM 978.54 ± 172.50 2.7311 ± 0.0184
+NODE 916.28 ± 81.98 2.7204 ± 0.0238
+CfC 865.40 ± 7.09 2.7144 ± 0.0119
+LTC 868.54 ± 2.74 2.7258 ± 0.0130
+and NODE exhibit higher mean tracking costs and greater
+checkpoint variability, whereas CfC and LTC retain low costs
+and comparatively consistent performance.
+The prediction and control rankings also differ. LSTM’s
+leading nominal open-loop performance at nh = 64 does not
+translate into the lowest tracking cost. Unlike long autore-
+gressive prediction, MPPI evaluates candidate controls over
+a short horizon and repeatedly replans from observed states
+providing closed-loop control. These results highlight CfC and
+LTC as effective rollout models and reinforce the importance
+of assessing learned dynamics within the controller.
+3) Nominal Tracking in SITL: We deploy the trained pre-
+dictors in CrazySim SITL without retraining, using the fixed
+MPPI configuration. Each architecture and dimension uses
+one selected checkpoint, evaluated in 100 trials per nominal
+trajectory with L = 4 and a nominal command rate of 50 Hz.
+Figure 5 reports failure rates.2 Table II summarizes pooled
+successful, completed trials; trajectories therefore contribute
+in proportion to their successful-run counts. CfC completes
+2Failure denotes minimum altitude ≤ 0.08 m during evaluation or nonfinite
+cost or altitude.
+
+===== PAGE 7 =====
+TABLE II: Nominal tracking in CrazySim SITL. Costs are
+means ± sample standard deviations over successful trials
+pooled across five trajectories.
+Dim Model Tracking Cost (×103) Control Cost
+8
+LSTM 92.74 ± 98.07 76.80 ± 39.97
+NODE 395.97 ± 731.85 187.96 ± 155.12
+CfC 74.40 ± 36.54 64.26 ± 21.78
+LTC 70.70 ± 33.91 39.96 ± 17.77
+32
+LSTM 98.08 ± 40.93 68.26 ± 19.68
+NODE 343.38 ± 517.74 191.10 ± 116.25
+CfC 50.42 ± 19.06 16.46 ± 5.42
+LTC 283.05 ± 176.62 133.31 ± 55.67
+64
+LSTM 86.23 ± 28.79 47.08 ± 10.67
+NODE 3563.25 ± 4863.47 471.84 ± 131.94
+CfC 58.65 ± 20.44 16.49 ± 4.68
+LTC 52.58 ± 32.83 25.39 ± 9.59
+LSTM NODE CfC LTC
+v_figure8
+tilted_circle
+tilted_square
+h_spiral
+h_square
+8% 41% 0% 1%
+4% 32% 0% 0%
+8% 70% 0% 0%
+10% 13% 0% 0%
+7% 69% 0% 0%
+Hidden dimension 8
+LSTM NODE CfC LTC
+1% 35% 0% 3%
+0% 23% 0% 1%
+0% 52% 0% 2%
+0% 15% 0% 2%
+0% 57% 0% 1%
+Hidden dimension 32
+LSTM NODE CfC LTC
+0% 98% 0% 1%
+0% 96% 0% 1%
+0% 99% 0% 1%
+0% 87% 0% 1%
+0% 100% 0% 0%
+Hidden dimension 64
+0
+25
+50
+75
+100
+%
+Fig. 5: CrazySim SITL failure rates over 100 trials per model,
+dimension, and trajectory, using one selected checkpoint.
+all nominal trials at every tested dimension, supporting de-
+ployment beyond the training environment without model
+adaptation. This consistent completion is accompanied by
+favorable costs: among successful flights, CfC achieves the
+lowest mean control cost at nh = 32 and 64, and the lowest
+mean tracking cost at nh = 32.
+LTC is particularly effective at nh = 8, where it achieves
+the lowest successful-flight tracking and control costs. At
+nh = 64, LTC again has the lowest tracking cost, while CfC
+requires less control effort. Together, these results highlight
+the practical value of compact liquid rollout models.
+Unlike the analytical environment, SITL reveals failures: at
+nh = 64, NODE completes only 20 of 500 trials, none on the
+horizontal square. Its costs thus reflect a different trajectory
+mix, underscoring the need to interpret successful-flight costs
+alongside completion rates. Figure 6 shows mean paths from
+successful compact-model trials.
+4) Aggressive Sine Tracking in SITL: We evaluate aggres-
+sive sine tracking in CrazySim SITL under one MPPI config-
+uration shared across architectures and dimensions, including
+the analytical baseline. The controller uses H = 10, N =
+2000, L = 4, λ = 6.3, and Σ = diag(0.1, 0.1, 0.01, 0.01). Its
+weights are Qsin = diag(2200, 2200, 9000, 300, 300, 450, 50,
+50, 100) and Rsin = diag(12, 18, 5, 2), with reference starting
+position (0, 0, 1) m. Settings are selected using the validation
+procedure in Section IV-A and frozen for 100 test flights per
+TABLE III: Aggressive sine tracking in CrazySim SITL under
+a shared controller. Cost and position RMSE are means ±
+sample standard deviations across successful trials.
+Dim Model Total Cost (×103) Position RMSE (m)
+– Analytical 3.933 ± 0.154 0.167 ± 0.007
+8
+LSTM 31.419 0.819
+NODE 4.701 ± 0.227 0.204 ± 0.008
+CfC 4.434 ± 0.285 0.185 ± 0.010
+LTC 4.405 ± 0.309 0.189 ± 0.012
+32
+LSTM 4.573 ± 0.371 0.200 ± 0.015
+NODE 4.286 ± 0.432 0.169 ± 0.011
+CfC 4.362 ± 0.261 0.185 ± 0.008
+LTC 4.980 ± 1.449 0.197 ± 0.040
+64
+LSTM 12.122 ± 6.690 0.401 ± 0.172
+NODE 5.046 ± 0.923 0.188 ± 0.022
+CfC 4.510 ± 0.249 0.191 ± 0.008
+LTC 4.963 ± 0.297 0.206 ± 0.009
+configuration with separate sampling seeds.
+Table III summarizes only successful and completed flights.
+Total cost is accumulated over 1,049 evaluated steps using
+the common evaluation weights; failure counts are reported
+separately. At nh = 8, CfC, LTC, and NODE complete all 100
+flights, whereas LSTM fails in 99. The compact liquid models
+also achieve lower mean costs and position errors than NODE,
+demonstrating effective tracking without architecture-specific
+controller tuning.
+Increasing dimension does not uniformly improve perfor-
+mance. At nh = 32, NODE achieves the lowest learned-model
+mean cost, and only LTC records a failure, with one failed
+flight. At nh = 64, CfC has the lowest learned-model mean
+cost; CfC, NODE, and LTC each fail once, compared with five
+failures for LSTM.
+The analytical baseline completes every flight and achieves
+the lowest overall mean cost and position error. Among learned
+models, the results highlight strong compact performance from
+CfC and LTC and consistently competitive mean costs from
+CfC across dimensions.
+5) Hardware Demonstrations: We deploy compact CfC
+and LSTM predictors on a physical Crazyflie using Vicon
+state feedback, without retraining. Both use hidden dimension
+nh = 8 and history length L = 4, with identical MPPI settings
+within each comparison.
+Under the shared nominal controller, CfC completes all
+five nominal trajectories, whereas successful LSTM tracking
+is observed only on the tilted square. These demonstrations
+extend the evidence for compact liquid rollout models to
+physical deployment.
+For aggressive sine tracking, both models use a separately
+tuned, shared MPPI configuration and complete the maneu-
+ver. Position RMSE is 0.207 m for CfC and 0.256 m for
+LSTM, giving CfC approximately 19% lower error in the
+demonstrated flights. Figure 1 shows the CfC flight. These
+results demonstrate deployment feasibility and favorable CfC
+tracking, rather than establishing statistical reliability.
+
+===== PAGE 8 =====
+Reference LSTM NODE CfC LTC
+-0.40
+-0.20
+0.00
+0.20
+0.40x (m) -0.40
+-0.20
+0.00
+0.20
+y (m)
+0.00
+0.75
+1.50
+2.25z (m)
+(a) Horizontal spiral
+-0.25 0.00 0.25 0.50 0.75 1.00x (m) 0.00 0.25 0.50
+0.75
+1.00
+y (m)
+0.00
+0.75
+1.50
+2.25z (m) (b) Horizontal square
+-1.00
+-0.75
+-0.50
+-0.25
+0.00x (m) -0.50
+-0.25
+0.00
+0.25
+0.50
+y (m)
+0.00
+0.75
+1.50
+2.25z (m) (c) Tilted circle
+0.00
+0.25
+0.50
+0.75
+1.00x (m) 0.00
+0.20
+0.40
+0.60
+0.80
+y (m)
+0.00
+0.75
+1.50
+2.25z (m) (d) Tilted square
+-0.40
+-0.20
+0.00
+0.20
+0.40x (m) -0.10
+-0.05
+0.00
+0.05
+0.10
+0.15
+y (m)
+0.00
+0.75
+1.50
+2.25z (m) (e) Vertical figure-eight
+Fig. 6: Mean trajectories of successful CrazySim SITL trials with nh = 8 and L = 4.
+V. CONCLUSION AND FUTURE WORK
+We presented LiquidMPPI, integrating liquid dynamics
+learning and controller-in-the-loop data aggregation within
+MPPI. CfC achieved the lowest mean aggressive-sine pre-
+diction errors across tested dimensions, while compact CfC
+and LTC enabled effective CrazySim SITL tracking. In hard-
+ware demonstrations, CfC tracked all five nominal trajectories
+and achieved approximately 19% lower sine-tracking position
+RMSE than LSTM. These findings support liquid networks as
+effective compact rollout models and highlight the importance
+of evaluating both prediction and closed-loop performance.
+Future work will explore learning from flight data, sys-
+tematic hardware comparisons, and evaluation under matched
+computational budgets and external disturbances.
+REFERENCES
+[1] M. Bangura and R. Mahony, “Real-time model predictive control for
+quadrotors,” IFAC Proc. Vol., vol. 47, no. 3, pp. 11 773–11 780, 2014.
+[2] S. Sun, A. Romero, P. Foehn, E. Kaufmann, and D. Scaramuzza,
+“A comparative study of nonlinear MPC and differential-flatness-based
+control for quadrotor agile flight,” IEEE Trans. Robot., vol. 38, no. 6,
+pp. 3357–3373, 2022.
+[3] G. Williams, A. Aldrich, and E. Theodorou, “Model predictive
+path integral control using covariance variable importance sampling,”
+arXiv:1509.01149, 2015.
+[4] G. Williams, N. Wagener, B. Goldfain, P. Drews, J. M. Rehg, B. Boots,
+and E. A. Theodorou, “Information-theoretic model predictive control
+for model-based reinforcement learning,” in Proc. IEEE Int. Conf. Robot.
+Autom., 2017, pp. 1714–1721.
+[5] I. S. Mohamed, G. Allibert, and P. Martinet, “Model predictive path inte-
+gral control framework for partially observable navigation: A quadrotor
+case study,” in Proc. Int. Conf. Control Autom. Robot. Vis., 2020, pp.
+196–203.
+[6] M. Minaˇr´ık, R. Pˇeniˇcka, V. Von´asek, and M. Saska, “Model predictive
+path integral control for agile unmanned aerial vehicles,” in Proc.
+IEEE/RSJ Int. Conf. Intell. Robots Syst., 2024, pp. 13 144–13 151.
+[7] G. Torrente, E. Kaufmann, P. F¨ohn, and D. Scaramuzza, “Data-driven
+MPC for quadrotors,” IEEE Robot. Autom. Lett., vol. 6, no. 2, pp. 3769–
+3776, 2021.
+[8] B. Jiang, B. Li, W. Zhou, L.-Y. Lo, C.-K. Chen, and C.-Y. Wen,
+“Neural network based model predictive control for a quadrotor UAV,”
+Aerospace, vol. 9, no. 8, p. 460, 2022.
+[9] A. Saviolo, G. Li, and G. Loianno, “Physics-inspired temporal learning
+of quadrotor dynamics for accurate model predictive trajectory tracking,”
+IEEE Robot. Autom. Lett., vol. 7, no. 4, pp. 10 256–10 263, 2022.
+[10] T. Salzmann, E. Kaufmann, J. Arrizabalaga, M. Pavone, D. Scaramuzza,
+and M. Ryll, “Real-time neural MPC: Deep learning model predictive
+control for quadrotors and agile robotic platforms,” IEEE Robot. Autom.
+Lett., vol. 8, no. 4, pp. 2397–2404, 2023.
+[11] S. Hochreiter and J. Schmidhuber, “Long short-term memory,” Neural
+Comput., vol. 9, no. 8, pp. 1735–1780, 1997.
+[12] M. A. Najafqolian, K. Alipour, R. Mousavifard, and B. Tarvirdizadeh,
+“Formation control of multiple aerial robots using LSTM-based model
+predictive control,” in Proc. RSI Int. Conf. Robot. Mechatronics, 2022,
+pp. 401–407.
+[13] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, and D. K. Duvenaud,
+“Neural ordinary differential equations,” in Adv. Neural Inf. Process.
+Syst., vol. 31, 2018.
+[14] K. Y. Chee, T. Z. Jiahao, and M. A. Hsieh, “KNODE-MPC: A
+knowledge-based data-driven predictive control framework for aerial
+robots,” IEEE Robot. Autom. Lett., vol. 7, no. 2, pp. 2819–2826, 2022.
+[15] T. Z. Jiahao, K. Y. Chee, and M. A. Hsieh, “Online dynamics learning
+for predictive control with an application to aerial robots,” in Proc. Conf.
+Robot Learn., ser. Proc. Mach. Learn. Res., vol. 205, 2023, pp. 2251–
+2261.
+[16] Y. Li, Q. Zhu, and A. Elahi, “Quadcopter trajectory tracking based
+on model predictive path integral control and neural network,” Drones,
+vol. 9, no. 1, p. 9, 2025.
+[17] D. Kalaria, H. Xue, W. Xiao, T. Tao, G. Shi, and J. M. Dolan, “Agile
+mobility with rapid online adaptation via meta-learning and uncertainty-
+aware MPPI,” in Proc. IEEE Int. Conf. Robot. Autom., 2025, pp. 16 626–
+16 632.
+[18] S. Zinage, V. Zinage, and E. Bakolas, “Transformer-based model pre-
+dictive path integral control,” arXiv:2412.17118, 2024.
+[19] R. M. Hasani, M. Lechner, A. Amini, D. Rus, and R. Grosu, “Liquid
+time-constant networks,” in Proc. AAAI Conf. Artif. Intell., vol. 35, 2021,
+pp. 7657–7666.
+[20] R. M. Hasani, M. Lechner, A. Amini, L. Liebenwein, A. Ray,
+M. Tschaikowski, G. Teschl, and D. Rus, “Closed-form continuous-time
+neural networks,” Nat. Mach. Intell., vol. 4, no. 11, pp. 992–1003, 2022.
+[21] M. Lechner, R. Hasani, A. Amini, T. A. Henzinger, D. Rus, and
+R. Grosu, “Neural circuit policies enabling auditable autonomy,” Nat.
+Mach. Intell., vol. 2, no. 10, pp. 642–652, 2020.
+[22] M. Chahine, R. M. Hasani, P. Kao, A. Ray, R. Shubert, M. Lechner,
+A. Amini, and D. Rus, “Robust flight navigation out of distribution
+with liquid neural networks,” Sci. Robot., vol. 8, no. 77, p. eadc8892,
+2023.
+[23] Y. Mao, Y. Zhang, and L. Gao, “Liquid-augmented MPC in quadrupedal
+robot for disturbance learning,” Electronics, vol. 14, no. 24, p. 4843,
+2025.
+[24] N. Lambert, B. Amos, O. Yadan, and R. Calandra, “Objective mismatch
+in model-based reinforcement learning,” in Proc. Conf. Learn. Dyn.
+Control, ser. Proc. Mach. Learn. Res., vol. 120, 2020, pp. 761–770.
+[25] A. Nagabandi, G. Kahn, R. S. Fearing, and S. Levine, “Neural network
+dynamics for model-based deep reinforcement learning with model-free
+fine-tuning,” in Proc. IEEE Int. Conf. Robot. Autom., 2018, pp. 7559–
+7566.
+[26] C. Llanes, Z. Kakish, K. Williams, and S. Coogan, “CrazySim: A
+software-in-the-loop simulator for the Crazyflie nano quadrotor,” in
+Proc. IEEE Int. Conf. Robot. Autom., 2024, pp. 12 248–12 254.
+[27] R. M. Hasani, M. Lechner, A. Amini, D. Rus, and R. Grosu, “Liquid
+time-constant recurrent neural networks as universal approximators,”
+arXiv:1811.00321, 2018.
+[28] L. Ljung, System Identification: Theory for the User, 2nd ed. Prentice
+Hall, 1999.
+[29] R. Tanabe and A. S. Fukunaga, “Improving the search performance of
+SHADE using linear population size reduction,” in Proc. IEEE Congr.
+Evol. Comput., 2014, pp. 1658–1665.

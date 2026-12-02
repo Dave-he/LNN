@@ -1,0 +1,2406 @@
+
+
+===== PAGE 1 =====
+Published as a conference paper at ICLR 2024
+ON THE GENERALIZATION AND APPROXIMATION CA-
+PACITIES OF NEURAL CONTROLLED DIFFERENTIAL
+EQUATIONS
+Linus Bleistein
+Inria Paris, UEVE
+Agathe Guilloux
+Inria Paris
+ABSTRACT
+Neural Controlled Differential Equations (NCDEs) are a state-of-the-art tool for
+supervised learning with irregularly sampled time series (Kidger et al., 2020). In
+this article, we provide the first statistical analysis of their performance by merg-
+ing the rich theory of controlled differential equations (CDE) and Lipschitz-based
+measures of the complexity of deep neural nets. Our first result is a generalization
+bound for this class of predictors that depends on the regularity of the time series
+data. In a second time, we leverage the continuity of the flow of CDEs to provide
+a detailed analysis of both the sampling-induced bias and the approximation bias.
+Regarding this last result, we show how classical approximation results on neural
+nets may transfer to NCDEs. Our theoretical results are validated through a series
+of experiments.
+1 INTRODUCTION
+Time series are ubiquitous in many domains such as finance, agriculture, economics and health-
+care. A common set of tasks consists in predicting an outcome y ∈ Y, such as a scalar or a label,
+from a time-evolving set of features. This problem has been addressed with a great variety of meth-
+ods, ranging from Vector Auto-Regressive (VAR) models (Hamilton, 2020) and Gaussian processes
+(Roberts et al., 2013), to deep models such as Recurrent Neural Networks (RNN, Elman, 1991) and
+Long-Short-Term-Memory Networks (LSTM, Hochreiter & Schmidhuber, 1996).
+Irregular Time Series. In real-world scenarios, time series are often irregularly sampled (when
+data collection is difficult or expensive for instance). Mathematically, for a time series x =
+(xt0 , . . . , xtK ) ∈ Rd×(K+1), this means that ∆j := tj − tj−1 may vary with j = 1, . . . , K. We
+are interested in understanding the effect of coarseness of sampling on the learning performance.
+Intuitively, coarser sampling makes learning harder: bigger gaps between sampling times increase
+the probability of missing important events - say, a spike in the data - that help predict the outcome.
+Formally, it is natural to consider that the time series x is a degraded version - through subsam-
+pling - of an unobserved underlying path x = (xt)t∈[0,1] which, in turn, determines the outcome
+y ∈ Y ⊂ R. On a high level perspective, we have that y = F (x) + ε, where F is an operator that
+maps the space of paths {x : [0, 1] → Rd} to Y, and ε is a noise term. For instance, in healthcare,
+the value of a vital of interest of a patient is determined by the continuous and unobserved trajectory
+of her biomarkers, rather than by the discrete measurements made by a physician.
+Models for Irregular Time Series. While many models and approaches have been proposed for
+learning from irregular time series (see Section 2), a quite fruitful point of view is to view the
+irregular data and the outcome as being linked through a dynamical system. In this article, we focus
+on Neural Controlled Differential Equations (NCDE), which take this point of view. NCDEs learn
+a time-dependant vector field, continuously evolving with the streamed data, that steers a latent
+state. The terminal value of this latent state is then eventually used for prediction - as one would for
+instance do with RNNs.
+Our setup. We restrict our attention to a supervised learning setup in which sampling times are
+arbitrarily spaced. Consider a sample {(yi, xD,i)}, where yi ∈ Y is the label of a time series
+1
+arXiv:2305.16791v4  [stat.ML]  1 Jul 2024
+
+===== PAGE 2 =====
+Published as a conference paper at ICLR 2024
+xD,i ∈ Rd×(K+1) discretized on an arbitrary grid D = {t0, . . . , tK }. We will always require that
+this sampling grid is constant across individuals, and assume that t0 = 0 and tK = 1. We consider
+a predictor ˆf D obtained by empirical risk minimization (ERM) on this sample.
+While NCDE have been proven to yield excellent performance on supervised learning tasks (Kidger
+et al., 2020; Morrill et al., 2021a; Qian et al., 2021; Seedat et al., 2022; Norcliffe et al., 2023),
+the literature on their theoretical properties is still sparse. Remarkably, Kidger (2022) proved that
+NCDEs are universal approximators i.e. that given a wide enough neural vector field, a NCDE can
+approximate any continuous function mapping the space of paths to a target space. This result hence
+transfers a classical result on functional approximation by neural networks to NCDEs. In this article,
+we aim at filling a theoretical gap on the learning capacities of NCDEs by adressing three critical
+questions.
+1. How do NCDE generalize i.e. how well does ˆf D perform on unseen data drawn from the
+same distribution that the training data ? How strong is the curse of dimensionality for
+NCDEs ?
+2. How well can NCDE approximate general controlled dynamical systems ?
+3. How does the irregular sampling affect generalization and approximation ? Put otherwise,
+how does the predictor ˆf D compare to a theoretical predictor ˆf obtained by ERM on the
+unseen streamed data ?
+Our work is, to our knowledge, the first to address these critical questions. The last point is particu-
+larly crucial, since it determines how temporal sampling affects prediction performance which is a
+central question both from a theoretical perspective and for practitioners.
+Contribution. Our contribution is threefold. First, we use a Lipschitz-based argument to obtain a
+sampling-dependant generalization bound for NCDE. In a second time, we build on a CDE-based
+well-specified model to obtain a precise decomposition of the approximation and sampling bias.
+With these techniques at hand, we are able to precisely assess how approximation and generalization
+are affected by irregular sampling. Our theoretical results are illustrated by experiments on synthetic
+data.
+Overview. Section 2 covers related works. Section 3 details our setup and assumptions. In Section
+4, we state our first result which is a generalization bound for NCDE. Section 5 gives an upper bound
+on the total risk, which is our second major result. Finally, we provide numerical illustrations in
+Section 6.
+2 RELATED WORKS
+Hybridization of deep learning and differential equations. The idea of combining differential
+systems and deep learning algorithms has been around for many years (Rico-Martinez et al., 1992;
+1994). The recent work of Chen et al. (2018) has revived this idea by proposing a model which
+learns a representation of x ∈ Rd by using it to set the initial condition z0 = φ⋆ ξ (x) of the ordinary
+differential equation (ODE)
+dzt = Gψ (zt)dt,
+where Gψ and φ⋆ ξ are neural networks. The terminal value z1 of this ODE is then used as input
+of any classical machine learning algorithm. Numeral contributions have build upon this idea and
+studied the connection between deep learning and differential equations in recent years (Dupont
+et al., 2019; Chen et al., 2019; 2020b; Finlay et al., 2020). Massaroli et al. (2020) and Kidger (2022)
+offer comprehensive introductions to this topic.
+Learning with irregular time series. Numerous models have been proposed to han-
+dle time-dependant irregular data. Che et al. (2018) introduce a modified Gated Re-
+current Unit (GRU) with learnt exponential decay of the hidden state between sam-
+pling times. Other models hybridizing classical deep learning architectures and ODE in-
+clude GRU-ODE (De Brouwer et al., 2019) and RNN-ODE (Rubanova et al., 2019).
+2
+
+===== PAGE 3 =====
+Published as a conference paper at ICLR 2024
+0 2
+1
+0
+1
+2
+0 2
+1
+0
+1
+2
+Figure 1: 2D latent state of a CDE driven
+by the smooth path xt = (t, t), i.e. a reg-
+ular ResNet, on the left and a CDE driven
+by a Brownian motion with drift xt = (t +
+W (1) t , t + W (2) t ) on the right. The square
+markers indicate the initial values of the la-
+tent states. The color gradient indicates evo-
+lution through time.
+Neural Controlled Differential Equations have been intro-
+duced through two distinct frameworks, namely Neural
+Rough Differential Equations (Morrill et al., 2021b) and
+NCDEs (Kidger et al., 2020). In this article, we focus on
+the latter which extends neural ODEs to sequential data
+by first interpolating a time series xD with cubic splines.
+The first value of the time series and the interpolated path
+˜x are then used as initial condition and driving signal of
+the CDE
+dzt = Gψ (zt)d˜xt
+or equivalently
+zt = φ⋆ ξ (x0) +
+∫ t
+0
+Gψ (zs)d˜xs.
+We refer to Appendix A.1 for a formal definition. As for
+neural ODEs, the terminal value of this NCDE is then
+used for classification or regression. Other methods for
+learning from irregular time series include Gaussian Pro-
+cesses (Li & Marlin, 2016) and the signature transform
+(Chevyrev & Kormilitzin, 2016; Fermanian, 2021; Bleis-
+tein et al., 2023).
+Generalization Bounds. The generalization capacities of recurrent networks have been studied
+since the end of the 1990s, mainly through bounding their VC dimension (Dasgupta & Sontag,
+1995; Koiran & Sontag, 1998). Bartlett et al. (2017) sparked a line of research connecting the Lip-
+schitz constant of neural networks to their generalization capacities. Chen et al. (2020a) leverage
+this technique to derive generalization bounds for RNN, LSTM and GRU. Fermanian et al. (2021)
+also obtain generalization bounds for RNN and a particular class of NCDE. However, they cru-
+cially impose restrictive regularity conditions which then allow for linearization of the NCDE in the
+signature space. Generalization bounds are then derived using kernel learning theory. Hanson &
+Raginsky (2022) consider an encoder-decoder setup involving excess risk bounds on neural ODEs.
+Closest to our work is the recent work of Marion (2023), which leverages similar tools to study the
+generalization capacities of a particular class of neural ODE and deep ResNets. Our work is the first
+one analysing NCDEs. Recent related work is summarized in Table 1, and a detailed comparison
+between ResNets and NCDEs is given in Appendix F.4 - see also Figure 1 for an illustration. We
+refer to Appendix F.2 and F.3 for a detailed comparison with Golowich et al. (2018) and Chen et al.
+(2020a).
+Article Data Model Proof Technique Approximation Error
+Bartlett et al. (2017) Static H(x) = WL ◦ σ ◦ WL−1 ◦ · · · ◦ W1 (x) Lipschitz continuity ✗
+(MLP) w.r.t. to (Wi )L i=1
+Chen et al. (2020a) Sequential Ht+1 = σ
+(
+AHt + BXt + C
+)
+(RNN) Bartlett et al. (2017) ✗
+Fermanian et al. (2021) Sequential Ht+1 = Ht + 1 L σ ( AHt + BXt + C ) Kernel-based ✗
+(Residual RNN) generalization bounds
+Hanson & Raginsky (2022) Static x ≈ eam (x)fm ◦ · · · ◦ ea1 (x)f1 ξ Control theory bound NA
+(ODE-Autoencoder)
+Marion (2023) Static dHt = Wt σ(Ht )dt (Neural ODE) Bartlett et al. (2017) ✗
+Ht+1 = Ht + 1 L Wt+1 σ(Ht ) (ResNet)
+This article Sequential dHt = Gθ (Ht )dXt (Neural CDE) Bartlett et al. (2017) ✓
+Ht+1 = Ht + Gθ (Ht )∆Xt+1 + Continuity of the flow
+(Controlled ResNet)
+Table 1: Summary of recent related works on generalization bounds. We do not include prior results
+leveraging VC dimensions. We refer to the cited work for precise definitions.
+Approximation Bounds. The approximation capacities of neural ODEs have notably been studied
+by Zhang et al. (2020) and Ruiz-Balet & Zuazua (2023). In their seminal work on NCDE, Kidger
+et al. (2020) show that their are dense in the space of continuous functions acting on time series.
+In contrast to this work, we provide a precise decomposition of the approximation error when the
+outcome is generated by an unknown controlled dynamical system.
+3
+
+===== PAGE 4 =====
+Published as a conference paper at ICLR 2024
+3 LEARNING WITH CONTROLLED DIFFERENTIAL EQUATIONS
+3.1 NEURAL CONTROLLED DIFFERENTIAL EQUATIONS
+We first define Neural Controlled Differential Equations driven by a very general class of paths.
+Definition 3.1. Let x := (xt)t∈[0,1] ∈ Rd be a continuous path and let Gψ : Rp → Rp×d be a
+neural vector field parameterized by ψ. Consider the solution z := (zt)t∈[0,1] ∈ Rp of the controlled
+differential equation
+dzt = Gψ (zt)dxt,
+with initial condition z0 = φξ (x0), where φξ : Rd → Rp is a neural network parameterized by ξ.
+We call z the latent space trajectory and
+Φ⊤z1 =: fθ (x) ∈ R,
+for Φ ∈ Rp, the prediction of the NCDE with parameters θ = (Φ, ψ, ξ).
+The Picard-Lindel¨of Theorem, recalled in Appendix A.2), ensures that the solution of this NCDE is
+well defined if the path (xt)t∈[0,1] is of bounded variation. We make the following hypothesis on x
+in line with this theorem.
+Assumption 1. The path (xt)t∈[0,1] is Lx-Lipschitz continuous, that is ∥xt − xs∥ ≤ Lx|t − s| for
+all s, t ∈ [0, 1].
+Assumption 1 indeed implies that x has finite bounded variation, or put otherwise for all t ∈ [0, 1],
+∥x∥1-var,[0,t] := sup D
+∑ ‖‖xti+1 − xti ‖‖ ≤ Lxt ≤ Lx,
+where the supremum is taken on all finite discretizations D = {0 = t0 < t1 < · · · < tN = t} of
+[0, t], for N ∈ N∗. Turning to our data {(xD,i), yi}, we make two assumptions.
+Assumption 2. For every individual i = 1, . . . , n, the time series xD,i is a discretization of a path
+(xi t)t∈[0,1] satisfying Assumption 1, i.e. xD,i tk = xi tk for all k = 0, . . . , K.
+Assumption 3. There exists a constant Bx > 0 such that for every individual i = 1, . . . , n,
+‖‖xi 0 ‖‖ ≤
+Bx.
+Neural vector fields. The vector field Gψ can be any common neural network, since most ar-
+chitectures are Lipschitz continuous with respect to their input (Virmaux & Scaman, 2018). This
+ensures that the solution of the NCDE is well defined. We restrict our attention to deep feed-forward
+neural vector fields with q hidden layers of the form
+Gψ (z) = σ
+(
+Aq σ
+(
+Aq−1σ
+(
+. . . σ
+(
+A1z + b1
+))
++ bq−1
+)
++ bq
+)
+, (1)
+with Lσ -Lipschitz activation function σ : R → R acting entry-wise that verifies σ(0) = 0. Our
+framework can be extended to architectures with different activation functions: in this case, Lσ
+will be defined as the maximal Lipschitz constant. Also note that the last activation function can
+be taken to be the identity. For every h = 1, . . . , q, Ah : Rph−1 → Rph is a linear operator and
+b ∈ Rph a bias term. Since the neural vector field Gψ maps Rp to Rp×d, the dimensions of the
+first and last hidden layer must verify p0 = p and pq−1 = dp. To alleviate notations and without
+loss of generality, we fix the size of hidden layers (but the last one) to be uniformly equal to p.
+Put otherwise, for every h = 1, . . . , q − 1, Ah ∈ Rp×p and bh ∈ Rp, while Aq ∈ Rp×dp and
+bq ∈ Rp×d.
+Following Kidger (2022), we restrict ourselves to initializations of the form
+z0 = φ⋆ ξ (x0) = σ(Ux0 + v), (2)
+where U ∈ Rp×d and v ∈ Rp. We use the notation NNU,v : u ↦→ σ ( Uu + v ) to refer to this
+initialization network. The activation function is assumed to be identical for the initialization layer
+and the neural vector field, but such an assumption can be relaxed. The learnable parameters of the
+model are therefore the linear readout Φ, the hidden parameters ψ =
+(
+Aq , . . . , A1, bq , . . . , b1
+)
+,
+and the initialization weights ξ = (U, v). We write θ =
+(
+Φ, ψ, ξ
+)
+for the collection of these
+parameters.
+4
+
+===== PAGE 5 =====
+Published as a conference paper at ICLR 2024
+Learning with time series. To apply NCDEs to time series xD , one needs to embed xD into the
+space of paths of bounded variation. This can be done through any reasonable embedding mapping
+ρ : xD ∈ ( Rd)K+1 ↦→ (˜xt)t∈[0,1]
+such as splines, polynomials or linear interpolation. In this work, we focus on the fill-forward
+embedding, which simply defines the value of ˜x between two consecutive points of D as the last
+observed value of xD .
+Definition 3.2. The fill-forward embedding of a time series xD = (xt0 , . . . , xtK ) sampled on
+D = {0 = t0 < · · · < tK = 1} is the piecewise constant path (˜xt)t∈[0,1] defined for every
+t ∈ [tk, tk+1[ as ˜xt = xD tk for k ∈ {0, . . . , K − 1}, and ˜x1 = xtK = x1.
+Using this embedding in a NCDE with parameters θ = (Φ, ψ, ξ) recovers a piecewise constant latent
+space trajectory zD := (zD t )t∈[0,1] recursively defined for every t ∈ [tk, tk+1[ by
+zD t = zD tk−1 + Gψ (ztk−1 )(xtk − xtk−1 ) (3)
+for k = 1, . . . , K − 1 and initialized as zD 0 := z0 = σ(Ux0 + v).
+Formally, the prediction Φ⊤zD 1 is equal to Φ⊤zD 1 = fθ ◦ ρ FF ( xD ) where ρ FF is the fill-forward
+operator. To lighten notations, we simply write Φ⊤zD 1 = fθ (xD ). This recursive architecture has
+been studied with random neural vector fields by Cirone et al. (2023) under the name of homogenous
+controlled ResNet because of its resemblance with the popular weight-tied ResNet (He et al., 2015).
+We highlight that the latent continuous state z is more informative about the outcome y than zD : it
+embeds the full trajectory of x while zD embeds a version of x degraded through sampling.
+Restrictions on the parameter space. In order to obtain generalization bounds, we must further-
+more restrict the size of parameter space by requiring that the parameters θ lie in a bounded set Θ.
+This means that there exist BΦ, BA, Bb, BU, Bv such that
+∥Ah∥ ≤ BA, ∥bh∥ ≤ Bb, ∥U∥ ≤ BU, ∥v∥ ≤ Bv , ∥Φ∥ ≤ BΦ (4)
+for all h = 1, . . . , q and for all NCDEs considered, where ∥·∥ is the Frobenius norm. Such restric-
+tions are classical for deriving generalization bounds (Bartlett et al., 2017; Bach, 2021; Fermanian
+et al., 2021). We call
+FΘ =
+{
+fθ : (xt)t∈[0,1] ↦→ fθ (x) ∈ R s.t. θ ∈ Θ
+}
+this class of predictors. We also write
+F D Θ = { fθ : xD ∈ Rd×|D| ↦→ fθ (xD ) ∈ R s.t. θ ∈ Θ }
+for the class of homogenous controlled ResNets. We now state an important lemma, which ensures
+that the outputs of NCDEs remain bounded. It is a direct consequence of Gronwall’s Lemma, re-
+called in Lemma A.4. We let |D| := maxj=1,...,K−1|tj+1 − tj | be the greatest gap between two
+sampling times.
+Lemma 3.3. The value fθ (x) is uniformly upper bounded by
+MΘ := BΦLσ exp
+(
+(BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx )
+and fθ (xD ) is upper bounded by
+M D Θ := BΦLσ
+(
+1 +
+(
+Lσ BA
+)q
+Lx|D|
+)K (
+BUBx + Bv + κΘ(0)Lx
+)
+,
+where κΘ(0) = Lσ Bb
+(
+Lσ BA
+)q
+−1
+Lσ BA −1 is an upper bound of ∥Gψ (0)∥op =: max ∥u∥=1 ∥Gψ (0)u∥.
+Remark 3.4. Remark that the constant M D Θ grows exponentially with q if BALσ > 1. In practice,
+NCDEs are however used with shallow neural vector fields, i.e. q is typically chosen to be less than
+3 (Kidger et al., 2020). Additionally, if one wants to use very deep neural vector fields, this result
+suggest controlling their Frobenius norm by setting it equal to 1 to avoid exponential blow-up of the
+network’s Lipschitz constant - see for instance Li et al. (2019).
+Remark 3.5. It is natural to wonder whether M D Θ → MΘ as |D| → 0. This is indeed true for well-
+behaved samplings, i.e. when adding more sampling points decreases the mesh size |D| at sufficient
+speed. Indeed, if K −1 = O(|D|), one can use the fact that (1 + αx−1)x → exp(α) as x → 0 to see
+that M D Θ → MΘ.
+5
+
+===== PAGE 6 =====
+Published as a conference paper at ICLR 2024
+3.2 THE LEARNING PROBLEM
+We now detail our learning setup. We consider an i.i.d. sample {(yi, xD,i)}n i=1 ∼ y, x with given
+discretization D. For a given predictor fθ ∈ FΘ, define
+RD n (fθ ) = 1 n
+n∑
+i=1
+ℓ(yi, fθ (xD,i)) and RD (fθ ) = Ex,y
+[
+ℓ(y, fθ (xD )) ]
+as the empirical risk and the expected risk on the discretized data. Similarly, define
+Rn(fθ ) = 1 n
+n∑
+i=1
+ℓ(yi, fθ (xi)) and R(fθ ) = Ex,y
+[
+ℓ(y, fθ (x))
+]
+as the empirical risk and expected risk on the continuous data. We stress that Rn(fθ ) cannot be
+optimized, since we do not have access to the continuous data. Let ˆf D ∈ arg min
+θ∈Θ
+RD n (fθ ) be an
+optimal predictor obtained by empirical risk minimization on the discretized data. In order to obtain
+generalization bounds, the following assumptions on the loss and the outcome are necessary (Mohri
+et al., 2018).
+Assumption 4. The outcome y ∈ R is bounded a.s.
+Assumption 5. The loss ℓ : R × R → R+ is Lipschitz with respect to its second variable, that is
+there exists Lℓ such that for all u, u′ ∈ Y and y ∈ Y, |ℓ(y, u) − ℓ(y, u′)| ≤ Lℓ|u − u′|.
+This hypothesis is satisfied for most classical losses, such as the the mean squared error, as long as
+the outcome and the predictions are bounded. This is true by Assumption 4 and Lemma 3.3. The
+loss function is thus bounded since it is continuous on a compact set, and we let Mℓ be a bound on
+the loss function.
+4 A GENERALIZATION BOUND FOR NCDE
+We now state our main theorem.
+Theorem 4.1. With probability at least 1 − δ, the generalization error RD ( ˆf D ) − Rn( ˆf D ) is upper
+bounded by
+24M D Θ Lℓ√n √ 2pU D 1 + (q − 1)p(p + 1)U D 2 + dp(2 + p)U D 3 + Mℓ √ log 1/δ 2n ,
+with U D 1 := log(√nCq K D 1 ), U D 2 := log(√npCq K D 2 ), U D 3 = log(√ndpCq K D 2 ), and Cq :=
+(8q + 12). K D 1 and K D 2 are two discretization and depth dependant constants equal to
+K D 1 := max{BΦM D Θ , Bv Cv } and K D 2 := max{BbC D b , BAC D A , BUCU},
+where C D A , C D b , Cv , CU are Lipschitz constants given in Appendix D.7.
+This result is similar to results obtained for instance by Bartlett et al. (2017), Chen et al. (2020a) and
+Marion (2023) for different models. Indeed, the generalization error is upper bounded by a noise
+induced term and a complexity term which grows with the square root of the model’s complexity
+measured by the number of hidden layers q and the dimension p of the hidden state. This theorem is
+obtained by upper bounding the covering number of F D Θ and the Rademacher complexity of NCDEs.
+Proposition 4.2. When using discretized inputs, the covering number N
+(
+FΘ, η; D
+)
+of F D Θ is
+bounded from above by
+(
+1 + Cq K D 1
+2η
+√p
+)(q+1)p(1+p)(
+1 + Cq K D 2
+2η (√p + √ d)
+)2dp(
+1 + Cq K D 1
+2η
+√
+dp
+)dp2
+.
+Furthermore, the empirical Rademacher complexity Rad(F D Θ ) associated to an i.i.d. sample of size
+n discretized on D is upper bounded by
+4
+n + 24M D Θ√n √ (q + 1)p(p + 1)U D 1 + 2dpU D 2 + dp2U D 3 .
+When using continuous inputs, the constants appearing in the upper bound of Rad(FΘ) are dis-
+cretization independent.
+6
+
+===== PAGE 7 =====
+Published as a conference paper at ICLR 2024
+0.00 0.25 0.50 0.75 1.00
+Time
+0.5
+1.0 test
+0.00 0.25 0.50 0.75 1.00
+Time
+1.5
+1.0
+0.5
+ test
+0.00 0.25 0.50 0.75 1.00
+Time
+0.5
+1.0
+1.5
+2.0 test
+Figure 2: Left: in bold, we plot the solutions of two shallow (q = 1) NCDEs who only differ in
+their vector field A1 and A2. We then plot the solutions of the NCDEs with interpolated vector
+field δA1 + (1 − δ)A2 for δ ∈ [0, 1] in red-blue gradient. Center: we consider a given NCDE and
+interpolate linearly between two initial conditions x1 0 and x2 0. Right: we consider a given NCDE
+and drive it with the linear interpolation of two paths (x1 t )t and (x2 t )t. In all three cases, the solutions
+evolve continuously as we interpolate between the models.
+This result is obtained by showing that NCDE are Lipschitz with respect to their parameters, such
+that covering each parameter class yields a covering of the whole class of predictors. In combination
+with arguments borrowed from Chen et al. (2020a) and Bartlett et al. (2017), one may then upper
+bound the empirical Rademacher complexity by making use of the Dudley Integral.
+5 A BOUND ON THE TOTAL RISK
+5.1 A CDE-BASED WELL-SPECIFIED MODEL
+In order to bound the approximation bias, we introduce a model that links the underlying path x to
+the outcome y.
+Assumption 6. There exists a vector field G∗ : Rp → Rp×d, a function φ⋆ : Rd → Rp and a vector
+Φ⋆ ∈ Rp that govern a latent state (z⋆ t )t∈[0,1] through the CDE
+dz⋆ t = G⋆(z⋆ t )dxt (5)
+with initial value z⋆ 0 = φ⋆(x0) such that the outcome y is given by
+y = Φ⊤ ⋆ z⋆ 1 + ε,
+where ε is a noise term bounded by Mε > 0.
+Assumption 7. The parameters of the well-specified model satisfy ∥Φ⋆∥ ≤ BΦ, φ⋆ ∈ C(Rd, Rp)
+and G⋆ ∈ Lip(Rp, Rp×d) with Lipschitz constant LG⋆ .
+Remark 5.1. This is a very general model, which encompasses ODE-based models used for instance
+in biology or physics. Indeed, by setting xt = t for all t, one recovers a generic ODE. It also
+allows for the modelization of complex dynamical systems whose dynamics depend on external
+time-dependant data. For instance, Simeoni et al. (2004) model tumor growth kinetics as a CDE
+driven by a time series recording the intake of anticancer agents, which perturbs the dynamics of the
+growth of the tumor.
+We call the map f ⋆ : x ↦→ Φ⊤ ⋆ z⋆ 1 the true predictor. Uniqueness and existence to equation 5 is given
+by the Picard-Lindel¨of theorem stated in Appendix A.2. We have the following important lemma,
+which ensures that outcomes of the well-specified model are bounded. Its is analogous to Lemma
+3.3.
+Lemma 5.2. Let y be generated from the CDE (5) from a Lx-Lipschitz path x. Let B⋆ φ :=
+max
+∥u∥≤Bx
+∥φ⋆(u)∥. Then Assumption 4 holds, i.e. y is bounded, and
+|y| ≤ BΦ
+(
+B⋆ φ + ∥G⋆(0)∥op Lx
+)
+exp
+(
+LG⋆ Lx
+)
++ Mε.
+5.2 BOUNDING THE TOTAL RISK
+We first decompose the difference between the expected risk of ˆf D learnt from the sample S and
+the expected risk of f ∗.
+7
+
+===== PAGE 8 =====
+Published as a conference paper at ICLR 2024
+0.00 0.25 0.50 0.75 1.00
+Time
+0.5
+0.0
+Value
+Iteration 10
+Iteration 20
+Iteration 100
+Iteration 500
+Iteration 2000
+True latent state
+Target
+0 500 1000 1500 2000
+Training iterations
+1.0
+1.5Parameter norm
+A
+b
+U
+v
+A b U v
+ test
+1
+2
+3Parameter norm
+Figure 3: Left: Evolution of the prediction (Φ⊤zt)t of a NCDE with shallow neural vector field at
+different moments of the training process ; the true process (Φ⊤ ⋆ z⋆ t )t is shown in red. Center:
+Evolution of the parameter’s norms, normalized by their value at initialization, during training.
+Right: Parameters’ norm at the end of training, without normalization, over 25 training instances of
+the same model. Training is performed with Adam (Kingma & Ba, 2014).
+Lemma 5.3. For all fθ ∈ Fθ , the total risk RD ( ˆf D ) − R(f ∗) is almost surely bounded from above
+by
+sup
+g∈F D Θ
+[
+RD (g) − RD n (g) ] + sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
++ RD n (fθ ) − Rn(fθ )| {z }
+Discretization bias
++ R(fθ ) − R(f ∗)| {z }
+Approximation bias
+.
+Turning to the total risk, we get the following result by bounding every term of Lemma 5.3.
+Theorem 5.4. The total risk RD ( ˆf D ) − R(f ∗) is bounded from above by
+4 max{Rad(FΘ), Rad(F D Θ )} (Worst-case bound)
++ LℓBΦLx
+[
+1 +
+(
+Lσ BA
+)q (( Lσ BA )q min{M D Θ , MΘ} BΦ + κΘ(0) ) Lx
+]
+|D| (Discretization Bias)
++ LℓBΦ exp(LG⋆ Lx)
+[
+Lx min ψ max u∈Ω ∥Gψ (u) − G⋆(u)∥op + min U,v max ∥u∥≤Bx ∥φ⋆(u) − NNU,v (u)∥ ] .
+(Approximation Bias)
+Let us comment the three terms of the bound of Theorem 5.4. The first term is a common worst case
+bound when deriving generalization bounds and is bounded using Proposition 4.2. The second term
+corresponds to the discretization bias, and is directly proportional to |D|. It therefore vanishes at
+the same speed as |D|. For instance, if we consider the sequence DK of equidistant discretizations
+of [0, 1] with K points, the discretization bias vanishes at linear speed. Finally, the approximation
+bias writes as the sum of approximation errors on the vector fields and the initial condition, rather
+than a general approximation error on the true predictor f ⋆. The diameter of Ω is upper bounded in
+Proposition C.2.
+Remark 5.5. This decomposition of the approximation bias allows to leverage approximation re-
+sults for feed forward neural networks to obtain precise bounds (see for instance Berner et al., 2021;
+Shen et al., 2021). This is left for future work.
+Outline of the proof. The proof schematically works in two times. We first bound the two sources
+of bias by leveraging the continuity of the flow of a CDE. Informally, this theorem states that the
+difference ∆(terminal value) between the terminal value of two CDEs decomposes as
+∆(vector fields) + ∆(initial conditions) + ∆(driving paths).
+This neat decomposition allows us to bound the discretization bias since it depends on the terminal
+value of two CDEs whose driving paths differ. This property is illustrated in Figure 2. Combining
+these results with Theorem 4.1 gives Theorem 5.4.
+6 NUMERICAL ILLUSTRATIONS
+Training Dynamics. Our proofs rely on the restriction that all considered predictors, including
+ˆf D obtained by ERM, have parameters lying in a bounded set Θ. To check whether this hypothesis
+8
+
+===== PAGE 9 =====
+Published as a conference paper at ICLR 2024
+0.0
+0.5
+2.5
+0.0
+Value
+0.0 0.5 1.0
+Time
+5
+0
+0.4 0.6 0.8
+Sampling gap |D|
+0.36
+0.38Gen. error
+y = 0.35+0.02x
+1.0 1.2 1.4 1.6
+Avg. max. path variation
+0.36
+0.38Gen. error
+y=0.33+0.03x
+Figure 4: Left: latent state (Φ⊤zt)t at initialization (top) and after 10 (middle) resp. 100 (bot-
+tom) training steps as the NCDE learns to separate rough (in red) from smooth (in blue) paths
+on a fine grid. The figure shows examples from the test set. Center: Generalization error
+|n−1 ∑ ℓ(xD,i, yi) − ExD ,y ℓ(xD , y)| vs. sampling gap. Right: Generalization error vs. aver-
+age maximal path variation. We train 300 NCDEs, with Φ and the initialization layer left untrained
+to isolate the effect of the discretization, with time series downsampled on K = 5 points randomly
+chosen in [0, 1] for each run. Training is done with Adam with default parameters (Kingma & Ba,
+2014).
+is reasonable, we examine the evolution of the parameters’ norms during training. Figure 3 displays
+the evolution of the latent state of a shallow model (q = 1) through training, along with the evolution
+of the normalized parameter norm, in a teacher-student i.e. well-specified setup. The trained NCDE
+achieves perfect interpolation of the outcome but also, more surprisingly, almost perfect interpola-
+tion of the unobserved latent state. We also observe little dispersion of the parameters’ norm over
+multiple training instances.
+Effect of the Discretization. Our bounds highlight the effect of the discretization gap |D| on the
+generalization capacities of NCDEs. In our second experiment, presented in Figure 4, we consider a
+classification task in which a NCDE is trained to distinguish between rough (H = 0.4) and smoother
+(H = 0.6) discretized sample paths of a fractional Brownian Motion (fBM) with Hurst exponent
+H. We randomly downsample the paths, train the model and compute the generalization error in
+terms of binary cross entropy loss. We see a clear correlation between the generalization error and
+the sampling gap |D|. Since our bound involving |D| relies on the inequality
+max
+k=1,...,K
+‖‖‖xD,i tk+1 − xD,i tk ‖‖‖ ≤ max k=1,...,K Lx|tk+1 − tk| ≤ Lx|D|,
+we also check for correlation with the average maximal path variation
+n−1
+n∑
+i=1
+max
+k=0,...,K
+‖‖‖xD,i tk+1 − xD,i tk ‖‖‖ .
+As predicted, this quantity also correlates with the generalization error. This is consistent with the
+findings of Marion (2023), who observe that the generalization error of ResNets scales with the
+Lipschitz constant of the weights (see Appendix F.4 for a detailed discussion). All experimental
+details are given in Appendix E.
+7 CONCLUSION
+We have answered three open theoretical questions on NCDE. First, we have provided a general-
+ization bound for this class of models. In a second time, we have shown that under the hypothesis
+of CDE-based well-specified model, the approximation bias of NCDE decomposes into a sum of
+tractable biases. Most importantly, all our results are discretization-dependent and allow to precisely
+quantify the theoretical impact of the time series sampling on the model’s performance. Practical
+implications for the design of NCDEs and control theory are discussed in Appendix F.1.
+Acknowledgements. We thank Pierre Marion and Adeline Fermanian for proofreading and pro-
+viding insightful comments and remarks, and Cristopher Salvi for discussions on Controlled
+ResNets. LB conducted parts of this research while visiting MBZUAI’s Machine Learning De-
+partment (UAE).
+9
+
+===== PAGE 10 =====
+Published as a conference paper at ICLR 2024
+REFERENCES
+Francis Bach. Learning theory from first principles. Online version, 2021.
+Peter L Bartlett, Dylan J Foster, and Matus J Telgarsky. Spectrally-normalized margin bounds for
+neural networks. Advances in neural information processing systems, 30, 2017.
+Julius Berner, Philipp Grohs, Gitta Kutyniok, and Philipp Petersen. The modern mathematics of
+deep learning. arXiv preprint arXiv:2105.04026, pp. 86–114, 2021.
+Linus Bleistein, Adeline Fermanian, Anne-Sophie Jannot, and Agathe Guilloux. Learning the dy-
+namics of sparsely observed interacting systems. arXiv preprint arXiv:2301.11647, 2023.
+Zhengping Che, Sanjay Purushotham, Kyunghyun Cho, David Sontag, and Yan Liu. Recurrent
+neural networks for multivariate time series with missing values. Scientific reports, 8(1):6085,
+2018.
+Minshuo Chen, Xingguo Li, and Tuo Zhao. On generalization bounds of a family of recurrent neural
+networks. In International Conference on Artificial Intelligence and Statistics, pp. 1233–1243.
+PMLR, 2020a.
+Ricky TQ Chen, Yulia Rubanova, Jesse Bettencourt, and David K Duvenaud. Neural ordinary
+differential equations. Advances in neural information processing systems, 31, 2018.
+Ricky TQ Chen, Jens Behrmann, David K Duvenaud, and J¨orn-Henrik Jacobsen. Residual flows for
+invertible generative modeling. Advances in Neural Information Processing Systems, 32, 2019.
+Ricky TQ Chen, Brandon Amos, and Maximilian Nickel. Learning neural event functions for ordi-
+nary differential equations. arXiv preprint arXiv:2011.03902, 2020b.
+Ilya Chevyrev and Andrey Kormilitzin. A primer on the signature method in machine learning.
+arXiv preprint arXiv:1603.03788, 2016.
+Johnathan Chiu, Samuel Duffield, Max Hunter-Gordon, Kaelan Donatella, Max Aifer, and Andi
+Gu. Exploiting inductive biases in video modeling through neural cdes. arXiv preprint
+arXiv:2311.04986, 2023.
+Nicola Muca Cirone, Maud Lemercier, and Cristopher Salvi. Neural signature kernels as infinite-
+width-depth-limits of controlled resnets. arXiv preprint arXiv:2303.17671, 2023.
+Dean S Clark. Short proof of a discrete gronwall inequality. Discrete applied mathematics, 16(3):
+279–281, 1987.
+Bhaskar Dasgupta and Eduardo Sontag. Sample complexity for learning recurrent perceptron map-
+pings. Advances in Neural Information Processing Systems, 8, 1995.
+Edward De Brouwer, Jaak Simm, Adam Arany, and Yves Moreau. Gru-ode-bayes: Continuous
+modeling of sporadically-observed time series. Advances in neural information processing sys-
+tems, 32, 2019.
+Emilien Dupont, Arnaud Doucet, and Yee Whye Teh. Augmented neural odes. Advances in neural
+information processing systems, 32, 2019.
+Jeffrey L Elman. Distributed representations, simple recurrent networks, and grammatical structure.
+Machine learning, 7:195–225, 1991.
+Adeline Fermanian. Embedding and learning with signatures. Computational Statistics & Data
+Analysis, 157:107148, 2021.
+Adeline Fermanian, Pierre Marion, Jean-Philippe Vert, and G´erard Biau. Framing rnn as a kernel
+method: A neural ode approach. Advances in Neural Information Processing Systems, 34:3121–
+3134, 2021.
+Chris Finlay, J¨orn-Henrik Jacobsen, Levon Nurbekyan, and Adam Oberman. How to train your
+neural ode: the world of jacobian and kinetic regularization. In International conference on
+machine learning, pp. 3154–3164. PMLR, 2020.
+10
+
+===== PAGE 11 =====
+Published as a conference paper at ICLR 2024
+Peter K Friz and Nicolas B Victoir. Multidimensional stochastic processes as rough paths: theory
+and applications, volume 120. Cambridge University Press, 2010.
+Noah Golowich, Alexander Rakhlin, and Ohad Shamir. Size-independent sample complexity of
+neural networks. In Conference On Learning Theory, pp. 297–299. PMLR, 2018.
+James D Hamilton. Time series analysis. Princeton university press, 2020.
+Joshua Hanson and Maxim Raginsky. Fitting an immersed submanifold to data via sussmann’s orbit
+theorem. In 2022 IEEE 61st Conference on Decision and Control (CDC), pp. 5323–5328. IEEE,
+2022.
+Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image recog-
+nition. arxiv 2015. arXiv preprint arXiv:1512.03385, 14, 2015.
+Sepp Hochreiter and J¨urgen Schmidhuber. Lstm can solve hard long time lag problems. Advances
+in neural information processing systems, 9, 1996.
+John M Holte. Discrete gronwall lemma and applications. In MAA-NCS meeting at the University
+of North Dakota, volume 24, pp. 1–7, 2009.
+Patrick Kidger. On neural differential equations. arXiv preprint arXiv:2202.02435, 2022.
+Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differential equa-
+tions for irregular time series. Advances in Neural Information Processing Systems, 33:6696–
+6707, 2020.
+Diederik P Kingma and Jimmy Ba. Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980, 2014.
+Pascal Koiran and Eduardo D. Sontag. Vapnik-chervonenkis dimension of recurrent neural networks.
+Discrete Applied Mathematics, 86(1):63–79, 1998.
+Shuai Li, Kui Jia, Yuxin Wen, Tongliang Liu, and Dacheng Tao. Orthogonal deep neural networks.
+IEEE transactions on pattern analysis and machine intelligence, 43(4):1352–1368, 2019.
+Steven Cheng-Xian Li and Benjamin M Marlin. A scalable end-to-end gaussian process adapter for
+irregularly sampled time series classification. Advances in neural information processing systems,
+29, 2016.
+Pierre Marion. Generalization bounds for neural ordinary differential equations and deep residual
+networks. arXiv preprint arXiv:2305.06648, 2023.
+Stefano Massaroli, Michael Poli, Jinkyoo Park, Atsushi Yamashita, and Hajime Asama. Dissecting
+neural odes. Advances in Neural Information Processing Systems, 33:3952–3963, 2020.
+Mehryar Mohri, Afshin Rostamizadeh, and Ameet Talwalkar. Foundations of machine learning.
+MIT press, 2018.
+James Morrill, Patrick Kidger, Lingyi Yang, and Terry Lyons. Neural controlled differential equa-
+tions for online prediction tasks. arXiv preprint arXiv:2106.11028, 2021a.
+James Morrill, Cristopher Salvi, Patrick Kidger, and James Foster. Neural rough differential equa-
+tions for long time series. In International Conference on Machine Learning, pp. 7829–7838.
+PMLR, 2021b.
+Alexander Luke Ian Norcliffe, Lev Proleev, Diana Mincu, F Lee Hartsell, Katherine A Heller, and
+Subhrajit Roy. Benchmarking continuous time models for predicting multiple sclerosis progres-
+sion. Transactions on Machine Learning Research, 2023.
+Zhaozhi Qian, William Zame, Lucas Fleuren, Paul Elbers, and Mihaela van der Schaar. Integrat-
+ing expert odes into neural odes: pharmacology and disease progression. Advances in Neural
+Information Processing Systems, 34:11364–11383, 2021.
+11
+
+===== PAGE 12 =====
+Published as a conference paper at ICLR 2024
+R Rico-Martinez, JS Anderson, and IG Kevrekidis. Continuous-time nonlinear signal processing: a
+neural network based approach for gray box identification. In Proceedings of IEEE Workshop on
+Neural Networks for Signal Processing, pp. 596–605. IEEE, 1994.
+Ramiro Rico-Martinez, K Krischer, IG Kevrekidis, MC Kube, and JL Hudson. Discrete-vs.
+continuous-time nonlinear signal processing of cu electrodissolution data. Chemical Engineering
+Communications, 118(1):25–48, 1992.
+Stephen Roberts, Michael Osborne, Mark Ebden, Steven Reece, Neale Gibson, and Suzanne
+Aigrain. Gaussian processes for time-series modelling. Philosophical Transactions of the Royal
+Society A: Mathematical, Physical and Engineering Sciences, 371(1984):20110550, 2013.
+Yulia Rubanova, Ricky TQ Chen, and David K Duvenaud. Latent ordinary differential equations for
+irregularly-sampled time series. Advances in neural information processing systems, 32, 2019.
+Domenec Ruiz-Balet and Enrique Zuazua. Neural ode control for classification, approximation, and
+transport. SIAM Review, 65(3):735–773, 2023.
+Patrick Sch¨afer and Ulf Leser. Teaser: early and accurate time series classification. Data mining
+and knowledge discovery, 34(5):1336–1362, 2020.
+Nabeel Seedat, Fergus Imrie, Alexis Bellot, Zhaozhi Qian, and Mihaela van der Schaar. Continuous-
+time modeling of counterfactual outcomes using neural controlled differential equations. arXiv
+preprint arXiv:2206.08311, 2022.
+Zuowei Shen, Haizhao Yang, and Shijun Zhang. Neural network approximation: Three hidden
+layers are enough. Neural Networks, 141:160–173, 2021.
+Monica Simeoni, Paolo Magni, Cristiano Cammia, Giuseppe De Nicolao, Valter Croci, Enrico Pe-
+senti, Massimiliano Germani, Italo Poggesi, and Maurizio Rocchetti. Predictive pharmacokinetic-
+pharmacodynamic modeling of tumor growth kinetics in xenograft models after administration of
+anticancer agents. Cancer research, 64(3):1094–1101, 2004.
+Aladin Virmaux and Kevin Scaman. Lipschitz regularity of deep neural networks: analysis and
+efficient estimation. Advances in Neural Information Processing Systems, 31, 2018.
+Han Zhang, Xi Gao, Jacob Unterman, and Tom Arodz. Approximation capabilities of neural odes
+and invertible residual networks. In International Conference on Machine Learning, pp. 11086–
+11095. PMLR, 2020.
+Jingdong Zhang, Qunxi Zhu, and Wei Lin. Neural stochastic control. Advances in Neural Informa-
+tion Processing Systems, 35:9098–9110, 2022.
+12
+
+===== PAGE 13 =====
+Published as a conference paper at ICLR 2024
+The appendix is structured as follows. Appendix A gives preliminary results on CDEs and cover-
+ing numbers. Appendix B.3 collects the proofs of the generalization bound. Appendix C details
+the proof of the bounds of the approximation and discretization biases and the bound on the total
+risk. Proofs of Appendix A are given in Appendix D for the sake of clarity. Appendix E gives all
+experimental details.
+A MATHEMATICAL BACKGROUND
+A.1 RIEMANN-STIELTJES INTEGRAL
+Lemma A.1. Let f : [0, 1] → Rp×d be a continuous function, and g : [0, 1] → Rd be of finite total
+variation. Then Riemann-Stieljes integral
+∫ t
+0
+fsdgs ∈ Rp,
+where the product is understood in the sense of matrix-vector multiplication, is well-defined and
+finite for every t ∈ [0, 1].
+We refer to Friz & Victoir (2010) for a thorough introduction to the Riemann-Stieltjes integral.
+A.2 PICARD-LINDEL ¨OF THEOREM
+Theorem A.2. Let x be a continuous path of bounded variation, and assume that G : Rp → Rp×d
+is Lipschitz continuous. Then the CDE
+dzt = G(zt)dxt
+with initial condition z0 = φ⋆(x0) has a unique solution.
+A full proof can be found in Fermanian et al. (2021). Remark that since in our setting, NCDEs are
+Lipschitz since the neural vector fields we consider are Lipschitz (Virmaux & Scaman, 2018). This
+ensures that the solutions to NCDEs are well defined.
+We also need the following variation, which ensures that the CDE driven by ˜x is well-defined.
+Lemma A.3. Let x be a piecewise constant and right-continuous path taking finite values in Rd,
+with a finite number of discontinuities at 0 < t1, . . . , tK = 1, i.e.
+lim
+t→t+ i
+xt = xti
+and
+xt = xti
+for all t ∈ [ti, ti+1[, for all i = 1, . . . , K − 1. Assume that G : Rp → Rp×d is Lipschitz continuous.
+Then the CDE
+dzt = G(zt)dxt
+with initial condition z0 = φ⋆(x0) has a unique solution.
+This result can be obtained by first remarking that since x is piecewise constant, the solution to
+this CDE will also be piecewise constant, with discontinues at 0 < t1 < · · · < tK : indeed, the
+variations of x between two points of discontinuity being null, the variations of the solution will
+also be null between these two points. The solution can then be recursively obtained by seeing that
+for all t ∈ [ti, ti+1[
+zt = zti = zti−1 + G(zti−1 )(xti − xti−1 )
+with zt = φ⋆(z0) for t ∈ [t0, t1[, where t0 = 0, and ztK = y1 = ytK−1 + G(ytK−1 )(xtK − xtK−1 ).
+13
+
+===== PAGE 14 =====
+Published as a conference paper at ICLR 2024
+A.3 GRONWALL’S LEMMAS
+Lemma A.4 (Gronwall’s Lemma for CDEs). Let x : [0, 1] → Rd be a continuous path of bounded
+variations, and ϕ : [0, 1] → Rd be a bounded measurable function. If
+ϕ(t) ≤ Kt + Lx
+∫ t
+0
+ϕ(s) ∥dxs∥
+for all t ∈ [0, 1], where Kt is a time dependant constant, then
+ϕ(t) ≤ Kt exp
+(
+Lx ∥x∥1-var,[0,t]
+)
+for all t ≥ 0.
+See Friz & Victoir (2010) for a proof. Remark that this Lemma does not require ϕ(·) to be contin-
+uous. We also state a variant of the discrete Gronwall Lemma, which will allow us to obtain the
+bound for discrete inputs xD .
+Lemma A.5 (Gronwall’s Lemma for sequences). Let (yk)k≥0, (bk)k≥0 and (fk)k≥0 be positive
+sequences of real numbers such that
+yn ≤ fn +
+n−1∑
+l=0
+blyl
+for all n ≥ 0. Then
+yn ≤ fn +
+n−1∑
+l=0
+flbl
+n−1∏
+j=l+1
+(1 + bj )
+for all n ≥ 0.
+A proof can be found in Holte (2009) and Clark (1987). We finally need a variant of Gronwall’s
+Lemma for sequences.
+Lemma A.6. Let (uk)k≥0 be a sequence such that for all k ≥ 1,
+uk ≤ akuk−1 + bk
+for (ak)k≥1 and (bk)k≥1 two positive sequences. Then for all k ≥ 1
+uk ≤
+( k∏
+j=1
+aj
+)
+u0 +
+k∑
+j=1
+bj
+( k∏
+i=j+1
+ai
+)
+. (6)
+A.4 DUDLEY’S ENTROPY INTEGRAL
+We recall the following Lemma from Bartlett et al. (2017).
+Lemma A.7. Let H be a class of real-valued functions taking values in [−M, M ], for M > 0,
+and assume that 0 ∈ H. Then the empirical Rademacher complexity associated to a sample of n
+datapoints verifies
+Rad(H) ≤ inf
+η>0
+[
+4η√n + 12 n ∫ 2M √n η √ log N (H, s)ds ] . (7)
+A.5 COVERING NUMBERS
+First, we recall the definition of the covering number of a class of functions.
+Definition A.8. Let H = {h : U ⊂ Re → Rf } be a class of functions. The covering number
+N
+(
+H, η
+)
+of H is the minimal cardinality of a subset C ⊂ H such that for all h ∈ H, there exists
+ˆh ∈ C such that
+sup
+x∈U
+‖‖‖h(x) − ˆh(x) ‖‖‖ ≤ η.
+14
+
+===== PAGE 15 =====
+Published as a conference paper at ICLR 2024
+We state a Lemma from Chen et al. (2020a) bounding the covering number of sets of linear maps.
+Lemma A.9. Let G = {A ∈ Rf ×e s.t. ∥A∥ ≤ λ} for a given λ > 0. The covering number N (G, η)
+is upper bounded by
+(
+1 + 2 min(√e, √f )λ η )ef .
+15
+
+===== PAGE 16 =====
+Published as a conference paper at ICLR 2024
+We now proceed to prove our main results. Let us precisely detail the different steps of our proofs.
+1. For the generalization bound, the first step consists in showing that NCDEs are Lipschitz
+with respect to their parameters, which we do in Theorem B.6. This leverages the continuity
+of the flow, since we aim at bounding the difference between two NCDEs with different
+parameters but identical driving paths.
+2. Building on Chen et al. (2020a), we then obtain a covering number for NCDE.
+3. We connect the covering number of FΘ and F D Θ to its Rademacher complexity building on
+arguments made by Bartlett et al. (2017) in Proposition 4.2.
+4. Once this last result is obtained, we can obtain the generalization bound by resorting to
+classical techniques (Mohri et al., 2018).
+5. The bound of the discretization bias, stated in Proposition C.1, follows from the continuity
+of the flow given in Theorem B.5. Indeed, the discretization error depends on the difference
+between z1 and zD 1 , which are solutions to identical CDE, but with different driving paths
+x and embedded path ˜x.
+6. The bound of the approximation bias is obtained in a similar fashion. Indeed, it directly
+depends on the difference between z⋆ 1 and z1. However, this time, only the initial condition
+and the vector fields are different, while the driving paths are identical.
+7. The bound on the total risk is obtained by combining all the precedent elements and using
+a symmetrization argument to upper bound the two worst case bounds.
+B PROOF OF THE GENERALIZATION BOUND
+B.1 LIPSCHITZ CONTINUITY OF NEURAL VECTOR FIELDS
+We first state a series of Lemmas on the Lipschitz continuity of neural vector fields. We first prove
+Lipschitz continuity with respect to their inputs.
+Lemma B.1. Let Gψ be a neural vector field of depth q ≥ 1 as defined in Equation 1. Then for all
+z, w ∈ Rp
+∥Gψ (z) − Gψ (w)∥ ≤
+(
+Lσ BA
+)q
+∥z − w∥ (8)
+Our second Lemma shows that the operator norm of neural vector fields grows linearly with z.
+Lemma B.2. Let Gψ : Rp → Rp×d be a neural vector field of depth q. For all z ∈ Rp, we have
+∥Gψ (z)∥ ≤
+(
+Lσ BA
+)q
+∥z∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA − 1 (9)
+and in particular
+∥Gψ (0)∥ ≤ Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA − 1 = κΘ(0). (10)
+Let Gψ1 and Gψ2 be two deep neural vector fields, as defined in Equation 1, with learnable param-
+eters ψ1 = ( A1 q , . . . , A1 1, b1 q , . . . , b1 1 ) and ψ2 = ( A2 q , . . . , A2 1, b2 q , . . . , b2 1 ) . We have the following
+Lemma.
+Lemma B.3 (Lipschitz Continuity w.r.t. the parameters). Let z ∈ Rp and Gψ1 , Gψ2 : Rp → Rp×d
+be two neural vector fields defined as above. Then for all z ∈ Rp
+‖‖Gψ1 (z) − Gψ2 (z) ‖‖ op ≤ q∑
+j=1
+[
+C j b ‖‖b1 j − b2 j ‖‖ + C j A(z) ‖‖A1 j − A2 j ‖‖ ] (11)
+for (C j b)q j=1 and (C j A(z))q j=1 two sequences of constants explicitly given in the proof.
+16
+
+===== PAGE 17 =====
+Published as a conference paper at ICLR 2024
+B.2 AN UPPER BOUND ON THE TOTAL VARIATION OF THE SOLUTION OF A CDE
+We have the following bound on the total variation of the solution to a CDE.
+Proposition B.4. Let F : Rp×d → Rd be a Lipschitz vector field with Lipschitz constant LF and
+x = (xt)t∈[0,1] be a continuous path of total variation bounded by Lx. Let z = (zt)t∈[0,1] be the
+solution of the CDE
+dzt = F(zt)dxt
+with initial condition z0 ∈ Rp. Then for all t ∈ [0, 1], we have that
+∥z∥1-var,[0,t] ≤ C1(F) ∥x∥1-var,[0,t]
+with
+C1(F) :=
+[
+LF
+(
+∥z0∥ + ∥F(0)∥op Lx
+)
+exp(LFLx) + ∥F(0)∥op
+]
+exp(LFLx).
+One also has that the total variations of z and zD are both upper bounded and we have
+∥z∥1-var ≤
+[(
+Lσ BA
+)q 1
+BΦ
+MΘ + κΘ(0)
+]
+exp((Lσ BA)q Lx)Lx
+and
+‖‖zD ‖‖ 1-var [( Lσ BA )q 1 BΦ M D Θ + κΘ(0) ] exp((Lσ BA)q Lx)Lx. (12)
+The proof is given in Appendix D.5.
+B.3 CONTINUITY OF THE FLOW OF A CDE
+The following theorem is central for our analysis of the approximation bias. Its core idea is that the
+difference between the solution of two CDEs can be upper bounded by the sum of the differences
+between their vector fields, their driving paths and their initial values.
+Theorem B.5. Let F, G : Rp → Rp×d be two Lipschitz vector fields with Lipschitz constants
+LF, LG. Let x, r be either continuous or piecewise constant paths of total variations bounded by
+Lx and Lr . Consider the controlled differential equations
+dwt = F(wt)dxt and dvt = G(vt)drt
+with initial conditions w0 ∈ Rp and v0 ∈ Rp respectively. We have that
+∥wt − vt∥ ≤
+(
+∥w0 − v0∥ + ∥x0 − r0∥
++ ∥x − r∥∞,[0,t]
+(
+1 + LFLr C1(F)
+)
++ max
+v∈Ω
+∥F(v) − G(v)∥op Lr
+)
+× exp(LFLx).
+where the constant C1(F) is given in Proposition B.4 and the set Ω is defined as
+Ω =
+{
+u ∈ Rp | ∥u∥ ≤ (∥v0∥ + ∥G(0)∥op Lr ) exp(LGLr ) } .
+The proof is given in Appendix D.6. We stress that any combination of continuous and piecewise
+constant paths can be used.
+Using this result, we obtain the following theorem on the difference between predictors.
+Theorem B.6. Let fθ1 , fθ2 ∈ FΘ two predictors with respective parameters θ1 = (ψ1, U1, v1, Φ1)
+and θ2 = (ψ2, U2, v2, Φ2). We have that
+|fθ1 (x) − fθ2 (x)|
+17
+
+===== PAGE 18 =====
+Published as a conference paper at ICLR 2024
+is upper bounded by
+MΘ ∥Φ1 − Φ2∥ + CA
+q∑
+j=1
+‖‖A1 j − A2 j ‖‖ + Cb q∑
+j=1
+‖‖b1 j − b2 j ‖‖ + CU ∥U1 − U2∥ + Cv ∥v1 − v2∥ .
+In turn,
+|fθ1 (xD ) − fθ2 (xD )|
+is upper bounded by
+M D Θ ∥Φ1 − Φ2∥ + C D A
+q∑
+j=1
+‖‖A1 j − A2 j ‖‖ + C D b q∑
+j=1
+‖‖b1 j − b2 j ‖‖ + CU ∥U1 − U2∥ + Cv ∥v1 − v2∥ .
+The Lipschitz constants are given explicitly in the proof.
+The proof is in Appendix D.7.
+B.4 PROOF OF PROPOSITION 4.2 (COVERING NUMBER)
+We follow the proof strategy of Chen et al. (2020a). Starting from Theorem B.6, one can see that
+since
+sup
+x
+∥fθ1 (x) − fθ2 (x)∥
+≤ MΘ ∥Φ1 − Φ2∥ + CA
+q∑
+j=1
+‖‖A1 j − A2 j ‖‖ + Cb q∑
+j=1
+‖‖b1 j − b2 j ‖‖ + CU ∥U1 − U2∥ + Cv ∥v1 − v2∥ ,
+where the supremum is taken on all x such that ∥x∥1-var,[0,1] ≤ Lx and ∥x0∥ ≤ Bx, it is sufficient to
+have ˆθ = ( ˆΦ, ˆψ, ˆU, ˆv) such that for all j = 1, . . . , q‖‖‖Aj − ˆAj ‖‖‖ ≤ η (2q + 3)CA , ‖‖‖bj − ˆbj ‖‖‖ ≤ η (2q + 3)Cb , (13)
+and ‖‖‖Φ − ˆΦ ‖‖‖ ≤ η (2q + 3)MΘ , ‖‖‖U − ˆU ‖‖‖ ≤ η (2q + 3)CU , ∥v − ˆv∥ ≤ η (2q + 3)Cv (14)
+to obtain an η covering of FΘ, since in this case we get that
+sup
+x
+‖‖fθ1 (x) − fˆθ (x) ‖‖ ≤ η. (15)
+We now use Lemma A.9 and denote by GΦ = {h : z ↦→ Φ⊤z, ∥Φ∥ ≤ BΦ}, and use the correspond-
+ing definitions for GAj , Gbj , GU and Gv . We first get that
+N
+(
+GΦ, η (2q + 3)MΘ ) ≤ ( 1 + (4q + 6)BΦMΘ η )p , (16)
+N
+(
+GU, η (2q + 3)CU ) ≤ ( 1 + (4q + 6) min{√p, √ d}BUCU η )dp and (17)
+N
+(
+Gv , η (2q + 3)Cv ) ≤ ( 1 + (4q + 6)Bv Cv η )p . (18)
+Turning to ψ, for all j = 1, . . . , q − 1
+N
+(
+GAj , η (2q + 3)CA ) ≤ ( 1 + (4q + 6)√pBACA η )p2 (19)
+N
+(
+Gbj , η (2q + 3)Cb ) ≤ ( 1 + (4q + 6)√pBbCb η )p , (20)
+(21)
+18
+
+===== PAGE 19 =====
+Published as a conference paper at ICLR 2024
+and finally, since Aq and bq do not have the same dimension as the previous weights and biases,
+N
+(
+GAq , η (2q + 3)CA ) ≤ ( 1 + (4q + 6)√dpBACA η )dp2 , (22)
+N
+(
+Gbq , η (2q + 3)Cb ) ≤ ( 1 + (4q + 6) min{ √ d, √p}BbCb η )dp (23)
+The covering number of FΘ is obtained by multiplying the covering number of each functional class
+(Chen et al., 2020a). Defining
+K1 := max{BΦMΘ, Bv Cv }, (24)
+K2 := max{BbCb, BACA, BUCU} (25)
+(26)
+and using the fact that min{
+√
+d, √p} ≤ √dp,we finally get that N (FΘ, η) is upper bounded by
+(
+1 + (4q + 6)K1
+η
+)2p
+×
+(
+1 + (4q + 6)K2
+η
+√p
+)(q−1)p(1+p)
+(27)
+×
+(
+1 + (4q + 6)K2
+η
+√
+dp
+)2dp
+×
+(
+1 + (4q + 6)K2
+η
+√
+dp
+)dp2
+(28)
+which is itself bounded by
+(
+1 + (4q + 6)K1
+η
+)2p
+×
+(
+1 + (4q + 6)K2
+η
+√p
+)(q−1)p(1+p)
+×
+(
+1 + (4q + 6)K2
+η
+√
+dp
+)dp(2+p)
+(29)
+The proof is identical for inputs xD , but with constants
+K D 1 := max{BΦM D Θ , Bv Cv }, (30)
+K D 2 := max{BbC D b , BAC D A , BUCU} (31)
+where the constant M D Θ is given in Lemma 3.3, the constants BA, Bb, BU and Bv are given in
+Section 3.1 and the remaining constants come from the proof provided in D.7. This concludes the
+proof.
+B.5 PROOF OF PROPOSITION 4.2 (RADEMACHER COMPLEXITY)
+We apply Lemma A.7 to the class FΘ. We trivially have that 0 ∈ F , since this function is recovered
+by taking θ = 0. By Lemma 3.3, the value of fθ is bounded by
+MΘ = BΦLσ exp
+(
+(BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) . (32)
+19
+
+===== PAGE 20 =====
+Published as a conference paper at ICLR 2024
+In our setup, we get, from Proposition 4.2, that
+∫ 2MΘ √n
+η
+√
+log N (FΘ, s)ds (33)
+≤
+∫ 2MΘ √n
+η
+[
+2p log
+(
+1 + (4q + 6)K1
+s
+)
++ (q − 1)p(p + 1) log
+(
+1 + (4q + 6)√pK2
+s
+)
+(34)
++ dp(2 + p) log
+(
+1 + (4q + 6)√dpK1
+s
+)]1/2
+ds (35)
+≤ 2MΘ
+√n
+[
+2p log
+(
+1 + (4q + 6)K1
+η
+)
++ (q − 1)p(p + 1) log
+(
+1 + (4q + 6)√pK2
+η
+)
+(36)
++ dp(2 + p) log
+(
+1 + (4q + 6)√dpK2
+η
+)] 1 2
+. (37)
+Since for x > 1, log(1 + x) ≤ log(2x), we have, for η small enough that
+∫ 2MΘ √n
+η
+√
+log N (FΘ, s)ds (38)
+≤ 2MΘ
+√n
+[
+2p log (8q + 12)K1
+η + (q − 1)p(p + 1) log (8q + 12)√pK2 η (39)
++ dp(2 + p) log (8q + 12)√dpK2
+η
+] 1
+2
+(40)
+Taking η = 1√n , one gets that Rad(FΘ) is upper bounded by
+4
+n + 24MΘ√n
+[
+2p log
+(
+Cq
+√nK1 ) + (q − 1)p(p + 1) log ( Cq √npK2 ) + dp(2 + p) log ( Cq √ ndpK2 )
+] 1
+2
+with Cq = (8q + 12).
+B.6 PROOF OF THEOREM 4.1
+We can direcltly apply the results from Mohri et al. (2018), Theorem 11.3. Since our loss is Lℓ-
+Lipschitz and bounded by Mℓ, this gets us that with probability at least 1 − δ,
+RD ( ˆf D ) ≤ Rn( ˆf D ) + 24M D Θ Lℓ√n √ 2pU D 1 + (q − 1)p(p + 1)U D 2 + dp(2 + p)U D 3 + Mℓ √ log 1/δ 2n
+(41)
+with U D 1 := log Cq √nK D 1 , U D 2 := log Cq √npK D 2 and U D 3 := log Cq √ndpK D 2 .
+20
+
+===== PAGE 21 =====
+Published as a conference paper at ICLR 2024
+C PROOF OF BIAS BOUNDS
+C.1 PROOF OF LEMMA 5.3
+For all f ∈ FΘ, we have the decomposition
+RD ( ˆf D ) − R(f ∗) = RD ( ˆf D ) − RD n ( ˆf D ) (42)
++ RD n ( ˆf D ) − RD n (f ) (43)
++ RD n (f ) − Rn(f ) (44)
++ Rn(f ) − R(f ) (45)
++ R(f ) − R(f ⋆). (46)
+By optimality of ˆf D , we have that almost surely
+RD n ( ˆf D ) − RD n (f ) ≤ 0. (47)
+One is then left with the inequality
+RD ( ˆf D ) − R(f ∗) ≤ RD ( ˆf D ) − RD n ( ˆf D ) (48)
++ RD n (f ) − Rn(f ) (49)
++ Rn(f ) − R(f ) (50)
++ R(f ) − R(f ⋆). (51)
+Taking the supremum on the two differences between the empirical and expected risk yields that
+RD ( ˆf D ) − R(f ∗) ≤ sup
+g∈FΘ
+[
+RD (g) − RD n (g) ] + sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
+(52)
++ RD n (f ) − Rn(f ) + R(f ) − R(f ⋆). (53)
+This concludes the proof.
+C.2 BOUNDING THE DISCRETIZATION BIAS
+We have the following bound of the discretization bias.
+Proposition C.1. For any fθ ∈ FΘ, we have that
+RD n (fθ ) − Rn(fθ ) ≤ C 1 Θ|D|,
+where C 1 Θ is equal to
+LℓBΦLx
+[
+1 +
+(
+Lσ BA
+)q (( Lσ BA )q min{M D Θ , MΘ} BΦ + κΘ(0) ) Lx
+]
+.
+Proof. Take fθ ∈ FΘ. We have
+RD n (fθ ) − Rn(fθ ) = 1 n
+n∑
+i=1
+[
+ℓ(yi, fθ (xD,i)) − ℓ(yi, fθ (xi)) ] . (54)
+Considering a single individual i ∈ {1, . . . , n}, we have
+ℓ(yi, fθ (xD,i)) − ℓ(yi, fθ (xi)) ≤ Lℓ|fθ (xD,i) − fθ (xi)| (55)
+using the Lipschitz continuity of the loss function with respect to its second argument. From the
+Cauchy-Schwarz inequality, it follows that
+|fθ (xD,i) − fθ (xi)| = |Φ⊤( zD,i 1 − zi 1 ) | ≤ BΦ ‖‖‖zD,i 1 − zi 1 ‖‖‖ (56)
+21
+
+===== PAGE 22 =====
+Published as a conference paper at ICLR 2024
+where zD,i and zi 1 refer to the endpoint of the latent space trajectory of the NCDE, resp. with
+discrete and continuous input, associated to the predictor fθ .
+zD,i 1 = fθ (xD,i) and zi 1 = fθ (xi) correspond to the endpoint of two CDEs with identical vector
+field and identical initial condition, but whose driving paths differ.
+We are now ready to use the continuity of the flow stated in Theorem B.5. zD,i 1 = fθ (xD,i) and
+zi 1 = fθ (xi) correspond to the endpoint of two CDEs with identical vector field and identical initial
+condition, but whose driving paths differ. Theorem B.5 thus collapses to
+‖‖‖zD,i 1 − zi 1 ‖‖‖ ≤ exp ( LGψ Lx )( 1 + LGψ LxC1(Gψ ) ) ‖‖xi − ˜xi‖‖ ∞,[0,1] , (57)
+where LGψ is the Lipschitz constant of the neural vector field Gψ . Since, according to Lemmas B.1
+and B.2,
+LGψ =
+(
+Lσ BA
+)q
+and
+C1(Gψ ) =
+[(
+Lσ BA
+)q 1
+BΦ
+min{MΘ, M D Θ } + κΘ(0) ]
+we obtain the inequality‖‖‖zD,i 1 − zi 1 ‖‖‖ (58)
+≤ exp
+(
+(Lσ BA)q Lx
+) ‖‖x − ˜xi‖‖ ∞,[0,1]
+[
+1 +
+(
+Lσ BA
+)q (( Lσ BA )q min{M D Θ , MΘ} BΦ + κΘ(0) ) Lx
+]
+(59)
+We also have that ‖‖xD,i − xi‖‖ ∞,[0,1] = max j=1,...,K max s∈[tj ,tj+1 ] ‖‖‖xi tj − xi s ‖‖‖ ≤ Lx|D| (60)
+since the discretization is identical between individuals. Putting everything together, this yields for
+all i = 1, . . . , n that
+|fθ (xD,i) − fθ (xi)| (61)
+≤ BΦ exp
+(
+(Lσ BA)q Lx
+)
+Lx
+[
+1 +
+(
+Lσ BA
+)q (( Lσ BA )q min{M D Θ , MΘ} BΦ + κΘ(0) ) Lx
+]
+|D|
+(62)
+and finally
+RD n (fθ ) − Rn(fθ ) (63)
+≤ LℓBΦ exp
+(
+(Lσ BA)q Lx
+)
+Lx
+[
+1 +
+(
+Lσ BA
+)q (( Lσ BA )q min{M D Θ , MΘ} BΦ + κΘ(0) ) Lx
+]
+|D|
+(64)
+=: C 1 Θ|D|. (65)
+This concludes the proof.
+C.3 BOUNDING THE APPROXIMATION BIAS
+We have the following bound of the approximation bias.
+Proposition C.2. For any fθ ∈ FΘ with parameters θ = (Φ, ψ, U, v) the approximation bias
+R(fθ ) − R(f ∗) is bounded from above by
+LℓBΦ exp(LG⋆ Lx)Lx ∥Gψ − G⋆∥∞,Ω + LℓBΦ exp(LG⋆ Lx) ∥φ⋆ − NNU,v ∥∞,Bx
++ LℓMΘ
+BΦ
+∥Φ⋆ − Φ∥ ,
+where
+Ω =
+{
+u ∈ Rp | ∥u∥ ≤ (Lσ (BUBx + Bv ) + Lσ BbLx) exp(Lσ BALx) } .
+22
+
+===== PAGE 23 =====
+Published as a conference paper at ICLR 2024
+Figure 5: A schematic illustration of the main bounded sets used in the proof. The initial values of
+the time series used for initializing the NCDE lie in the orange ball of diameter Bx. The value z0
+then lies in the blue ball B1, whose diameter is upper bounded by a function of BU, Bv , Bx and Lσ .
+Finally, the trajectories evolves during time but stay within the ball ΩD .
+Proof. For any fθ ∈ FΘ with continuous input, the approximation bias writes
+R(fθ ) − R(f ⋆) = E [ ℓ(y, fθ (x)) − ℓ(y, f ⋆(x)) ] . (66)
+Using the Lipschitz continuity of ℓ and the Cauchy-Schwarz inequality, one gets
+ℓ(y, fθ (x)) − ℓ(y, f ⋆(x)) ≤ Lℓ ∥Φ⋆ − Φ∥ ∥z1∥ + LℓBΦ ∥z⋆ 1 − z1∥ . (67)
+Since z⋆ 1 and z1 are the solution to two CDEs with different vector fields and different initial condi-
+tions, the continuity of the flow stated in Theorem B.5 yields
+∥z⋆ 1 − z1∥ ≤ exp(LG⋆ Lx) [ L max u∈Ω ∥Gψ (u) − G⋆(u)∥ + max ∥u∥≤Bx ∥φ⋆(u) − NNU,v (u)∥ ] (68)
+where
+Ω ⊂
+{
+u ∈ Rp | ∥u∥ ≤ 1 BΦ MΘ }
+Putting everything together and taking expectations yields
+R(fθ ) − R(f ⋆) ≤ LℓBΦ exp(LG⋆ Lx)
+[
+Lx max u∈Ω ∥Gψ (u) − G⋆(u)∥ (69)
++ max
+∥u∥≤Bx
+∥φ⋆(u) − NNU,v (u)∥
+]
+(70)
++ LℓMΘ
+BΦ
+∥Φ⋆ − Φ∥ . (71)
+This concludes the proof.
+C.4 PROOF OF THEOREM 5.4
+We gave bounds for the discretization and approximation biases in Propositions C.1 and C.2. We
+now have to bound sup
+g∈FΘ
+[
+RD (g) − RD n (g) ] and sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
+to obtain a bound for the
+23
+
+===== PAGE 24 =====
+Published as a conference paper at ICLR 2024
+total risk via the total risk decomposition given in Lemma 5.3. It is clear that for any predictor fθ
+parameterized by θ = (Φ, ψ, U, v) we have
+RD ( ˆf D ) − R(f ∗) (72)
+≤ sup
+g∈FΘ
+[
+RD (g) − RD n (g) ] + sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
+(73)
++ LℓC 1 Θ|D| (74)
++ LℓBΦ exp(LG⋆ Lx)
+[
+Lx ∥Gψ − G⋆∥∞,Ω + ∥φ⋆ − NNU,v ∥∞,Bx
+]
+(75)
++ LℓMΘ
+BΦ
+∥Φ⋆ − Φ∥ . (76)
+Now, by a classical symmetrization argument - see for instance Bach (2021), Proposition 4.2 - the
+obtained bounds on the Rademacher complexity imply that
+sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
+≤ 2Rad(FΘ) (77)
+and
+sup
+g∈F D Θ
+[
+RD (g) − RD n (g) ] ≤ 2Rad(F D Θ ). (78)
+This gives
+sup
+g∈FΘ
+[
+RD (g) − RD n (g) ] + sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
+≤ 4 max{Rad(F D Θ ), Rad(FΘ)} (79)
+To finish the proof, notice that since the risk decomposition
+RD ( ˆf D ) − R(f ∗) ≤ sup
+g∈FΘ
+[
+RD (g) − RD n (g) ] + sup
+g∈FΘ
+[
+R(g) − Rn(g)
+]
++ RD n (f ) − Rn(f ) + R(f ) − R(f ⋆)
+≤ 4 max{Rad(F D Θ ), Rad(FΘ)} + C 1 Θ|D|
++ LℓBΦ exp(LG⋆ Lx)
+[
+Lx ∥Gψ − G⋆∥∞,Ω + ∥φ⋆ − NNU,v ∥∞,Bx
+]
++ LℓMΘ
+BΦ
+∥Φ⋆ − Φ∥
+holds for every fθ ∈ FΘ parameterized by (Φ, ψ, U, v), one may take the infimum over all possible
+predictors in FΘ. Since this parameter space is compact by definition, the infimum is a minimum
+and
+RD ( ˆf D ) − R(f ∗)
+≤ 4 max{Rad(F D Θ ), Rad(FΘ)} + C 1 Θ|D|
++ LℓBΦ exp(LG⋆ Lx)
+[
+Lx min ψ ∥Gψ − G⋆∥∞,Ω + min U,v ∥φ⋆ − NNU,v ∥∞,Bx
+]
++ LℓMΘ
+BΦ
+min
+Φ
+∥Φ⋆ − Φ∥
+| {z }
+=0
+which concludes the proof.
+24
+
+===== PAGE 25 =====
+Published as a conference paper at ICLR 2024
+D SUPPLEMENTARY PROOFS
+D.1 PROOF OF LEMMA B.1
+Take Gψ : Rp → Rp×d a neural vector field and z, w ∈ Rp. Define
+µh(z) := σ
+(
+Ahσ
+(
+Ah−1σ
+(
+. . . σ
+(
+A1z + b1
+))
++ bh−1
+)
++ bh
+)
+for all h = 2, . . . , q. One directly has
+∥Gψ (z) − Gψ (w)∥ = ∥µq (z) − µq (w)∥ ≤ Lσ
+‖‖Aq ( µq−1(z) − µq−1(w) )‖‖ (80)
+≤ Lσ BA ∥µq−1(z) − µq−1(w)∥ (81)
+≤ . . . (82)
+≤
+(
+Lσ BA
+)q
+∥z − w∥ . (83)
+This proves our claim.
+D.2 PROOF OF LEMMA B.2
+Let z ∈ Rp and define
+µh(z) := σ
+(
+A1 hσ ( A1 h−1σ ( . . . σ ( A1 1z + b1 1 )) + b1 h−1 ) + b1 h )
+for all h = 2, . . . , q. We have
+∥Gψ (z)∥op = ∥µq (z)∥op (84)
+≤ ∥µq (z) − µq (0) + µq (0)∥ (85)
+≤ ∥µq (z) − µq (0)∥ + ∥µq (0)∥ . (86)
+Using Lemma B.1, we have that
+∥µq (z) − µq (0)∥ ≤
+(
+Lσ BA
+)q
+∥z∥ . (87)
+To finish the proof, we have to bound ∥µq (0)∥. Since
+∥µq (0)∥ = ∥µq (0) − σ(0)∥ ≤ Lσ ∥Aq µq−1(0)∥ + Lσ Bb (88)
+≤ Lσ BA ∥µq−1(0)∥ + Lσ Bb, (89)
+using Lemma A.6 yields
+∥µq (0)∥ ≤
+(
+Lσ BA
+)q−1
+∥σ(b1)∥ + Lσ Bb
+q−2∑
+j=0
+(
+Lσ BA
+)j
+(90)
+≤ Lσ Bb
+q−1∑
+j=0
+(
+Lσ BA
+)j
+(91)
+= Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA − 1 . (92)
+Combining everything yields
+∥Gψ (z)∥op ≤
+(
+Lσ BA
+)q
+∥z∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA − 1 . (93)
+25
+
+===== PAGE 26 =====
+Published as a conference paper at ICLR 2024
+D.3 PROOF OF LEMMA B.3
+Define
+µ1 h(z) := σ ( A1 hσ ( A1 h−1σ ( . . . σ ( A1 1z + b1 1 )) + b1 h−1 ) + b1 h )
+and
+µ2 h(z) := σ ( A2 hσ ( A2 h−1σ ( . . . σ ( A2 1z + b2 1 )) + b2 h−1 ) + b2 h )
+for all h = 2 . . . , q. The indice h therefore refers to the depth of the neural vector field.
+For the first hidden layer, we have
+‖‖‖σ ( A1 1z + b1 1 ) − σ ( A2 1z + b2 1 )‖‖‖ ≤ Lσ ‖‖b1 1 − b2 1 ‖‖ + Lσ ‖‖A1 1z − A2 1z ‖‖ (94)
+≤ Lσ
+‖‖b1 1 − b2 1 ‖‖ + Lσ ‖‖A1 1 − A2 1 ‖‖ ∥z∥ . (95)
+Similarly, for any h = 2, . . . , q,‖‖µ1 h(z) − µ2 h(z) ‖‖ = ‖‖σ ( A1 hµ1 h−1(z) + b1 h ) − σ ( A2 hµ2 h−1(z) + b2 h )‖‖ (96)
+≤ Lσ
+‖‖A1 hµ1 h−1(z) − A2 hµ2 h−1(z) ‖‖ + Lσ ‖‖b1 h − b2 h ‖‖ (97)
+≤ Lσ
+‖‖‖ ( A1 h − A2 h + A2 h ) µ1 h−1(z) − A2 hµ2 h−1(z) ‖‖‖ + Lσ ‖‖b1 h − b2 h ‖‖ (98)
+≤ Lσ
+‖‖A1 h − A2 h ‖‖ ‖‖µ1 h−1(z) ‖‖ + Lσ ‖‖A2 h ‖‖ ‖‖µ1 h−1(z) − µ2 h−1(z) ‖‖ (99)
++ Lσ
+‖‖b1 h − b2 h ‖‖ . (100)
+Since we have assumed that
+‖‖A2 q ‖‖ ≤ BA, this yields‖‖µ1 h(z) − µ2 h(z) ‖‖ ≤ Lσ ‖‖A1 h − A2 h ‖‖ ‖‖µ1 h−1(z) ‖‖ + Lσ BA ‖‖µ1 h−1(z) − µ2 h−1(z) ‖‖ (101)
++ Lσ
+‖‖b1 h − b2 h ‖‖ . (102)
+We may now use Lemma A.6 to get that
+‖‖µ1 q (z) − µ2 q (z) ‖‖ ≤ Lσ q∑
+j=2
+[ ‖‖A1 j − A2 j ‖‖ ‖‖µ1 j−1(z) ‖‖ + ‖‖b1 j − b2 j ‖‖ ]( Lσ BA )q−j (103)
++
+(
+Lσ BA
+)q−1 ‖‖‖σ ( A1 1z + b1 1 ) − σ ( A2 1z + b2 1 )‖‖‖ (104)
+≤ Lσ
+q∑
+j=2
+[ ‖‖A1 j − A2 j ‖‖ ‖‖µ1 j−1(z) ‖‖ + ‖‖b1 j − b2 j ‖‖ ]( Lσ BA )q−j (105)
++ Lq σ Bq−1 A ‖‖b1 1 − b2 1 ‖‖ + Lq σ Bq−1 A ‖‖A1 1 − A2 1 ‖‖ ∥z∥ . (106)
+We may now use Lemma B.2. For all h = 1, . . . , q, we have‖‖µ1 h(z) ‖‖ ≤ αh ∥z∥ + βh (107)
+with
+αh :=
+(
+Lσ BA
+)h
+and βh := Lσ Bb
+(
+Lσ BA
+)h
+− 1
+Lσ BA − 1 . (108)
+We furthermore let α0 := 1 and β0 = 0. One then has‖‖µ1 q (z) − µ2 q (z) ‖‖ (109)
+≤ Lσ
+q∑
+j=1
+[ ‖‖A1 j − A2 j ‖‖ ( αj−1 ∥z∥ + βj−1 ) + ‖‖b1 j − b2 j ‖‖ ]( Lσ BA )q−j (110)
+and thus
+‖‖Gψ1 (z) − Gψ2 (z) ‖‖ op ≤ q∑
+j=1
+[
+C j b ‖‖b1 j − b2 j ‖‖ + C j A(z) ‖‖A1 j − A2 j ‖‖ ] (111)
+with C j A(z) := ( Lσ BA )q−j Lσ ( αj−1 ∥z∥ + βj−1 ) and C j b = ( Lσ BA )q−j Lσ . This proves our
+claim.
+26
+
+===== PAGE 27 =====
+Published as a conference paper at ICLR 2024
+D.4 PROOF OF LEMMA 3.3 AND LEMMA 5.2
+We recall that ∥W ∥op := max ∥x∥=1 ∥W x∥, and that ∥W ∥op ≤ ∥W ∥, which means that ∥W x∥ ≤
+∥W ∥ ∥x∥ for all x. We first prove this result for a general CDE
+dzt = F(zt)dxt
+with initial condition z0 ∈ Rp, where the driving path x is supposed to be continuous of bounded
+variation (or piecewise constant with a finite number of discontinuities.)
+By definition,
+zt = z0 +
+∫ t
+0
+F(zt)dxt. (112)
+Taking norms, this yields
+∥zt∥ ≤ ∥z0∥ +
+∫ t
+0
+∥F(zt)∥op ∥dxt∥ . (113)
+Notice that since we have assumed F to be Lipschitz, we have that for all z ∈ Rp
+∥F(z)∥op ≤ ∥F(z) − F(0)∥op + ∥F(0)∥op (114)
+≤ ∥F(z) − F(0)∥ + ∥F(0)∥op (115)
+≤ LF ∥z∥ + ∥F(0)∥op , (116)
+where the last inequality follows from the fact that F is Lipschitz. It follows that
+∥zt∥ ≤ ∥z0∥ +
+∫ t
+0
+(LF ∥zt∥ + ∥F(0)∥op) ∥dxt∥ . (117)
+Using the fact that
+∫ t
+0 ∥dxs∥ = ∥x∥1-var,[0,t], one gets
+∥zt∥ ≤ ∥z0∥ + ∥F(0)∥op ∥x∥1-var,[0,t] + LF
+∫ t
+0
+∥zs∥ ∥dxs∥ . (118)
+Applying Gronwall’s Lemma for CDEs yields
+∥zt∥ ≤
+(
+∥z0∥ + ∥F(0)∥op ∥x∥1-var,[0,t]
+)
+exp
+(
+LF ∥x∥1-var,[0,t]
+)
+. (119)
+Now, turning to the generative CDE equation 5, we obtain as a consequence that
+|y| ≤ BΦ
+(
+B⋆ φ + ∥G⋆(0)∥op Lx
+)
+exp
+(
+LG⋆ Lx
+)
++ Mε, (120)
+since y is equal to the sum of a linear transformation of the endpoint of a CDE an a noise term ε
+bounded by Mε. This proves Lemma 5.2.
+Turning now to fθ ∈ FΘ, we have that
+|fθ (x)| = |Φ⊤z1| ≤ ∥Φ∥ ∥z1∥ ≤ BΦ ∥z1∥ (121)
+and since z1 is the solution of a NCDE, we can directly leverage the previous result to bound ∥z1∥,
+which yields
+∥z1∥ ≤ Lσ exp
+(
+(BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) . (122)
+As a direct consequence,
+|fθ (x)| ≤ BΦLσ exp
+(
+(BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) < ∞. (123)
+27
+
+===== PAGE 28 =====
+Published as a conference paper at ICLR 2024
+We now turn to fθ (xD ). Bounding the value of zD 1 can be done by applying this lemma to the
+values of zD at points in D, since it is constant between those points. The proof leverages the
+discrete version of Gronwall’s Lemma, stated in Lemma A.5. We have that
+∥ztk ∥ ≤ ∥z0∥ +
+k−1∑
+l=0
+‖‖Gψ (ztl )∆xtl+1 ‖‖ ≤ k−1∑
+l=0
+∥Gψ (ztl )∥
+‖‖∆xtl+1 ‖‖ , (124)
+for all k = 1, . . . , K. Now, since
+∥Gψ (ztl )∥ ≤
+(
+Lσ BA
+)q
+∥ztl ∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA − 1 (125)
+we have
+∥ztk ∥ ≤ ∥z0∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+k−1∑
+l=0
+‖‖∆xtl+1 ‖‖ + ( Lσ BA )q k−1∑
+l=0
+∥ztl ∥ ∥∆xl+1∥ (126)
+≤ ∥z0∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+Lx +
+(
+Lσ BA
+)q k−1∑
+l=0
+∥ztl ∥ ∥∆xl+1∥ (127)
+and one gets by the discrete Gronwall Lemma that
+‖‖zD tk ‖‖ ≤ ( ∥z0∥ + Lσ Bb ( Lσ BA )q − 1 Lσ BA Lx ) k−1∏ l=0 ( 1 + ( Lσ BA )q ‖‖∆xtl+1 ‖‖ ) (128)
+≤
+(
+∥z0∥ + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+Lx
+) k−1∏
+l=0
+(
+1 +
+(
+Lσ BA
+)q
+Lx|D|
+)
+(129)
+since
+‖‖∆xtl+1 ‖‖ ≤ Lx|tl+1 − tl| ≤ Lx|D|, and finally
+‖‖zD tk ‖‖ ≤ ( Lσ BUBx + Lσ Bv + Lσ Bb ( Lσ BA )q − 1 Lσ BA Lx ) k−1∏ l=0 ( 1 + ( Lσ BA )q Lx|D| ) (130)
+In the end, this gets us that
+|fθ (xD )| ≤ BΦLσ
+(
+Lσ BUBx + Bv + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+Lx
+) K−1∏
+l=0
+(
+1 +
+(
+Lσ BA
+)q
+Lx|D|
+)
+(131)
+= BΦLσ
+(
+Lσ BUBx + Bv + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+Lx
+)(
+1 +
+(
+Lσ BA
+)q
+Lx|D|
+)K
+.
+(132)
+Note that by Gronwall’s Lemma, one also has the less tighter bound
+|fθ (xD )| ≤ BΦLσ exp ( (BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) . (133)
+This concludes the proof.
+D.5 PROOF OF PROPOSITION B.4
+We first consider a general CDE
+dzt = F(zt)dxt (134)
+28
+
+===== PAGE 29 =====
+Published as a conference paper at ICLR 2024
+with initial condition z0 ∈ Rp. Take s, r ∈ [0, t]. By definition,
+∥zr − zs∥ =
+‖‖‖‖ ∫ r
+s
+F(zu)dxu
+‖‖‖‖ (135)
+=
+‖‖‖‖ ∫ r
+s
+F
+(
+zu − zs + zs
+)
+dxu
+‖‖‖‖ (136)
+≤
+∫ r
+s
+(
+LF ∥zu − zs + zs∥ + ∥F(0)∥op
+)
+∥dxu∥ (137)
+≤
+∫ r
+s
+(
+LF ∥zu − zs∥ + LF ∥zs∥ + ∥F(0)∥op
+)
+∥dxu∥ (138)
+=
+(
+LF ∥zs∥ + ∥F(0)∥op
+)
+∥x∥1-var,[s,r] + LF
+∫ r
+s
+∥zu − zs∥ ∥dxu∥ . (139)
+Now since zs is the solution of a CDE evaluated at s, it can be bounded by Lemma 3.3 by
+∥zs∥ ≤
+(
+∥z0∥ + ∥F(0)∥op ∥x∥1-var,[0,s]
+)
+exp(LF ∥x∥1-var,[0,s]). (140)
+This means that
+∥zr − zs∥ (141)
+≤
+[
+LF
+(
+∥z0∥ + ∥F(0)∥op ∥x∥1-var,[0,s]
+)
+exp(LF ∥x∥1-var,[0,s]) + ∥F(0)∥op
+]
+∥x∥1-var,[s,r] (142)
++ LF
+∫ r
+s
+∥zu − zs∥ ∥dxu∥ . (143)
+We may now use Gronwall’s Lemma and the fact that ∥x∥1-var,[0,s] ≤ Lx for all s ∈ [0, 1] to obtain
+that
+∥zr − zs∥ ≤
+[
+LF
+(
+∥z0∥ + ∥F(0)∥op Lx
+)
+exp(LFLx) + ∥F(0)∥op
+]
+exp(LFLx) ∥x∥1-var,[s,r] .
+(144)
+and thus
+∥zr − zs∥ ≤ C1(F) ∥x∥1-var,[s,r] . (145)
+This means that the variations of z on arbitrary intervals [r, s] are bounded by the variations of x on
+the same interval, times an interval independent constant.
+From this, we may immediately conclude that
+∥z∥1-var,[0,t] ≤ C1(F) ∥x∥1-var,[0,t] , (146)
+which concludes the proof for a general CDE. We now turn to fθ ∈ FΘ. The previous result
+allows to bound the total variation of a CDE and thus of the trajectory of the latent state. Using this
+proposition with
+C1(Gψ ) := (147)[
+(
+Lσ BA
+)q ( Lσ BUBx + Lσ Bv + κΘ(0)Lx ) exp ( (Lσ BA)q Lx) + κΘ(0) ] exp ( (Lσ BA)q Lx )
+(148)
+=
+[(
+Lσ BA
+)q 1
+BΦ
+MΘ + κΘ(0)
+]
+exp((Lσ BA)q Lx) (149)
+yields
+∥z∥1-var ≤ C1(Gψ )Lx. (150)
+This concludes the proof for fθ with continuous input. For discretized inputs, the proof follows
+readily with constant M D Θ .
+29
+
+===== PAGE 30 =====
+Published as a conference paper at ICLR 2024
+D.6 PROOF OF THEOREM B.5
+For all t ∈ [0, 1], we have the decomposition
+wt − vt = w0 − v0 +
+∫ t
+0
+F(ws)dxs −
+∫ t
+0
+G(vs)drs (151)
+= w0 − v0 +
+∫ t
+0
+(
+F(ws) − F(vs)
+)
+dxs +
+∫ t
+0
+F(vs)dxs −
+∫ t
+0
+G(vs)drs (152)
+= w0 − v0 (153)
++
+∫ t
+0
+(
+F(ws) − F(vs)
+)
+dxs (154)
++
+∫ t
+0
+F(vs)d(xs − rs) (155)
++
+∫ t
+0
+(
+F(vs) − G(vs)
+)
+drs. (156)
+We control every one of these terms separately and conclude by applying Gronwall’s Lemma. Writ-
+ing
+A :=
+‖‖‖‖ ∫ t
+0
+(
+F(ws) − F(vs)
+)
+dxs
+‖‖‖‖ ,
+B :=
+‖‖‖‖ ∫ t
+0
+F(vs)d(xs − rs)
+‖‖‖‖ ,
+C :=
+‖‖‖‖ ∫ t
+0
+(
+F(vs) − G(vs)
+)
+drs
+‖‖‖‖
+it is clear that
+∥wt − zt∥ ≤ ∥w0 − z0∥ + A + B + C. (157)
+Control of the term A. We have
+A ≤
+∫ t
+0
+∥F(ws) − F(vs)∥op ∥dxs∥ . (158)
+Since F is LF-Lipschitz, this gives
+A ≤ LF
+∫ t
+0
+∥ws − vs∥ ∥dxs∥ . (159)
+Control of the term B. One gets using integration by parts
+∫ t
+0
+F(vs)d(xs − rs) = (xt − rt) − (x0 − r0) −
+∫ t
+0
+(xs − rs)⊤dF(vs). (160)
+This gives
+B ≤ ∥x0 − r0∥ + ∥x − r∥∞,[0,t] (1 + ∥F(v)∥1-var,[0,t]). (161)
+Since F is LF-Lipschitz, one gets
+∥F(v)∥1-var,[0,t] ≤ LF ∥v∥1-var,[0,t] . (162)
+Since v is the solution to a CDE, we can resort to Proposition B.4 to bound its total variation. This
+yields
+∥v∥1-var,[0,t] ≤ C1(LF, F, Lr ) ∥r∥1-var,[0,t] (163)
+and finally
+B ≤ ∥x0 − r0∥ + ∥x − r∥∞,[0,t] (1 + LFC1(LF, F, Lx) ∥r∥1-var,[0,t]). (164)
+30
+
+===== PAGE 31 =====
+Published as a conference paper at ICLR 2024
+Control of the term C. Finally, we get that
+C ≤
+∫ t
+0
+∥F(vs) − G(vs)∥op ∥drs∥ (165)
+≤ max
+v∈Ω
+∥F(v) − G(v)∥op Lr (166)
+where we recall that Ω is the closed ball
+Ω =
+{
+u ∈ Rp | ∥u∥ ≤ (∥v0∥ + ∥G(0)∥ Lr ) exp(LGLr ) } .
+Indeed, since v is the solution of a CDE, its norm at any time t ∈ [0, 1] is bounded as stated in
+Lemma 3.3. One can therefore bound the difference ∥F(vs) − G(vs)∥op by considering all possible
+values of v.
+Putting everything together. Combining the obtained bounds on all terms, one is left with
+∥wt − vt∥ ≤ ∥w0 − v0∥ (167)
++ ∥x0 − r0∥ + ∥x − r∥∞,[0,t] (1 + LFLr C1(LF, F, Lx)) (168)
++ Lr max v∈Ω ∥F(v) − G(v)∥op (169)
++ LF
+∫ t
+0
+∥ws − vs∥ ∥dxs∥ . (170)
+The proof is concluded by using Gronwall’s Lemma A.4. If the path (xt) is continuous, we resort to
+its continuous version. If it is piecewise constant, we use its discrete version. The path (∥wt − vt∥)t
+only needs to be measurable and bounded. There are no assumptions on its continuity. This finally
+yields
+∥wt − vt∥ ≤
+(
+∥w0 − v0∥ + ∥x0 − r0∥ (171)
++ ∥x − r∥∞,[0,t]
+(
+1 + LFLr C1(LF, F, Lx)
+)
++ max
+v∈Ω
+∥F(v) − G(v)∥op Lr
+)
+(172)
+× exp(LFLx). (173)
+Now, notice that in our proof, the two CDEs are exchangeable. This means that we immediately get
+the alternative bound
+∥wt − vt∥ ≤
+(
+∥w0 − v0∥ + ∥x0 − r0∥ (174)
++ ∥x − r∥∞,[0,t]
+(
+1 + LGLxC1(LG, G, Lr )
+)
++ max
+v∈Ω
+∥F(v) − G(v)∥op Lx
+)
+(175)
+× exp(LGLr ) (176)
+where we recall that
+Ω =
+{
+u ∈ Rp | ∥u∥ ≤ (∥w0∥ + ∥F(0)∥ Lx) exp(LFLx) } .
+D.7 PROOF OF THEOREM B.6
+Proof for continuous inputs. We have
+|fθ1 (x) − fθ2 (x)| =
+‖‖Φ⊤ 1 z1 1 − Φ⊤ 2 z2 1 ‖‖ ≤ ∥Φ1 − Φ2∥ ‖‖z1 1 ‖‖ + BΦ ‖‖z1 1 − z2 1 ‖‖ . (177)
+Using Theorem B.5, one gets that
+‖‖z1 1 − z2 1 ‖‖ ≤ exp ( (Lσ BA)q Lx )( ‖‖z1 0 − z2 0 ‖‖ + Lx ‖‖Gψ1 − Gψ2 ‖‖ ∞,Ω ) , (178)
+31
+
+===== PAGE 32 =====
+Published as a conference paper at ICLR 2024
+where
+Ω =
+{
+u ∈ Rp | ∥u∥ ≤ ( Lσ (BUBx + Bv ) + ∥Gψ (0)∥op ) exp ( (Lσ BA)q Lx )} .
+The quantity ∥Gψ (0)∥ is bounded by Lemma B.2. The radius of the ball Ω is thus bounded by a
+constant that does not depend on the value of the network’s parameters, but only on the constants
+defining Θ.
+We first bound
+‖‖z1 0 − z2 0 ‖‖ ≤ Lσ ∥U1 − U2∥ Bx + Lσ ∥v1 − v2∥ . (179)
+One also has that
+‖‖Gψ1 − Gψ2 ‖‖ ∞,Ω ≤ max z∈Ω q∑ j=1 [ C j b ‖‖b1 j − b2 j ‖‖ + C j A(z) ‖‖A1 j − A2 j ‖‖ ] . (180)
+Since Ω is bounded, (C j b) is bounded and the functions (C j A(z)) are continuous with respect to z, they are bounded on Ω. Taking maximas, we get
+‖‖Gψ1 − Gψ2 ‖‖ ∞,Ω ≤ max 1≤i≤q C i b q∑ j=1 ‖‖b1 j − b2 j ‖‖ + max z∈Ω,1≤i≤q C i A q∑ j=1 ‖‖A1 j − A2 j ‖‖ . (181)
+Since z1 1 is bounded as the endpoint of a NCDE, one gets using Theorem B.5 that
+∥Φ1 − Φ2∥
+‖‖z1 1 ‖‖ ≤ BΦLσ exp ( (BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) ∥Φ1 − Φ2∥ (182)
+Putting everything together, one gets that
+∥fθ1 (x) − fθ2 (x)∥ ≤ MΘ ∥Φ1 − Φ2∥ (183)
++ CA
+q∑
+j=1
+‖‖A1 j − A2 j ‖‖ + Cb q∑
+j=1
+‖‖b1 j − b2 j ‖‖ + (184)
++ CU ∥U1 − U2∥ + Cv ∥v1 − v2∥ (185)
+with
+MΘ := BΦLσ exp
+(
+(BALσ )q Lx )( BUBx + Bv + κΘ(0)Lx ) , (186)
+CA := BΦLx exp
+(
+(Lσ BA)q Lx ) × max z∈Ω,1≤i≤q C i A(z) (187)
+Cb := BΦLx exp
+(
+(Lσ BA)q Lx ) × max 1≤i≤q C i b (188)
+CU := BΦBx exp(Lσ BALx)Lσ (189)
+Cv := BΦ exp(Lσ BALx)Lσ . (190)
+which concludes our proof.
+Proof for discretized inputs. The proof for |fθ1 (xD ) − fθ2 (xD )| follows in a similar fashion, but
+with discretization dependant constants. Indeed,
+|fθ1 (xD ) − fθ2 (xD )| ≤ ‖‖Φ⊤ 1 z1 1 − Φ⊤ 2 z2 1 ‖‖ ≤ ∥Φ1 − Φ2∥ ‖‖‖zD,1 1 ‖‖‖ + BΦ ‖‖‖zD,1 1 − zD,2 1 ‖‖‖ . (191)
+By Theorem 3.3, we have
+‖‖‖zD,1 1 ‖‖‖ ≤ Lσ ( Lσ BUBx + Bv + Lσ Bb ( Lσ BA )q − 1 Lσ BA Lx )( 1 + ( Lσ BA )q Lx|D| )K . (192)
+32
+
+===== PAGE 33 =====
+Published as a conference paper at ICLR 2024
+To bound the difference
+‖‖‖zD,1 1 − zD,2 1 ‖‖‖, we resort to Theorem B.5 which gives us
+‖‖‖zD,1 1 − zD,2 1 ‖‖‖ ≤ exp ( (Lσ BA)q Lx )( ‖‖z1 0 − z2 0 ‖‖ + Lx ‖‖Gψ1 − Gψ2 ‖‖ ∞,ΩD ) . (193)
+Remark that the ball ΩD depends on the discretization. Indeed, the diameter of this set upper bounds
+the value of zD 1 for all possible controlled ResNets in Θ and initial values of xD , which depend on
+the discretization. As for continuous inputs, we have
+‖‖z1 0 − z2 0 ‖‖ ≤ Lσ ∥U1 − U2∥ Bx + Lσ ∥v1 − v2∥ . (194)
+Now, one also has that
+‖‖Gψ1 − Gψ2 ‖‖ ∞,ΩD ≤ max z∈ΩD
+q∑
+j=1
+[
+C j b ‖‖b1 j − b2 j ‖‖ + C j A(z) ‖‖A1 j − A2 j ‖‖ ] (195)
+and taking maximas again but this time on ΩD , one is left with
+∥fθ1 (x) − fθ2 (x)∥ ≤ M D Θ ∥Φ1 − Φ2∥ (196)
++ C D A
+q∑
+j=1
+‖‖A1 j − A2 j ‖‖ + C D b q∑
+j=1
+‖‖b1 j − b2 j ‖‖ + (197)
++ CU ∥U1 − U2∥ + Cv ∥v1 − v2∥ (198)
+with constants
+M D Θ := Lσ
+(
+Lσ BUBx + Bv + Lσ Bb
+(
+Lσ BA
+)q
+− 1
+Lσ BA
+Lx
+)(
+1 +
+(
+Lσ BA
+)q
+Lx|D|
+)K
+(199)
+C D A := BΦLx exp ( (Lσ BA)q Lx ) × max z∈ΩD ,1≤i≤q C i A(z) (200)
+C D b := BΦLx exp ( (Lσ BA)q Lx ) × max 1≤i≤q C i b (201)
+CU := BΦBx exp(Lσ BALx)Lσ (202)
+Cv := BΦ exp(Lσ BALx)Lσ . (203)
+33
+
+===== PAGE 34 =====
+Published as a conference paper at ICLR 2024
+E EXPERIMENTAL DETAILS
+E.1 EXPERIMENT 1: ANALYSING THE TRAINING DYNAMICS
+Time series. The paths are 4-dimensional sample paths from a fBM with Hurst parameter H = 0.7,
+sampled at 100 equidistant time points in the interval [0, 1]. The paths are generated using the Python
+package stochastic. We include time as a supplementary channel, as advised in Kidger et al.
+(2020).
+Well-specified model. The output is generated from a shallow teacher NCDE
+dz⋆ t = Tanh ( Az⋆ t + b ) dxt
+initialized with
+z⋆ 0 = Ux0 + v
+with random parameters for which p = 3.
+Model. We train a student NCDE with identical parametrization. The model is initialized with
+Pytorch’s default initialization. In the first and second figures (starting from the left), the model
+is trained for 2000 iterations with Adam. We use the default values for α, β and a learning rate
+of 5 × 10−3. The size of the training sample is set to n = 100. For the third figure, we run 25
+training runs on the same dataset, for the same model, with 1000 training iterations and record the
+normalized value of the parameters at the end of training.
+E.2 EXPERIMENT 2: EFFECT OF THE DISCRETIZATION
+Time series. We consider a classification task, in which a shallow NCDE is trained to distinguish
+between two dimensional fBMs with respective Hurst parameters H = 0.4 (y = 0) and H = 0.6
+(y = 1). Time is included as a supplementary channel.
+Model. For the first figure, we train a shallow NCDE classifier with p = 3 on n = 100 time
+series sampled at 100 equidistant time points in [0, 1] for 100 iterations with Binary Cross Entropy
+(BCE) loss. We use Adam with default settings and a learning rate of 5 × 10−2. For the second
+and third figures, we fix the initialization and the last linear layer Φ of the NCDE and perform
+300 training runs with Adam (default parameters and learning rate of 1 × 10−4). For each run,
+we randomly downsample n = 50 time series by selecting K = 5 sampling points, which always
+include 0 and 1, among the 200 initial points. The model is then trained for 600 iterations, and the
+expected generalization error is computed on 50 test samples. We freeze the initialisation layer and
+Φ following Marion (2023) to isolate the effect of the discretization on the generalization error.
+34
+
+===== PAGE 35 =====
+Published as a conference paper at ICLR 2024
+F SUPPLEMENTARY ELEMENTS
+F.1 PRACTICAL AND THEORETICAL IMPLICATIONS OF OUR RESULTS
+We see three main practical and theoretical implications of our results.
+Designing new architectures for NCDEs. Our paper offers performance guarantees and sheds
+light on the theoretical behaviour of NCDEs. We think that a promising application of our work lies
+in the design of new architectures for the neural vector field Gψ . In our work, as in most appli-
+cations of NCDEs, this neural vector field is chosen as a simple MLP. However, a recent and rich
+literature has highlighted the benefits of more structured architectures (for instance through orthogo-
+nal weights - see Li et al. (2019)). Our work could help to understand the theoretical implications of
+such extensions to NCDEs. On a sidenote, we would like to mention the recent article by Chiu et al.
+(2023), which was unpublished by submission date, and which takes a first step in this direction by
+using a U-Net as a neural vector field for learning from video data.
+Quantifying the impact of sparse sampling. On an applied level, our results can serve as a guide-
+line to practitioners that use irregular time series. For instance, from our personal experience, MDs
+often wonder whether they have collected enough longitudinal data in a clinical setting to conduct
+inference with NCDEs. Our results on the sampling bias may help to make an informed decision
+in such a case. Additionally, our results can help a practitioner facing a ”decide now or sample
+more” dilemma, in which an agent needs to decide whether she defers a decision in order to acquire
+more information through time-consuming sampling. See for instance Sch¨afer & Leser (2020) for a
+discussion of similar problems.
+Connexion to Control Theory. Control Theory can be seen as an inversion of the setup of NCDEs
+as noted by Kidger (2022) (see Section 3.1.6.2). In control theory, the dynamics are fixed (known or
+unknown) and one tries to optimize the input path. In our setup, the path is fixed and the dynamics
+are optimized. We think, however, that our results can transfer to control theory: our theoretical
+framework can indeed accommodate many situations in which one learns with continuous time
+data. Consider, for instance, a setup with fixed dynamics in which one minimizes a criterion by
+optimizing over the space of paths by choosing the vector fields of a neural SDE — see for instance
+Zhang et al. (2022) for a close setup. One could use our results on the continuity of the flow to
+bound the difference between two outputs - driven by two paths with different vector fields - by the
+difference between the two vector fields, and hence derive an upper bound on the covering number of
+such a class of predictors. To perform this extension, one would however need to leverage additional
+tools from stochastic calculus and rough analysis.
+F.2 COMPARISON WITH EARLIER RESULTS BY CHEN ET AL. (2020A)
+Questions about the comparison of our results with earlier results by Chen et al. (2020a) were raised
+during the reviewing process of this article. We provide a thorough discussion of these questions in
+this section. The notations used are the ones by the authors of the aforementioned article and we
+refer to the AISTATS 2020 version of their work.
+In their work, Chen et al. (2020a) consider so-called vanilla RNN which embed for every individual
+i = 1, . . . , n a time series (xi,t)T t=1 through
+hi,t = σh
+(
+U hi,t−1 + W xi,t
+)
+. (204)
+Here, U ∈ Rdh ×dh and W ∈ Rdh ×dx are learnable parameters. This latent state is then in turn used
+to produce a prediction about the true label (zi, t)T t=1 by computing
+yi,t = σy
+(
+V hi,t
+)
+(205)
+where V ∈ Rdz ×dh is again a learnable parameter. In their work, the authors derive generalization
+bounds by leveraging similar techniques to ours. Indeed, they first proceed to show that vanilla RNN
+are Lipschitz with respect to their parameters (see their Lemma 2, in Section 3 page 4 left column).
+This result is similar to our Theorem B.6. They then proceed to derive the covering number of vanilla
+RNN (see their Lemma 3, Section 3, page 5 left column). This is identical to our Proposition 4.2.
+35
+
+===== PAGE 36 =====
+Published as a conference paper at ICLR 2024
+Finally, as in our article, Chen et al. are able to derive the Rademacher complexity using Dudley’s
+entropy integral.
+Let us now discuss the generalization bound in our two works. The first kind of generalization bound
+of Chen et al. (2020a) scales with the number of parameters in their model equal to
+d =
+√
+dxdh + d2 h + dhdy (206)
+which is expected when using Lipschitz based complexity measures (see their Theorem 2). This
+is similar to our results in Theorem 4.1, where the complexity term also scales with the number of
+parameters.
+In a second time, Chen et al. (2020a) prove more refined generalization bounds by controlling the
+(2, 1) norm of the weight matrices (see their Section 4). They obtain two Theorems, yielding a
+scaling either in
+√
+d log
+√
+d (207)
+or √
+d log d (208)
+using again the original notations. This bounds are stronger than the previous ones, and than our
+bounds, since their involve the 4-th root of the number of parameters. They do, however, require
+stronger assumptions on the norm of the parameters. We leave an application of this kind of results
+to our setup to future work.
+F.3 COMPARAISON WITH EARLIER RESULTS BY GOLOWICH ET AL. (2018)
+Golowich et al. (2018) deploy new techniques, based on a refined control of the Schatten norms of
+the weight matrices, that allows to obtain depth-independent bounds. The authors consider deep
+non-residual neural networks of the form
+x ↦→ σ ◦ WL ◦ σ ◦ WL−1 ◦ · · · ◦ σ ◦ W1(x) (209)
+where
+(
+Wk
+)L
+k=1 are learnable parameters. The bounds they obtain scale as
+O
+( ΠF √ log ( ΠF /πS )
+n1/4
+)
+(210)
+where ΠF is an upper bound on the product of Froebenius norms of the weight matrices and πS
+is a lower bound on the product of the spectral norms of the weight matrices. To obtain depth-
+independent bound, the authors require these two quantities to be depth independent. Interestingly,
+observe that these generalization bounds come at the price of a worsened sample complexity (in
+the sense of dependence on the number of samples). The interested reader may also consider the
+discussion of this point provided in Marion (2023).
+To discuss these bounds and to avoid any confusion, we first need to make a clear distinction between
+the depth and the length of our NCDE predictor:
+• The length of our controlled ResNet (or NCDE with piecewise constant path embedding)
+refers to the number of sampling times and is equal to K. In ResNets (see Appendix F.4),
+this quantity is usually referred to as depth, hence a possible confusion. Contrarily to
+ResNets, this parameter is data dependant i.e. it depends on the number of sampling times
+of the time series at hand.
+• The depth of our NCDE refers to the depth of the neural vector field Gψ , which is assumed
+in our work to be a standard MLP.
+Our bounds are not depth independent since increasing the depth of the vector field Gψ worsen our
+generalization bounds which scale with the square root of the number of parameters.
+We conjecture that one could apply the bounds obtained by Golowich et al. (2018) to provide a
+refined generalization bound on the complexity stemming from the neural vector field Gψ . However,
+we believe that since in practice NCDEs are used with neural vector fields for which q ≤ 3, trading
+depth-independence for a worsened convergence speed in the number of samples will most likely
+not benefice our bounds.
+36
+
+===== PAGE 37 =====
+Published as a conference paper at ICLR 2024
+F.4 COMPARAISON OF RESNETS AND NCDES
+A vanilla ResNet architecture can be described as an embedding of x ∈ Rd through
+h0 = Ux ∈ Rp (211)
+hk+1 = hk + 1 Lβ WkGψ (hk) for all k = 0, . . . , L (212)
+ˆy = Φ⊤hL (213)
+where U ∈ Rd×p, (Wk)L−1 k=0 ∈ Rp×p, Gψ : Rp → Rp is a neural network parametrized by ψ and ˆy is the final prediction of the ResNet. The scaling factor β is usually chosen between 1/2 and 1.
+Consider now the controlled ResNet architecture, which can be described as mentioned earlier as an
+embedding of a time series x =
+(
+x0, . . . , xtK
+)
+∈ Rd×(K+1) through
+z0 = Ux0 ∈ Rp (214)
+zk+1 = zk + Gψ (zk)∆xD tk+1 for all k = 0, . . . , K − 1 (215)
+ˆy = Φ⊤zK (216)
+where we have simplified, for the sake of the analogy, the initialization to be a linear initialization
+layer.
+One can see that, from an architectural point of view, the layer-dependant weights (Wk)L−1 k=0 of the
+ResNet play a similar role to the increments of the time series (∆xtj )K j=1. However, in ResNets
+these weights are learned, whereas in controlled ResNets and NCDEs they are given through the
+embedded time series. Also remark that while the weights of a ResNet are shared between all inputs
+(i.e. two inputs x and x′ are embedded using the same weights), the increments of time series are,
+by definition, individual specific. This allows NCDEs to have individual-specific dynamics for the
+latent state.
+This allows us to compare our experimental findings with the ones of Marion (2023), who observes
+that the generalization error correlates with the Lipschitz constant of the weights defined as
+max
+0≤k≤L1
+∥Wk+1 − Wk∥ .
+In our setting, this translates to the fact that the generalization error is correlated with the average
+absolute path variation
+n−1
+n∑
+i=1
+max
+k=1,...,K−1
+‖‖‖xD,i tk+1 − xD,i tk ‖‖‖ = n−1 n∑
+i=1
+max
+k=1,...,K
+‖‖∆xD tk ‖‖ .
+Remark that we have to consider the average over individuals, since the increments are individual
+specific. Since these increments are not trained, and since we make the assumption that they are
+bounded by Lx|D|, we should also observe a correlation with Lx|D| - see Figure 4. Our code is
+available at this link.
+37
