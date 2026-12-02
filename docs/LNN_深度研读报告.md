@@ -2051,6 +2051,7 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（只需一次前�
 <!-- daily-lnn-index:start -->
 ## 4. 自动化追踪与待研读队列
 
+- **2026-12-02**：[[docs/daily/2026-12-02_LNN_research_digest.md|每日追踪]]，候选论文 0 篇，仓库 47 个，模型 9 个。
 - **2026-11-27**：[[docs/daily/2026-11-27_LNN_research_digest.md|每日追踪]]，候选论文 98 篇，仓库 46 个，模型 7 个。
 - **2026-11-26**：[[docs/daily/2026-11-26_LNN_research_digest.md|每日追踪]]，候选论文 97 篇，仓库 46 个，模型 13 个。
 - **2026-11-25**：[[docs/daily/2026-11-25_LNN_research_digest.md|每日追踪]]，候选论文 97 篇，仓库 46 个，模型 4 个。
@@ -2223,9 +2224,4 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（一次前向 + `
   - **三篇的规模都很小**（61.6K 参数 / 32 神经元 / 19 神经元），**三篇均无公开代码**（2310.03915 还额外依赖一套与开源默认不同的初始化方案）→ 三篇全部标注**未复现**。
 - **2026-10-28**：[[docs/daily/2026-10-28_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 17 个。
 - **2026-10-27**：[[docs/daily/2026-10-27_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 20 个。
-- **2026-10-26**：[[docs/daily/2026-10-26_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 21 个。
-  - **研读 6 篇**（**当日人工选出的 6 篇全部覆盖**；注意：这**不等于** `select_papers_for_report.py` 的 pending 归零 —— 该脚本对 93 篇全池按弱关键词打分，仍有 33 个 `score>0` 的候选未研读，其中除头部 3 篇外多为 `'control'` / `'forecasting'` 等泛词的**误命中**，与 LNN 弱相关；**"pending 归零"是一个不成立的表述，勿再沿用**）：[[docs/reports/LTC_NN_Implicit_Physics_Model_Recovery_2412.02215_研读报告.md|LTC-NN 隐式物理模型反推 (2412.02215)]]、[[docs/reports/Oil_Spill_Response_LNN_Trajectory_Modeling_2508.12456_研读报告.md|油污扩散 LNN 轨迹建模 (2508.12456)]]、[[docs/reports/Supply_Chain_Ordering_LNN_XGBoost_2507.21383_研读报告.md|LNN+XGBoost 供应链下单 (2507.21383)]]、[[docs/reports/LTC_Universal_Approximators_1811.00321_研读报告.md|LTC 通用逼近原始出处 (1811.00321)]]、[[docs/reports/RLC_Networks_Liquid_Resistance_Capacitance_2403.08791_研读报告.md|LRC / LRCU 电阻电容网络 (2403.08791)]]、[[docs/reports/Liquid_S4_Liquid_Structural_State_Space_Models_2209.12951_研读报告.md|Liquid-S4 (2209.12951)]]。**本轮全部为"复算型"研读** —— 每篇都独立重算了论文自己的公式或表格，其中 **4 篇**发现**论文内部不自洽**（2412 的 Eqn 2→3 并非恒等变换且 C4 主张在自己的 Table 3 里未被证实；2508 的 CV 与跨表 MAE 无法调和；2507 的两表排序相反且无经典基线；2209.12951 的 Table 1 Avg 列 9/26 行与表内数字对不上、正文 3 处与表格对不上、且 Eq. 9 自称"梯形法"实为前向欧拉型一步）。
-  - **三条对本仓实现层面的可执行整改**（此前没人写下来过）：① 本仓 `lnn/core/ltc.py` 是"**对 τ 加性、门大→慢**"，`lnn/core/cfc.py` 才与论文 Eq. 5 **同族**（"对率加性、门大→快"）→ **LTC vs CfC 的任何数值对比都自带系统性偏置**；② 本仓 `lnn/core/variants.py:346` 的 `LRCCell` **命名来自 arXiv:2403.08791，实现却是该文要修正的"耦合 LC"**（该文整篇的动机是解耦）→ 不核对源码按名字引用会把耦合版当成解耦版；③ 本仓 `|τ₀|` 是**无约束**可学习参数，训练可把它推大造成时间尺度整体漂移 → 若要分离"液态"与"静态时间尺度"，`|τ₀|` 应被约束或单独归一化。
-  - **流水线修复 9 个缺陷**（B1–B9），详见 [[analysis/pipeline_notes/2026-10-26_hf_ipv6_and_pool_sort_fix]]：B1 HF"限流"真因是**本机 IPv6 通路 TLS 被 RST**（退避救不了，需强制 IPv4）；B4 候选池**从未全局排序**（全池第二新的论文排第 48 位）；B5 **下游只读渲染表 = 截断盲区**（本项目已第 3 次复发：选择器 / 索引 / PDF 下载器）；B7 **解释器选择只测 `import torch`**，把 cu130 的 python3 排在 cu126 的前面 → 16 天产物全是 `ok_cpu`，而本机其实有能跑 sm_87 kernel 的 torch；B8 **仓库自己的 Dockerfile 写着与产物相反的 claim**（"PyPI aarch64 wheel 带 sm_87 SASS"）—— 实际 PyPI aarch64 wheel 是 **CPU-only**（99 MB vs x86_64 865 MB），建出来的镜像是 `torch 2.7.0+cpu` → 已加**构建期 CUDA 自检**（不通过即构建失败）+ 镜像**预检失败即跳过**，并把该镜像移出默认候选列表；B9 **静态扫描证实 cu126 的 manylinux aarch64 wheel 里没有 sm_87**（`libtorch_cuda.so` 只有 `sm_80`/`sm_90`，`get_arch_list()` 返回 `[]`）→ 原默认 `TORCH_SPEC=2.10.0+cu126` 本身就是错的，已改走 **Jetson 构建 `linux_aarch64` 的 2.6.0+cu126 直链**（cu126 索引上该标签只有 2.6.0），并保留构建期 `sm_87` 断言作闸门。
-  - **Jetson benchmark 首次产出真实 GPU 数据**：`status=ok` / `device=cuda`（此前 16 天全是 CPU 数据），含 tegrastats 功耗与温度（VDD_IN mean 7046 mW、GPU 峰值 53.4 °C），推理步/秒 PDNAPulse 12276 / CfCStyle 11065 / LTC 2378 / GRU 204976。**注意这是 smoke benchmark（合成数据、单种子），不是论文级复现。**
 <!-- daily-lnn-index:end -->
