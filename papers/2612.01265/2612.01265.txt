@@ -1,0 +1,1496 @@
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 1
+Liquid Reinforcement Learning-Based Beamtracking
+in RIS-empowered Wireless Networks
+Vasileios Kouvakis, Student Member, IEEE, Stylianos E. Trevlakis, Member, IEEE, Athanasios
+Chrysologou Senior Member, IEEE, Theodoros A. Tsiftsis, Senior Member, IEEE, and
+Alexandros-Apostolos A. Boulogeorgos, Senior Member, IEEE
+Abstract—The temporal, non-stationary nature of mobile
+wireless channels, constrained by energy and latency re-
+quirements RIS controllers, constitute a paradigm shift from
+conventional artificial neural networks towards brain-inspired
+models that natively process time-varying signals. In this
+paper, we leverage liquid neural networks (LNNs) and spiking
+neural networks (SNNs) to establish a reinforcement learning
+(RL) framework that performs predictive beam tracking of
+reconfigurable intelligent surfaces (RISs) in dynamic wireless
+environments. The proposed framework formulates RIS phase
+adaptation as one-step-ahead predictive control, in which the
+actor observes only the recent trajectory of a mobile user and
+is scored at the position the user reaches next. A systematic
+and fair evaluation methodology is established based on ray-
+tracing end-to-end simulation of a dynamic urban environment.
+The comparative analysis isolates the impact of LNN, SNN
+and conventional artificial neural network (ANN) actors under
+identical environments, critics, and training algorithms. The
+results reveal that the discrete spiking behavior of SNNs and
+the feed-forward ANN baseline fall short of the continuous-time
+dynamics of LNNs, which consistently achieve higher coverage
+robustness in combination with higher data rate compared to
+their SNN and ANN counterparts.
+Index Terms—Beam tracking, liquid neural networks
+(LNNs), reconfigurable intelligent surfaces (RISs), reinforece-
+ment learning (RL), spiking neural networks (SNNs), wireless
+networks.
+I. Introduction
+To deal with the spectrum scarcity, while enabling
+massive and high-data rate connectivity, wireless systems
+operate both in the sub-6 GHz band and in higher-
+frequency bands, such as millimeter wave and terahertz
+(THz) [1]. Across these bands, beamforming is a key
+enabler for enhancing the received signal strength and
+coverage, while in the higher-frequency bands, counterbal-
+ancing the inherent channel attenuation and penetration
+V. Kouvakis is with the Department of Electrical and Com-
+puter Engineering, University of Western Macedonia, 50100, Kozani,
+Greece, and with the Department of Research and Development,
+InnoCube P.C., 55534 Thessaloniki, Greece.
+S. E. Trevlakis is with the Department of Research and Develop-
+ment, InnoCube P.C., 55534 Thessaloniki, Greece.
+T. A. Tsiftsis is with the Department of Informatics and Telecom-
+munications, University of Thessaly, Ampliani Campus, 35100,
+Lamia, Greece.
+A. Chrysologou and A. -A. A. Boulogeorgos are with the Depart-
+ment of Electrical and Computer Engineering, Democritus University
+of Thrace, 69100, Xánthi, Greece.
+This work was funded by the European Union’s HORIZON-
+JU-SNS-2025 Research and Innovation Programme under Grant
+101291589.
+losses requires the establishment and maintenance of
+directional line-of-sight (LoS) links [2].
+To achieve this, the base station (BS) needs to ac-
+quire knowledge concerning the user equipment (UE)
+current direction and estimate or predict UE’s future
+direction. This realization has become the starting point
+for several beam tracking related published contributions.
+For example, in [3], after recognizing the highly non-
+linear nature of mmWave channels in mobile scenarios,
+the authors articulated two particle filtering-based beam
+tracking approaches, However, such particle filtering-based
+approaches rely on explicitly defined state-transition and
+observation models and require a large number of particles
+to capture the channel’s nonlinear dynamics, resulting
+in high computational complexity. In [4], an extended
+Kalman filter was used to track the mmWave mobile
+channel changes and adapt the transmission beamforming
+weights. The authors of [5] presented an event-based
+beam tracking and dynamic beam adaptation approach
+as a solution of a multi-objective optimization problem
+that aims to maximize the pilot transmission periodicity,
+as well as the data rate, while minimizing the outage
+probability in THz wireless systems. As a response to
+the nonlinear nature of mmWave channels, the authors
+of [6], presented three deep learning assisted beam track-
+ing schemes. The first scheme adopted a convolution
+neural network to predict the UE direction based on
+the instantaneous received signal strength. The second
+scheme adopted a long-short term memory network for
+tracking the movement of users and calibrating the beam
+direction based on the received signals of prior beam
+training. The third scheme used an adaptive beam training
+strategy in order to select partial wide beams to be trained
+based on the prior received signals. However, [5] relies on
+model-based optimization that must be re-solved at every
+triggered event, while [6] requires large labelled datasets
+and still depends on codebook-based beam training. More-
+over, neither addresses RIS-assisted systems, where many
+reflecting elements must be configured jointly.
+In [7], the authors introduced a beam tracking scheme
+that is built upon the delay-phase precoding structure of
+THz massive multiple-input multiple-output systems. A
+unified three dimensional beam tracking for quadruple-
+uniform planar array was articulated in [8]. Recognizing
+the complexity of beam tracking in mmWave vehicular
+communication, the authors of [9] treated beam tracking
+arXiv:2612.01265v1  [eess.SY]  1 Dec 2026
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 2
+as a multi-class classification problem and presented a
+situational-aware machine learning (ML)-based solution.
+The authors of [10] introduced a green learning-based
+prediction model for fifth generation new radio beam
+management and tracking in wireless networks. Finally,
+a review of the ML-based beam tracking approaches in
+directional wireless networks was reported in [11].
+Although the aforementioned beam tracking approaches
+minimize the outage probability of directional commu-
+nication systems, they are not able to counterbalance
+the impact of blockage. In this direction, reconfigurable
+intelligent surfaces (RISs) have been widely recognized
+as a key element that, by creating alternative paths, can
+maintain the LoS nature of the links [12]–[15]. However,
+even small RIS reconfiguration errors can result in high
+misalignment errors and, in turn, lead to important relia-
+bility degradations [16]. In other words, beam-tracking
+is the cornerstone for mobility management in RIS-
+empowered wireless systems. Moreover, notice that due
+to the existence of cascaded channels, in RIS-empowered
+wireless systems, it is very diﬀicult or even impossible for
+conventional approaches to estimate the current or predict
+the future mobile UE direction or position.
+Motivated by this, the authors of [17] introduced a
+deep learning framework that employs a recurrent neural
+network to automatically summarize the time-varying
+channel state information obtained from the periodically
+received pilots into state vectors and a graph neural
+network that translates the state vectors to RIS reflection
+coeﬀicients. Similarly, in [18], the authors presented a
+feedback deep neural network for providing high-accurate
+channel estimations and determining the optimal RIS con-
+figurations. An intelligent angle map-based beam tracking
+scheme for RIS-empowered mmWave systems was pre-
+sented in [19].
+The above ML-based beam tracking approaches require
+large datasets for training and validation and also their
+training latency is high. As a result, their applicability
+in realistic scenarios is questionable. Additionally, an
+important limitation arises from the temporal dynamics
+of RIS control rather than from the amount of available
+data. Many learning-based RIS control approaches rely
+either on a static user position or on previous positions to
+predict future directions. Such approaches may overlook
+richer directional information, such as the direction vectors
+associated with each observed position, which can provide
+a more informative representation of the user’s movement
+and help anticipate future channel conditions.
+Recognizing the need for data eﬀicient ML approaches
+for beam tracking in RIS-empowered wireless systems
+that require small training datasets; motivates the present
+work. Accordingly, we formulate RIS control for a mobile
+user as a predictive tracking problem and compare three
+ML models within an otherwise identical framework.
+Specifically, we treat the recent trajectory of the UE,
+as a time series and investigate novel ML approaches,
+including spiking and liquid neural networks [20], [21],
+that can recognize and exploit temporal dependencies, and
+compare them with a conventional feed-forward ANN. The
+technical contributions of this work are as follows:
+• We formulate RIS beam tracking as one-step-ahead
+predictive control and build an environment that
+enforces it via an Reinforcement Learning (RL)
+framework. The receiver is driven along a street
+network by a mobility model rather than being placed
+at random positions at each step; the agent observes a
+window of K past positions and never the future one;
+and the phase profile it emits is scored by the data
+rate it delivers at the position the receiver reaches one
+control step later. The scoring position is withheld
+from the observation by construction, so the task
+cannot be solved by lookup.
+• We introduce an RL framework that uses either an
+LNN, SNN or ANN actor with identical observation,
+action parameterization, exploration width, critic,
+reward and route distribution. Thus, any measured
+difference is attributable to the neuron model of the
+actor. Moreover, we provide a complexity analysis of
+the three actors and of the training procedure, which
+shows that the SNN and LNN actors share the same
+asymptotic order, O(KD2).
+• Finally, we simulate a realistic environment using ray-
+tracing-based approaches and assess the performance
+of the presented frameworks in terms of achievable
+data rate, fraction of the optimal data rate, rate
+coverage and step-by-step tracking behaviour.
+The rest of this paper is organized as follows: Section II
+describes the system and signal models. The RL-based
+beamtracking approaches accompanied by the complexity
+analysis are articulated in Section III. The definitions
+of the performance metrics that are used to assess the
+eﬀiciency of the presented framework are reported in
+Section IV. Numerical results accompanied by engineering
+insights are provided in Section V. Finally, Section VI
+concludes the paper and summarizes its key findings.
+Notation: Scalars, vectors and matrices are denoted
+by italic, bold lowercase and bold uppercase letters,
+respectively. (·)T , (·)H and (·)∗ denote the transpose,
+Hermitian transpose and complex conjugate, respectively.
+|·| and ∥·∥ denote the absolute value and the Euclidean
+norm, ⊙ denotes the Hadamard (element-wise) product,
+while diag(·) denotes a diagonal matrix with the given
+entries on its main diagonal and IM is the M × M
+identity matrix. CP ×Q and RQ denote the spaces of
+P ×Q complex matrices and Q-dimensional real vectors,
+respectively. E[·] denotes the expectation operator, and
+N (µ,σ2) and CN (µ,σ2) denote the real and circularly
+symmetric complex Gaussian distributions with mean µ
+and variance σ2, respectively. Finally, [k] indexes the k-th
+subcarrier and (t) the t-th control instant.
+II. System Model
+Consider the time-division duplexing (TDD) multi-
+carrier communication system, which is depicted in Fig. 1
+and comprises a multi-antenna BS that is equipped with
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 3
+Fig. 1: RIS-assisted wireless communication system.
+M antennas, a RIS that consists of N passive reflecting
+elements and a UE. We assume a scenario where the
+direct LoS link between the BS and the UE is completely
+obstructed; thus, communication is strictly facilitated via
+the RIS-assisted cascaded channel [22]. The phase of
+each unit cell can be adaptively modified by a control
+mechanism which links the BS to the unit cells of the RIS.
+A processor can optimize the phases of the unit cells using
+RL and manage the transition between channel estimation
+mode and signal reflection mode. The total available band-
+width is divided into Kc orthogonal subcarriers leveraging
+orthogonal frequency-division multiplexing (OFDM). To
+support high spectral eﬀiciency, the system utilizes a
+finite-alphabet 16-ary quadrature amplitude modulation
+(16-QAM) scheme.
+Since the UE is mobile, the geometry is not fixed and
+every quantity that depends on it is indexed by the control
+instant. Let t∈{0, 1, 2,...} index control instants spaced
+by Ts, let p(t) ∈ R3 be the UE position at instant t, and
+let Φ(t) be the reflection matrix configured at instant t.
+Channel responses inherit the index: G[k] remains fixed
+because the BS and the RIS do not move, whereas hH r [k,t]
+varies with the UE position.
+Let G[k] ∈ CN ×M and hH r [k,t] ∈ C1×N denote the
+baseband equivalent frequency-domain channel responses
+from the BS to the RIS and from the RIS to the UE, re-
+spectively, over the k-th subcarrier, for k∈{1, 2,...,Kc}.
+The RIS operates by inducing independent phase shifts
+on the incident electromagnetic waves, and its reflection
+matrix for phase χ∈{ul, dl} can be expressed as
+Φχ(t) = diag
+
+βχ,1ejθχ,1 (t),...,βχ,Nejθχ,N (t)
+
+, (1)
+where θχ,n(t) ∈ [0, 2π) and βχ,n ∈ [0, 1] represent the
+phase shift and the amplitude reflection coeﬀicient of the
+n-th RIS element, respectively. For an ideal lossless RIS,
+it is assumed that βχ,n = 1, ∀n
+Under the assumption of TDD operation, channel reci-
+procity holds within the channel coherence time [23].
+Consequently, the effective wideband cascaded channels
+for the downlink (DL) and uplink (UL) phases on the
+k-th subcarrier are given by
+hH eﬀ,dl[k,t] = hH r [k,t] Φdl(t) G[k] (2)
+and
+heﬀ,ul[k,t] =
+ 
+hH eﬀ,dl[k,t] T = GT [k] Φul(t) h∗ r[k,t], (3)
+respectively.
+A. Downlink transmission phase
+Let τdl denote the normalized time fraction allocated for
+DL transmission within a coherence block, where the TDD
+constraint necessitates τdl + τul ≤ 1. During this phase,
+the BS transmits independent data symbols sdl[k] ∈S16
+across the Kc subcarriers, where S16 denotes the 16-QAM
+constellation set normalized such that E[|sdl[k]|2] = 1.
+The BS applies a frequency-dependent linear precoding
+vector w[k] ∈ CM ×1. The total transmit power across
+all subcarriers is bounded by PBS, yielding the constraintPKc
+k=1 ∥w[k]∥2 ≤PBS. After cyclic prefix (CP) removal and
+fast Fourier transform (FFT) processing at the receiver,
+the baseband received signal at the UE on the k-th
+subcarrier is expressed as in [24]
+ydl[k] = hH r [k]ΦdlG[k]w[k]sdl[k] + ndl[k], (4)
+where ndl[k] ∼CN (0,σ2 dl) is the additive white Gaussian
+noise (AWGN) at the UE. The corresponding SNR is
+formulated as
+γdl[k] = |hH r [k]ΦdlG[k]w[k]|2 σ2 dl . (5)
+B. Uplink transmission phase and channel modeling
+During the UL time fraction τul, the UE transmits
+symbols sul[k] ∈S16 subject to a total power constraint
+PUE. Let pue[k] denote the transmit power allocated to
+the k-th subcarrier, satisfying PKc k=1 pue[k] ≤ PUE. The
+baseband signal vector received at the M antennas of the
+BS is formulated as
+yul[k] = GT [k]Φulh∗ r[k] p pue[k]sul[k] + nul[k], (6)
+where nul[k] ∼CN (0,σ2 ulIM ) represents the AWGN vec-
+tor at the BS array. To decode the transmitted symbols,
+the BS employs a linear receive combining vector v[k] ∈
+CM ×1, yielding the estimated symbol ˆsul[k] = vH[k]yul[k].
+The post-combining SNR at the BS on the k-th subcarrier
+is
+γul[k] = |vH[k]GT [k]Φulh∗ r[k]|2pue[k] ∥v[k]∥2σ2 ul . (7)
+The channel is not modelled statistically: every rate
+reported in this work is obtained by ray tracing the
+configured surface in a digital twin of an urban street
+canyon built.
+The electromagnetic properties of the ground, the build-
+ing tops and the walls follow the corresponding ITU-R
+recommendation [25], and the BS array uses the 3GPP
+tr38901 element pattern [26]. The RIS is mounted well
+above the receiver height, as given in Table II. That
+vertical offset is the source of the near/far asymmetry
+exploited throughout the paper: the angular rate of the
+RIS-to-UE direction, for a fixed ground speed, grows
+sharply as the UE approaches the surface.
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 4
+Fig. 2: Reinforcement learning workflow diagram.
+C. Beam-tracking formulation
+At control instant t the controller has access to the K
+most recent UE positions,
+W(t) =
+
+p(t−K + 1),..., p(t− 1), p(t)
+	
+, (8)
+and must emit a phase vector ϕ(t) = [ϕ1(t),...,ϕN (t)]
+that will be applied to the surface for the interval during
+which the UE occupies p(t+H), with H ≥ 1 the prediction
+horizon in control steps. The objective is
+ϕ⋆(t) = arg max
+ϕ∈[−π,π]N
+E
+h
+R
+ 
+ϕ, p(t + H)
+  W(t) i , (9)
+where R(·) is the achievable rate of the cascaded link.
+Throughout this work K = 10 and H = 1, so the
+observation spans roughly 100 m of travelled road and
+the profile is judged approximately 10 m ahead of the last
+observed position. Three properties of this formulation are
+worth stating explicitly.
+1) The scoring position is not observable. The future
+position p(t + H) is never included in the observa-
+tion, since the window contains only the current and
+past positions of the UE. The expectation in (9) is
+therefore over genuinely unresolved motion: speed
+drift, lane geometry, and at intersections the turn
+decision itself.
+2) The horizon is a modeling parameter, not a fixed
+property of the hardware. It represents the aggregate
+latency between the measurement that produces the
+window and the instant the surface carries the new
+profile: channel estimation, feedback, inference and
+reconfiguration. H = 1 with Ts = 1 s is the one-step
+case reported here.
+3) The task is a contextual bandit, not a sequential-
+credit problem. The phases applied at t do not
+influence where the vehicle drives next, so the action
+at t affects the reward at t and no other instant.
+III. RL-based beamtracking approaches
+This section presents the developed RL-based beam-
+tracking approaches. An overview of the components of
+the system and their specific roles is presented in Table I.
+TABLE I: System components and their roles.
+Component Role in the system
+RT simulation Ground-truth physical channel; evaluates
+each RIS configuration
+Environment Defines observation/action/reward; or-
+chestrates the loop
+Agent (PPO) Learns the policy from rewards
+SNN actor Spiking decision network: window of K
+positions → 16 phases
+LNN actor Liquid (CfC) continuous-time network:
+window of K positions → 16 phases
+ANN actor Feed-forward MLP baseline: window of K
+positions → 16 phases
+MLP critic Value estimator that stabilizes PPO up-
+dates
+Route generator Drives the UE along the streets
+Reward/rate model Converts channel → SNR → rate; rewards
+the improvement
+As illustrated in Fig. 2, the framework is a closed RL
+loop in which a learning agent controls a RIS inside a
+physically accurate ray-tracing simulation of an urban
+street.
+A. Observation
+The observation is the window W(t) containing the
+K most recent receiver positions, flattened into K × 5
+values in [−1, 1] and ordered from oldest to newest.
+For each position p(t) = (x,y,z) in the window, the
+environment provides the planar coordinates normalized
+by the map extents, (x/xmax, y/ymax), together with
+the three-dimensional unit vector pointing from the RIS,
+located at pRIS, to that position:
+u(t) = p(t) − pRIS
+∥p(t) − pRIS∥. (10)
+Dividing by the distance ∥p(t) − pRIS∥ removes the
+range information and keeps only the direction. Providing
+this direction explicitly is the key design choice in the
+observation, for two reasons.
+It removes a geometric non-uniformity. The optimal
+phase profile depends only on the direction to the receiver.
+From raw coordinates alone, the actor would have to
+recover this direction itself, and the position-to-direction
+mapping is much steeper close to the surface than far
+from it. Supplying the direction directly makes the target
+function comparably smooth across the entire map.
+It avoids a wrap-around discontinuity. Encoding the
+direction as a unit vector rather than as azimuth and
+elevation angles ensures that neighbouring directions such
+as −179◦ and +179◦, which are only 2◦ apart, are not
+presented to the network as maximally distant inputs.
+B. Action, policy distribution and exploration
+The action ϕ = (ϕ1,...,ϕN ) ∈ [−π,π]N assigns one
+phase shift ϕn to each of the N unit cells of the RIS. It
+is applied to the surface as a discrete phase profile over a
+Kw×Kl grid (N = KwKl), with all cells having the same
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 5
+amplitude. Every actor produces the mean of this action
+through the same bounded readout,
+µθ(o) = π tanh
+ 
+Wout Ψθ(o) + bout
+
+∈ (−π,π)N, (11)
+where o is the observation, θ collects the trainable param-
+eters of the actor, and Ψθ(·) denotes the actor body, which
+maps the observation to a feature vector. The readout is a
+linear layer, with weight matrix Wout and bias bout, that
+maps these features to one value per unit cell. A tanh
+nonlinearity scaled by π then squashes each value into
+(−π,π). This guarantees that every proposed phase lies in
+the valid range by construction, so no clipping or wrapping
+is needed and gradients remain well defined everywhere.
+The actor body is the only component that differs between
+the three schemes; the readout is shared in form across
+all of them. For the SNN, the linear readout is applied at
+every time step and accumulated by a non-spiking leaky
+output neuron, which is equivalent to (11) applied to a
+leaky-weighted sum of the output spikes.
+During training, actions are sampled from a diagonal
+Gaussian policy centred on this mean,
+πθ(ϕ | o) = N
+
+µθ(o), diag
+ 
+σ2 1 ,...,σ2 N  , (12)
+where σn is the standard deviation of the exploration noise
+on the phase of cell n. The noise is independent across cells,
+hence the diagonal covariance. Each log σn is learned but
+state-independent, so the exploration width is a single
+vector of N parameters shared across all positions, rather
+than a function of the observation. At evaluation time
+the mean action ϕ = µθ(o) is used without noise, so all
+reported scores are deterministic.
+The initialization σn(0) can be quantitatively deter-
+mined. Let ϕ⋆ n denote the ideal phase of cell n, and write
+each emitted phase as ϕn = ϕ⋆ n + εn, where the errors
+εn ∼N (0,σ2) are independent and identically distributed
+with common standard deviation σ. The expected fraction
+of the array’s coherent power gain that is retained is
+then [27]
+E
+"
+1
+N 2
+ NX
+n=1
+ejεn
+ 2 # = e−σ2 + 1 −e−σ2
+N , (13)
+where j is the imaginary unit. The left-hand side compares
+the power of the perturbed array with the ideal value N 2,
+obtained when all N cells add in phase. On the right,
+the first term is the coherent part that survives the phase
+errors, and the second is the incoherent residue retained
+by a finite array, which vanishes as N grows.
+C. Reward
+At each step t, two ray traces are performed at the
+future position p(t+H), where H is the prediction horizon
+in steps: one with the actor’s phases and one with the
+surface unconfigured. The reward is the resulting gain in
+achievable rate,
+r(t) = κ
+
+R
+ 
+ϕ(t), p(t + H)
+
+−R
+ 
+0, p(t + H)
+
+, (14)
+where R(ϕ, p) is the achievable rate at position p when
+the surface applies phase profile ϕ, and 0 denotes the
+unconfigured surface with all phases set to zero. The
+constant κ is a fixed scaling factor that brings the reward
+into a numerically convenient range. The unconfigured
+surface serves purely as an internal reference that removes
+the position-dependent part of the rate shared by all
+actions.
+In proximal policy optimization (PPO), the policy is
+updated using the advantage, i.e., the reward minus a
+baseline that estimates what reward is typical in the
+current state o. Because the achievable gain varies by
+more than three orders of magnitude across the map,
+this baseline must depend on position; otherwise, the
+advantage reflects where the receiver is rather than what
+the phases achieved. We consider two baselines: a learned
+multi-layer perceptron (MLP) critic that estimates the ex-
+pected reward E[r| o], and a fixed formula that subtracts
+a prescribed fraction of the locally achievable headroom,
+i.e., the maximum gain available at that position.
+D. Agent, critic and training procedure
+The agent is a PPO learner [28] with an actor-critic
+structure. The actor is the decision-maker: it maps the
+observation o(t) to the mean phase profile of (11), and it is
+the only part deployed at inference time. Three alternative
+actors are implemented and compared, namely an LNN,
+an SNN and an ANN. The critic is a conventional MLP
+that is identical for the three actors, so that any measured
+difference comes from the actor and not from the value
+function. It reads the flattened observation o ∈ [−1, 1]KF ,
+with F features per position, and returns a scalar value
+estimate
+Vψ(o) = wT v ReLU  Wc,2 ReLU   Wc,1o+bc,1  +bc,2  +bv,
+(15)
+where ReLU(u) = max(0,u) [29] is applied element-wise,
+ψ collects the critic parameters, and the two hidden layers
+have 128 and 64 units, respectively. The critic runs in a
+single forward pass with no temporal unrolling.
+Because the task is a contextual bandit, the discount
+factor and the generalized advantage estimation parame-
+ter [30] are both set to zero, γ = λ = 0. As a result, the
+advantage of sample i reduces to the reward minus the
+critic’s prediction,
+ˆAi = ˜ri −Vψ(oi), (16)
+where ˜ri is the reward of (14) divided by its running stan-
+dard deviation. This is the classical baseline construction
+of [31], [32]: since Vψ depends only on the observation, it
+leaves the expected policy gradient unchanged and only
+reduces its variance.
+The advantages are standardized within each minibatch
+of Mb samples, and the loss minimized over the minibatch
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 6
+Algorithm 1 RIS phase-control training loop
+Require: fixed scene S (TX, RIS, buildings); actor πθ and
+critic Vψ; window K, horizon H, episode length L;
+scale κ = 103
+1: Load S; place the TX and the 4 × 4 RIS at fixed
+coordinates
+2: Initialize θ,ψ, σn ← 0.3; empty buffer B
+3: while fewer than Nsteps steps have been taken do
+4: Generate a route {p(0),..., p(L + H − 1)} with
+the mobility model
+5: for t = 0 to L− 1 do
+6: o(t) ← features of W(t) ▷ p(t+H) never
+observed
+7: ϕ(t) ∼N
+ 
+µθ(o(t)), diag(σ2 1 ,...,σ2 N ) 
+8: Ract ← DataRate(S, ϕ(t), p(t + H))
+9: Rzero ← DataRate(S, 0, p(t + H))
+10: r(t) ←κ (Ract −Rzero)
+11: Store (o(t), ϕ(t),r(t)) in B
+12: if |B| = nrollout then
+13: Normalize rewards; compute ˆAi by (16)
+14: Minimize (17) over θ,ψ for 10 epochs
+15: Clear B
+16: end if
+17: end for
+18: end while
+19: return deterministic actor µθ
+20: function DataRate(S, ϕ, p)
+21: Set RIS profile ← ϕ; place the UE at p
+22: (a,τ ) ← RayTrace(S, RIS paths only)
+23: ¯g← mean of |Hf (a,τ )|2 over antenna pairs
+24: return log2
+ 
+1 + max(¯g,δ)/(σ2 dl + δ) 
+25: end function
+is the clipped PPO objective [28] with value and entropy
+terms,
+L(θ,ψ) = − 1 Mb X i min   ρi ˆAi, clip(ρi, 1 −ϵ, 1 + ϵ) ˆAi 
++ cv
+Mb
+X
+i
+ 
+Vψ(oi) − ˜ri
+2
+− ce
+Mb
+X
+i
+H
+
+πθ(·| oi)
+
+, (17)
+where ρi = πθ(ϕi | oi)/πθold (ϕi | oi) is the probability
+ratio between the current and the data-collecting policy, ϵ
+is the clipping range, H[·] is the entropy of the Gaussian
+policy, and cv and ce weight the value and entropy terms.
+Algorithm 1 summarizes the training procedure, while
+Algorithm 2 gives the forward pass of the three actors,
+which share the input and the output and differ only in
+the body between them. The rest of this section articulates
+the three investigated actors. Section III-E details the
+actor of the liquid reinforcement learning (LRL) scheme,
+Section III-F that of the spiking reinforcement learning
+(SRL) scheme, and Section III-G that of the ANN-based
+reinforcement learning (ARL) scheme, which serves as the
+conventional baseline.
+Algorithm 2 Actor forward pass µθ(o)
+Require: observation o ∈ [−1, 1]KF ; readout Wout, bout
+1: if ANN actor then
+2: y ← Wout ReLU
+ 
+W2 ReLU(W1o+b1)+b2
+
++bout
+3: else ▷ LNN: CfC cells; SNN: LIF layers
+4: Split o into x1,..., xK ∈ RF , oldest first
+5: Initialize the layer states c(1) 0 , c(2) 0 (and uout 0 ) to
+zero
+6: for m = 1 to K do
+7: z(1) m , c(1) m ← C1(xm, c(1) m−1)
+8: z(2) m , c(2) m ← C2(z(1) m , c(2) m−1)
+9: if SNN actor then
+10: uout m ←βouout m−1 + Woutz(2) m + bout
+11: end if
+12: end for
+13: y ←
+(
+uout K , SNN actor
+Woutz(2) K + bout, LNN actor
+14: end if
+15: return π tanh(y)
+E. Liquid reinforcement learning based scheme
+As shown in Fig. 3, the LNN actor consists of two
+stacked closed-form continuous-time (CfC) layers [33] of D
+units each, followed by the readout of (11). CfC networks
+originate from liquid time-constant (LTC) networks [34],
+whose hidden state x(tc) obeys the ordinary differential
+equation
+dx(tc)
+dtc
+= −
+h 1
+τc
++ f
+ 
+x(tc), I(tc); θ
+i
+⊙ x(tc)
++ f
+ 
+x(tc), I(tc); θ
+
+⊙ A, (18)
+where I(tc) is the input, τc is a time constant, A is a bias
+vector and f (·; θ) is a neural network. Since f appears
+in the decay term, the effective time constant of every
+neuron depends on the input, which is the origin of the
+term liquid. Solving (18) normally requires a numerical
+ODE solver. The CfC formulation instead approximates
+its solution in closed form [33] as
+x(tc) = sig
+ 
+−f (x, I; θf ) tc
+
+⊙g(x, I; θg)
++
+
+1 − sig
+ 
+−f (x, I; θf ) tc
+
+⊙h(x, I; θh), (19)
+where sig(u) = 1/(1 + e−u) is the logistic sigmoid and f ,
+g and h are learned heads. The sigmoidal time gate thus
+interpolates between two learned targets at a rate set by
+the input.
+In the implemented actor, which follows the reference
+implementation of [33], [35], the window is presented as a
+sequence, one position per step, with a time increment ∆t
+between consecutive positions. For layer ℓ ∈{1, 2} with
+input x(ℓ) m at step m, where x(1) m is the F -dimensional
+feature vector of the m-th position and x(2) m = h(1) m , the
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 7
+Fig. 3: LNN/SNN architecture.
+state is updated as
+zm = φ
+ 
+Wb[x(ℓ) m ; h(ℓ) m−1] + bb  , (20)
+gm = tanh(Wgzm + bg), (21)
+qm = tanh(Wqzm + bq), (22)
+γm = sig
+ 
+(Wazm + ba) ∆t + Wτ zm + bτ
+
+, (23)
+h(ℓ) m =   1 − γm  ⊙ gm + γm ⊙ qm, (24)
+with h(ℓ) 0 = 0. Here [·; ·] denotes concatenation, (20) is
+a shared backbone layer of Db units with the scaled
+hyperbolic tangent φ(u) = 1.7159 tanh(2u/3) [36], gm and
+qm are the two learned targets, and γm is the input-
+dependent time gate of (19). The first layer passes its full
+state sequence to the second, and the final state of the
+second layer forms the actor body, Ψθ(o) = h(2) K , which
+is mapped to the N phases by (11). Because the gate is
+recomputed from the current input and state at every step,
+the LNN can adapt how fast it forgets older positions, for
+instance after a turn, without a numerical solver.
+F. Spiking reinforcement learning based scheme
+The SNN actor, shown in Fig. 3, comprises two hidden
+layers of D leaky integrate-and-fire (LIF) neurons [37]
+followed by a non-spiking leaky output layer, and it is
+simulated with a discrete-time LIF model [38]. As for the
+LNN, one position of the window is presented at each of
+the K time steps. For hidden layer ℓ∈{1, 2}, the synaptic
+current, membrane potential and output spikes at step m
+are
+i(ℓ) m = Ws,ℓ x(ℓ) m + bs,ℓ, (25)
+u(ℓ) m = β(ℓ) ⊙ u(ℓ) m−1 + i(ℓ) m − s(ℓ) m−1 ⊙ ϑ(ℓ), (26)
+s(ℓ) m = Θ   u(ℓ) m − ϑ(ℓ) , (27)
+where x(1) m is the feature vector of the m-th position,
+x(2) m = s(1) m , β(ℓ) ∈ [0, 1]D is the per-neuron membrane
+decay, ϑ(ℓ) is the per-neuron firing threshold, Θ(·) is the
+Heaviside step function, and u(ℓ) 0 = s(ℓ) 0 = 0. The last
+term in (26) is a reset by subtraction: when a neuron
+fires, its threshold is removed from its membrane potential
+at the next step. The decays β(ℓ) are learned, while the
+thresholds are drawn uniformly in (0, 1) at initialization
+and kept fixed.
+The output layer integrates the readout of the second
+layer’s spikes without firing or resetting,
+uout m = βo uout m−1 + Wouts(2) m + bout, (28)
+with a single learned decay βo, and the phases are read
+from its final membrane potential, µθ(o) = π tanh(uout K ).
+Unrolling (28) gives
+uout K = Wout
+KX
+m=1
+βK−m o s(2) m + bout
+KX
+m=1
+βK−m o , (29)
+i.e., the readout of (11) applied to a leaky, recency-
+weighted sum of the output spikes.
+The spike function (27) has zero derivative almost
+everywhere, so the network is trained with surrogate
+gradients [39]. In the backward pass, the derivative of
+the Heaviside function is replaced by that of a fast
+sigmoid [40],
+∂s(ℓ) m
+∂u(ℓ) m ≈ 1   1 + ks|u(ℓ) m − ϑ(ℓ)| 2 , (30)
+applied element-wise, with slope ks.
+G. ANN-based reinforcement learning scheme
+The ANN actor is a conventional feed-forward MLP [41]
+that serves as the non-temporal baseline. It has the same
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 8
+layer widths as the SNN, with ReLU activations in place
+of the LIF neurons, so that a difference in performance
+can be attributed to the neuron model rather than to the
+network size. It reads the whole flattened window at once,
+without any temporal unrolling,
+a1 = ReLU
+ 
+W1o + b1
+
+, (31)
+Ψθ(o) = ReLU
+ 
+W2a1 + b2
+
+, (32)
+with W1 ∈ RD×KF and W2 ∈ RD×D, and the phases
+are obtained by the readout of (11). Since the window
+enters as a single vector, any temporal structure has to
+be inferred from the positions of the features within that
+vector, whereas the LNN and SNN process the positions
+in their order of arrival.
+All three actors are trained within the same PPO loop,
+with the same critic, reward, exploration width and route
+distribution, so that the comparison isolates the effect of
+the actor architecture.
+H. Complexity analysis
+This subsection analyzes the computational cost of the
+three actors and of the training procedure. The actor is
+the critical component, since only the actor is deployed
+and it has to issue a new phase profile at every control
+instant. The cost is measured as the number of multiply-
+accumulate (MAC) operations of one forward pass, with
+D the hidden width, Db the CfC backbone width, F the
+number of features per position, K the window length and
+N the number of RIS elements (Tables II and III); element-
+wise operations, which are linear in D, are omitted.
+The ANN actor processes the flattened window in a
+single pass through W1 ∈ RD×KF , W2 ∈ RD×D and the
+readout, so that
+CANN a = O   KFD + D2 + DN  . (33)
+The SNN actor applies (25) in both hidden layers and the
+readout of (28) at each of the K steps, which gives
+CSNN a = O   K(FD + D2 + DN )  . (34)
+Since the inputs of Ws,2 and Wout are binary spikes, these
+products reduce to accumulations of the columns selected
+by the active neurons, so on event-driven hardware their
+cost scales with the number of spikes rather than with D2
+and DN . At each step, each CfC layer of the LNN actor
+evaluates the backbone (20) on the concatenation of its
+input and its state, followed by the four heads of width
+D, namely those of gm and qm and the two linear maps
+inside (23), while the readout is applied only once to h(2) K .
+Hence,
+CLNN a = O  K  (F + D)Db + 2DDb + 8DDb  + DN 
+= O
+ 
+KD2 for Db = D. (35)
+The SNN and the LNN therefore share the same asymp-
+totic order, O(KD2), which is K times that of the
+ANN. For the values of Table III, (33)–(35) amount to
+approximately 2.5 · 104, 1.9 · 105 and 1.8 · 106 MACs per
+decision for the ANN, SNN and LNN, respectively. In
+addition, the K steps of the SNN and the LNN must be
+evaluated sequentially, because each depends on the state
+left by the previous one, whereas the single pass of the
+ANN can be fully parallelized; the memory required by
+the recurrent state is only O(D) per layer.
+Regarding training, let Cc = O(KFD + D2) denote the
+forward cost of the critic in (15) and CRT the cost of one ray
+trace. Each environment step of Algorithm 1 requires two
+ray traces, one for the proposed and one for the all-zero
+profile, and one actor forward pass to sample the action,
+while every stored sample is revisited in nep = 10 epochs
+of forward and backward passes. Taking the backward
+pass to cost a constant multiple of the forward pass, the
+complexity of Algorithm 1 is
+O
+
+Nsteps
+
+2 CRT + (1 + nep)(Ca + Cc)
+
+. (36)
+For the SNN and the LNN, the backward pass is computed
+through time over the K steps, which additionally requires
+storing O(KD) activations per sample. In practice, CRT
+exceeds Ca + Cc by orders of magnitude, so the training
+time is set by the number of environment steps Nsteps
+rather than by the choice of actor.
+IV. Performance metrics
+In order to evaluate the three schemes, we applied
+multiple different metrics, such as, the assessment of the
+achievable data rate that each actor delivers along the
+evaluation routes, how close this rate comes to that of the
+optimal RIS configuration, and how reliably a given rate
+is reached.
+A. Average data rate
+For a phase profile ϕ and a UE position p, the ray
+tracer returns the channel coeﬀicients of all RIS paths
+between every transmit and receive antenna. The average
+channel gain ¯g(ϕ, p) is obtained by averaging |Hf|2 over
+all antenna pairs on a single subcarrier, and the achievable
+data rate follows from the Shannon capacity as
+R(ϕ, p) = log2
+
+1 + ¯g(ϕ, p) σ2 dl
+
+, (37)
+with the noise power σ2 dl. In the simulations, the rate is not
+capped by the modulation order. The average achievable
+data rate of an actor is its mean over the set P of
+evaluation positions,
+¯R = 1 |P| X p(t+H)∈P R   µθ(o(t)), p(t + H)  , (38)
+where each phase profile is computed from the window
+observed at instant t and scored at the position reached
+at t + H, exactly as during training.
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 9
+TABLE II: Scene and signal parameters
+Quantity Value
+Carrier frequency 3.5 GHz (sub-6 GHz band)
+Transmitter position (−32, 10, 32) m
+BS array 8 × 2 planar, tr38901, dual (V/H) pol.
+RIS position (32, −9, 32) m, oriented to (−5, 30, 17)
+RIS height 32 m above ground (27 m above the UE)
+RIS array Kw × Kl 4 × 4, i.e., N = 16 cells, uniform amplitude profile
+UE array 8 × 8 planar, dipole, cross pol.
+UE height 5 m (fixed)
+Map bounds |x| ≤ 80 m, |y| ≤ 50 m
+Ray tracing max depth 2, 106 samples, 5 paths
+Noise power −100 dbm
+TABLE III: Learning and actor parameters
+Quantity Value
+Observation window length K 10
+Features per position F 5
+Hidden width of the actors D (LNN, SNN, ANN) 128
+CfC backbone width Db 128
+CfC time increment ∆t 1
+Surrogate-gradient slope ks (SNN) 25
+Reward scaling κ 103
+B. Fraction of the optimal data rate
+Since the achievable rate depends strongly on where the
+UE is, the absolute rate mixes the quality of the phase
+profile with the geometry. As a reference, the optimal
+rate R⋆(p) is obtained by applying the analytic focusing-
+lens phase profile of the ray tracer [42], which focuses
+the RIS reflection from the TX onto the true position p.
+The fraction of the optimal rate achieved by an actor at
+position p(t + H) is
+η(t) = R
+ 
+µθ(o(t)), p(t + H)
+
+R⋆  p(t + H)  . (39)
+Positions at which the RIS cannot reach the UE, i.e., at
+which R⋆ = 0, are excluded from all statistics.
+C. Rate coverage
+To characterize reliability rather than only the average,
+we report the complementary cumulative distribution of
+the rate over the evaluation positions, i.e., the share of
+positions at which an actor reaches at least a threshold ξ,
+Pcov(ξ) = 1 |P| X p∈P ⊮{R≥ξ}, (40)
+where ⊮{·} is the indicator function. The same definition
+is applied to η, with ξ expressed as a percentage of the
+optimal rate. Finally, the win share of an actor is the share
+of positions at which it achieves the highest rate of the
+three.
+V. Numerical Results & Discussions
+The simulated scene is the street canyon of [42], [43], de-
+picted in Fig. 4, with the geometry and signal parameters
+of Table II, while the learning and actor parameters are
+Fig. 4: Top view of the simulated street-canyon scene.
+listed in Table III. The buildings leave an avenue along
+y ≈ 0 and two side streets at x ≈±24 m. The TX is
+placed on the west side of the scene at (−32, 10, 32) m,
+and the RIS, a 4 × 4 panel, is placed 32 m above ground
+at (32,−9, 32) m on the east side. Routes are restricted
+to the part of the street network that the RIS actually
+reaches, namely the avenue for −80 ≤x≤ 50 m and the
+eastern side street for −20 ≤ y ≤ 50 m. In this scene,
+the optimal phase profile depends only on the direction
+to the receiver (Section III-A): profiles computed at 20 m
+and at 160 m along the same direction agree to within
+0.01 rad, whereas two unrelated profiles differ by 1.81 rad
+on average.
+The UE is a vehicle driven along these streets with a
+time step of Ts = 1 s. It keeps a lane offset of up to ±2 m
+from the street centreline, drawn once per route. Its speed
+follows a mean-reverting random drift,
+v(t + 1) = clip
+
+v(t) + 0.3
+ 
+¯v−v(t)
+
++ ν(t), vmin, vmax
+
+,
+(41)
+with ¯v = 10 m/s, vmin = 5 m/s, vmax = 15 m/s and
+ν(t) ∼N (0, 1.52), so that the speed varies smoothly rather
+than jittering around a constant. The simulations were
+executed on a system running Ubuntu OS with an Intel(R)
+Core(TM) Ultra 7 265 CPU and an Nvidia 3080 GPU.
+Regarding the initialization of the exploration width
+(Section III-B), from (13) with N = 16, the common
+library default of σ = 1.0 rad preserves only 0.41 of the
+gain achievable by the actor’s own mean phases. Every
+early reward thus evaluates a heavily scrambled beam,
+and the learning signal is dominated by exploration noise
+rather than by the quality of the proposed profile. With
+σn(0) = 0.3 rad, 0.92 of the gain is preserved while still
+allowing meaningful exploration. The same value is used
+for all three actors, keeping the comparison fair.
+Fig. 5 presents the spatial and distance-dependent
+comparison of the three trained policies, LRL, SRL and
+ARL. Fig. 5a shows a win map of the evaluation scenario,
+while Fig. 5b breaks the win share down by the receiver’s
+distance to the RIS.
+In Fig. 5a, each point is one receiver position along the
+50 fixed evaluation routes. Each point is coloured by the
+policy that achieves the highest data rate at that position.
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 10
+(a) Win map based on the highest data-rate
+ (b) Win share by distance to the RIS.
+Fig. 5: Highest-rate policy.
+The grey rectangles are the blocked zones (buildings),
+which leave a cross-shaped street layout. One street runs
+horizontally along y ≈ 0 from x = −80 m to x = 50 m,
+and a second street runs vertically at x ≈ 24 m from
+y = −20 m to y = 50 m. The TX is placed at (−32, 10) m
+and the RIS at (32,−9) m. The figure shows that the
+LRL wins at 1330 of the 1596 live positions (83.3%), while
+the SRL wins at 179 positions (11.2%) and the ARL at
+only 87 positions (5.5%). Four positions at the eastern
+end of the horizontal street (x = 50 m) are marked as
+unreachable, because the RIS does not reach them. The
+LRL dominates the western part of the horizontal street
+almost completely, far from the RIS. The SRL and ARL
+wins are instead concentrated around the intersection and
+along the vertical street, which are the areas closest to the
+RIS.
+This spatial pattern is quantified in Fig. 5b, which shows
+the win share of each policy in six distance bands, from
+0–10 m to beyond 60 m from the RIS. The LRL wins the
+majority of positions in every band, and its share grows
+steadily with distance. In the two nearest bands, 0–10 m
+and 10–20 m, the LRL wins 69% of positions, while the
+SRL is most competitive there with 24% and 26%. From
+20 m onward, the LRL share rises to 86% at 20–30 m, 87%
+at 30–40 m and 88% at 40–60 m, and reaches 98% beyond
+60 m. At the same time, the SRL share falls to 10% and
+then to only a few percent. The ARL stays below 10% in
+every band, and its highest share is 9% at 40–60 m.
+Overall, the two sub-figures show that the LRL advan-
+tage is not limited to one region of the scenario. The
+LRL delivers the best RIS phase configuration at most
+positions across the whole map and in every distance
+band. The near-RIS region, within about 20 m, is the most
+challenging part of the scenario, and it is where the SRL
+remains most competitive. Even there, however, the LRL
+wins more than two thirds of the positions and provides
+the largest absolute rate gains.
+Fig. 6 presents data-rate heatmaps of the evaluation
+scenario for the three trained policies: LRL in Fig. 6a,
+SRL in Fig. 6b and ARL in Fig. 6c. The results come from
+the receiver positions driven along the 50 fixed evaluation
+routes. These positions are grouped into 2 m × 2 m cells,
+and each cell is coloured by the mean achievable data rate
+(bit/s/Hz) of the positions inside it. All sub-figures share
+one colour scale, from about 0.5 to 5.6 bit/s/Hz, so equal
+colours mean equal data rates across the three policies.
+The grey rectangles are the blocked zones (buildings). The
+TX is placed at (−32, 10) m and the RIS at (32,−9) m.
+Street cells that no route passes through are left blank.
+The three heatmaps share the same broad pattern,
+which is set by the geometry of the scenario. The data
+rate is highest in the middle of the horizontal street,
+between x≈−20 m and x≈ 5 m, and along the northern
+part of the vertical street, where all three policies reach
+around 5 bit/s/Hz. It is lower at the far western end of
+the horizontal street and along the southern part of the
+vertical street, where the rate falls to about 3 bit/s/Hz.
+The differences between the policies appear mainly in the
+middle and eastern parts of the scenario. In the middle
+section of the horizontal street (−20 m ≤ x < 20 m),
+the LRL achieves a mean of 5.0 bit/s/Hz, compared with
+4.5 bit/s/Hz for the SRL and 3.6 bit/s/Hz for the ARL.
+The ARL’s rate collapses to about 1–2 bit/s/Hz here,
+over a stretch from x ≈ 0 m to x ≈ 20 m. The largest
+differences appear on the eastern section of the horizontal
+street (x≥ 28 m), right next to the RIS. There, the SRL
+and ARL drop to dark blue and purple cells, with means
+of 1.5 and 1.7 bit/s/Hz, while the LRL keeps a mean of
+2.9 bit/s/Hz. Only a few LRL cells fall below 2 bit/s/Hz,
+around x ≈ 35 m. The LRL also shows the smoothest
+colour transitions along both streets, while the SRL and
+ARL maps are more irregular from cell to cell.
+Fig. 6 shows absolute data rates, which depend strongly
+on where the receiver is. To separate the quality of each
+policy’s phase configuration from this geometric effect,
+Fig. 7 shows the same maps normalised to the optimal
+data rate at each position: LRL in Fig. 7a, SRL in Fig. 7b
+and ARL in Fig. 7c. The colour scale is fixed from 0% to
+100% for all three sub-figures, and yellow cells mean the
+policy achieves the optimal rate.
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 11
+(a) LRL
+(b) SRL
+(c) ARL
+Fig. 6: Mean achievable data rate.
+The LRL map in Fig. 7a is almost entirely yellow. On
+average, the LRL reaches 93.2% of the optimal rate, and
+it stays within 90% of the optimum at 83.0% of positions.
+In the western section of the horizontal street, it reaches
+99.8% of the optimum, and along the vertical street it
+reaches 96.4% in the north and 93.4% in the south. Its only
+clearly weaker areas are the intersection and the eastern
+street section, next to the RIS, where it reaches about
+78–79% of the optimum.
+The SRL in Fig. 7b and the ARL in Fig. 7c also
+come close to the optimum in the western section (97.4%
+and 98.5%) and along the northern part of the vertical
+street (90.5% and 89.1%). Both fall off much more sharply
+towards the RIS, however. In the middle section of the
+horizontal street, the SRL reaches 84.0% of the optimum
+and the ARL only 67.9%. The ARL cells between x≈ 0 m
+and x≈ 20 m drop to about 20–40%. On the eastern street
+section, the SRL falls to 39.9% and the ARL to 47.0% of
+the optimum, compared with 78.6% for the LRL. The
+share of positions below 50% of the optimum is 3.2% for
+the LRL, 7.8% for the SRL and 12.3% for the ARL. The
+only region where another policy beats the LRL is the
+intersection itself. There, the SRL reaches 88.6% of the
+optimum against 78.5% for the LRL. This matches the
+SRL wins concentrated around the intersection in the win
+map of Fig. 5a.
+In conclusion, Figs. 6 and 7 show that the receiver
+position is determines the absolute data rate, while the
+adopted policy decides how much of the available rate
+is actually achieved. Far from the RIS, all three policies
+perform close to the optimum, so the RIS phase configu-
+ration is not the limiting factor. The policies separate in
+the region near the RIS, where small changes in receiver
+position require large changes in the phase configuration.
+In that region, the LRL keeps a high share of the optimal
+rate, while the SRL and especially the ARL lose a large
+part of it. This confirms that the LRL tracks the receiver
+more accurately exactly where beam tracking is hardest.
+Fig. 8 presents a bar chart comparing the average
+achievable data rate (bit/s/Hz) of the three trained
+policies. The y-axis spans from 0 to 5 bit/s/Hz. The LRL
+reaches the highest mean data rate, 4.25 bit/s/Hz. The
+SRL follows with 3.89 bit/s/Hz, and the ARL achieves
+3.70 bit/s/Hz. In relative terms, the LRL beats the SRL by
+about 9.2% and the ARL by about 14.8%, while the SRL is
+about 5.1% ahead of the ARL. Compared with the optimal
+phase configuration, which averages 4.54 bit/s/Hz, the
+LRL reaches 93.2% of the optimal rate on average, against
+84.9% for the SRL and 81.4% for the ARL. The LRL also
+shows the lowest spread across positions, with a standard
+deviation of 1.04 bit/s/Hz, compared with 1.19 for the
+SRL and 1.29 for the ARL. These results confirm that
+the liquid neural network architecture gives the RIS phase
+policy a clear spectral eﬀiciency advantage. It also delivers
+more consistent performance across receiver positions than
+the spiking and ARL alternatives.
+Fig. 9 presents a violin plot of the achievable data
+rate (bit/s/Hz) for the three trained policies: LRL, SRL
+and ARL. As in Fig. 8, the results are evaluated over
+the 1596 live receiver positions of the 50 fixed evaluation
+routes. Each violin shows how the data rate is distributed
+across positions. The black bar inside each violin marks
+the interquartile range, the white dot marks the median,
+and the median value is printed above each violin. The
+y-axis spans from 0 to about 5.6 bit/s/Hz. The LRL
+achieves the highest median data rate, 4.37 bit/s/Hz,
+followed by the SRL with 4.09 bit/s/Hz and the ARL
+with 3.81 bit/s/Hz. All three policies reach a similar peak
+rate of about 5.5 bit/s/Hz, so the difference between
+them lies in the lower part of the distribution. The LRL
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 12
+(a) LRL
+ (b) SRL
+ (c) ARL
+Fig. 7: Data rate as a percentage of the optimal data rate.
+Fig. 8: Average achievable data rate.
+Fig. 9: Distribution of the achievable data rate.
+distribution is concentrated in the upper region, with an
+interquartile range of 3.59–5.13 bit/s/Hz and only a thin
+tail below 3 bit/s/Hz. The SRL has a wider lower tail,
+and the ARL has the widest spread of the three, with
+an interquartile range of 2.91–4.83 bit/s/Hz and a broad
+tail that reaches down to almost 0 bit/s/Hz. This is also
+reflected in the share of low-rate positions. The data rate
+drops below 2 bit/s/Hz at only 3.7% of positions for the
+LRL, compared with 7.9% for the SRL and 11.4% for the
+(a) Share of positions reaching at least a fraction of the optimal
+rate.
+(b) Share of positions reaching at least an absolute data rate.
+Fig. 10: Reliability of the policies.
+ARL. Similarly, the 10th-percentile rate is 3.11 bit/s/Hz
+for the LRL, compared with 2.24 bit/s/Hz for the SRL
+and 1.89 bit/s/Hz for the ARL. These results show that
+the LRL raises the average data rate and also makes it
+more reliable, with fewer positions where the RIS phase
+configuration performs poorly.
+Fig. 10a shows, for each policy, the percentage of tested
+receiver positions at which the policy reaches at least a
+given fraction of the optimal data rate. The horizontal
+axis is the threshold ξ, expressed as a percentage of the
+optimal data rate at the same position. The vertical axis is
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 13
+the percentage of the 1596 tested positions. A higher curve
+therefore means a more reliable policy. Every curve starts
+at 100% for ξ = 0 and falls towards 0% as ξ approaches
+the optimum. The LRL curve lies above the SRL and ARL
+curves over almost the entire range. It stays nearly flat
+up to ξ ≈ 60% and drops sharply only in the last few
+percent before the optimum. The SRL and ARL curves
+start to decline much earlier and fall steadily over the
+whole range. At the marked threshold of 80%, LRL reaches
+at least 80% of the optimal data rate at 90.6% of the
+positions, while SRL does so at 76.0% and ARL at only
+65.7%. Equivalently, the policy falls below 80% of the
+optimum at 9.4% of positions for LRL, 24.0% for SRL and
+34.3% for ARL, so SRL and ARL miss this level about 2.6
+and 3.6 times as often as LRL. The gap grows at stricter
+thresholds. LRL reaches 90% of the optimum at 83.0% of
+positions, against 60.8% for SRL and 56.0% for ARL. It
+comes within 0.5% of the optimum at 40.9% of positions,
+against 2.0% and 11.3%. The gap also holds at the low
+end; in its worst 1% of positions, LRL still delivers at least
+15.8% of the optimal rate, whereas SRL and ARL drop to
+about 5%. Consequently, it becomes clear that LRL is the
+most robust of the three policies. It delivers near-optimal
+beams at most positions, and when it does fall short, the
+loss is both less frequent and less severe. SRL and ARL
+show a heavier tail of poorly configured positions, with
+ARL the least reliable. This difference would not show in
+a median alone: the median is 99.1% of the optimum for
+LRL, and 94.0% and 93.5% for SRL and ARL.
+While Fig. 10a measures how close each policy comes
+to the best possible configuration, Fig. 10b shows what
+this means for the data rate that the receiver actually
+gets. Its horizontal axis is an absolute data-rate threshold
+ξ in bit/s/Hz, which corresponds to the outage definition
+commonly used in link budgets. The vertical axis is again
+the percentage of tested positions at which the policy
+reaches at least ξ. The dashed curve shows the optimal
+configuration. It is an upper bound that no policy can
+exceed, so the vertical gap between a policy’s curve and
+the dashed curve is the performance still left to gain.
+All four curves follow the same path: a plateau near
+100% at low rates, a steep decline between roughly 3 and
+5 bit/s/Hz, and a drop to zero just above 5.5 bit/s/Hz.
+This shape comes from the optimal curve and reflects the
+geometry of the scene: at most positions, even the optimal
+configuration supports only 3.5–5 bit/s/Hz. Within this
+common path, LRL stays closest to the optimal curve
+along its whole length. At a requirement of 2 bit/s/Hz,
+LRL serves 96.3% of positions, compared with 92.1% for
+SRL and 88.6% for ARL, while the optimum serves 99.6%.
+At 3 bit/s/Hz the gap widens to 91.4%, 82.1% and 73.6%,
+against 98.4% for the optimum. The SRL and ARL curves
+start to decline well before the optimal curve does. Their
+losses therefore also occur at positions that could support
+a high rate, not only at positions with an inherently weak
+channel. At high thresholds the SRL and ARL curves
+come together below LRL: at 5 bit/s/Hz, LRL still serves
+30.9% of positions, against 18.0% and 18.7%. This figure
+(a) Scenario 1
+(b) Scenario 2
+(c) Scenario 3
+Fig. 11: Beam-tracking performance during vehicle ma-
+noeuvres.
+indicates the ranking seen in Fig. 10a in terms of actual
+link quality. The higher robustness of LRL relative to the
+optimum becomes the highest coverage at every practical
+rate requirement and the smallest gap to the optimal
+configuration. The mean data rate is 4.25 bit/s/Hz for
+LRL, against 4.54 bit/s/Hz for the optimum and 3.89 and
+3.70 bit/s/Hz for SRL and ARL. Overall, LRL provides
+the most reliable RIS beam configuration, SRL comes
+second, and ARL has the heaviest tail of poor beams.
+Fig. 11 shows how the three trained policies track the
+receiver step by step in three different scenarios, shown in
+Figs. 11a, 11b and 11c. Each step corresponds to about
+1 s of driving, and at every step the policy must set
+the RIS phases for the position the vehicle will reach
+next. The curves show the data rate (bit/s/Hz) achieved
+by each policy, and the dashed black line shows the
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 14
+optimal rate as an upper bound. Shaded bands mark
+steps where the heading changes by at least 60◦, covering
+both turns at the intersection and U-turns at the street
+ends. The scenarios were selected because they contain
+the most manoeuvres among the 50 evaluation routes,
+independently of policy performance, and are therefore
+the most demanding tracking cases. Across Scenarios 1, 2
+and 3, the LRL achieves 93%, 92% and 91% of the optimal
+rate, the SRL 84%, 75% and 88%, and the ARL 78%, 71%
+and 84%.
+The three scenarios show a consistent pattern. On the
+northern part of the vertical street, far from the RIS, all
+policies stay close to the optimum and their curves nearly
+overlap. Differences appear when the vehicle turns onto
+the eastern street section or passes the intersection near
+the RIS. There, the SRL and ARL repeatedly drop well
+below the optimum, sometimes to almost zero, often for
+several consecutive steps. This is most visible in Scenario 2
+(Fig. 11b): after the turn onto the eastern section, the SRL
+and ARL lose most of the available rate for several steps,
+while the LRL recovers immediately and keeps following
+the optimum. The LRL’s own drops are mostly single-step
+dips. Scenario 3 (Fig. 11c) is the least favourable case for
+the LRL: at the end of the route the vehicle enters the dead
+end of the eastern section, where the optimal rate itself
+briefly falls to zero and all policies lose the link. Even
+there, the LRL recovers faster and achieves the highest
+share of the optimal rate over the whole scenario.
+Overall, the scenarios reveal the beam-tracking be-
+haviour behind the pooled results. All policies perform
+well when the vehicle moves steadily far from the RIS. The
+LRL’s advantage arises during manoeuvres and near-RIS
+sections, where the required phase configuration changes
+rapidly: it stays closer to the optimum and recovers within
+one step, whereas the SRL and ARL tend to lose several
+consecutive steps. This supports the use of liquid neural
+networks for RIS beam tracking in dynamic mobility
+scenarios.
+VI. Conclusions
+Beam tracking in RIS-empowered wireless systems
+requires the phase profile to be computed from past
+measurements and applied to a channel the mobile user
+has not yet reached, a requirement that static position-
+to-phase mappings cannot fulfill. This paper addressed
+that gap by formulating RIS control as one-step-ahead
+predictive tracking, in which the agent observes only
+a window of K past positions of a vehicular UE and
+is scored at the position reached one control interval
+later, and by fairly comparing LNN, SNN and ANN
+actors within an identical PPO-based training pipeline
+evaluated through ray tracing of an urban street canyon.
+The results showed that the continuous-time dynamics
+of the LRL framework consistently outperform both the
+discrete spiking behavior of SRL and the feed-forward
+ARL baseline, winning at 83.3% of the tested positions
+and reaching 93.2% of the optimal data rate on average,
+against 84.9% and 81.4%, respectively. A particularly
+notable result is that LRL achieved roughly 9% and
+15% higher average data rate than SRL and ARL, while
+reaching at least 80% of the optimum at 90.6% of positions
+and recovering within a single step after manoeuvres and
+near-RIS transitions, where SRL and ARL lose the link
+for several consecutive steps, underscoring the practical
+advantage of liquid architectures for accurate and robust
+RIS beam tracking.
+References
+[1] A.-A. A. Boulogeorgos, A. Alexiou, T. Merkle, C. Schubert,
+R. Elschner, A. Katsiotis, P. Stavrianos, D. Kritharidis, P.-K.
+Chartsias, J. Kokkoniemi, M. Juntti, J. Lehtomaki, A. Teixeira,
+and F. Rodrigues, “Terahertz Technologies to Deliver Optical
+Network Quality of Experience in Wireless Systems Beyond
+5G,” IEEE Communications Magazine, vol. 56, no. 6, pp. 144–
+151, 2018.
+[2] A.-A. A. Boulogeorgos, J. M. Jornet, and A. Alexiou, “Direc-
+tional Terahertz Communication Systems for 6G: Fact Check,”
+IEEE Vehicular Technology Magazine, vol. 16, no. 4, pp. 68–77,
+2021.
+[3] J. Lim, H.-M. Park, and D. Hong, “Beam Tracking Under Highly
+Nonlinear Mobile Millimeter-Wave Channel,” IEEE Communi-
+cations Letters, vol. 23, no. 3, pp. 450–453, 2019.
+[4] S. Jayaprakasam, X. Ma, J. W. Choi, and S. Kim, “Robust
+Beam-Tracking for mmWave Mobile Communications,” IEEE
+Communications Letters, vol. 21, no. 12, pp. 2654–2657, 2017.
+[5] Y. Karaçora, C. Chaccour, A. Sezgin, and W. Saad, “Event-
+Based Beam Tracking With Dynamic Beamwidth Adaptation
+in Terahertz (THz) Communications,” IEEE Transactions on
+Communications, vol. 71, no. 10, pp. 6195–6210, 2023.
+[6] K. Ma, D. He, H. Sun, Z. Wang, and S. Chen, “Deep Learning
+Assisted Calibrated Beam Training for Millimeter-Wave Com-
+munication Systems,” IEEE Transactions on Communications,
+vol. 69, no. 10, pp. 6706–6721, 2021.
+[7] J. Tan and L. Dai, “Wideband Beam Tracking in THz Massive
+MIMO Systems,” IEEE Journal on Selected Areas in Commu-
+nications, vol. 39, no. 6, pp. 1693–1710, 2021.
+[8] B. Ning, Z. Chen, Z. Tian, C. Han, and S. Li, “A Unified 3D
+Beam Training and Tracking Procedure for Terahertz Com-
+munication,” IEEE Transactions on Wireless Communications,
+vol. 21, no. 4, pp. 2445–2461, 2022.
+[9] Y. Wang, A. Klautau, M. Ribero, A. C. K. Soong, and R. W.
+Heath, “MmWave Vehicular Beam Selection With Situational
+Awareness Using Machine Learning,” IEEE Access, vol. 7, pp.
+87 479–87 493, 2019.
+[10] C. Chung, C.-C. J. Kuo, and S.-H. Tsai, “Green Learning-Based
+Beam Tracking for Robust and Eﬀicient Communications in
+Harsh Channel Environments,” IEEE Transactions on Wireless
+Communications, vol. 25, pp. 12 565–12 580, 2026.
+[11] M. N. Ahangar, Q. Z. Ahmed, M. Hafeez, and M. S. Bashir,
+“Artificial Intelligence-Aided Beam Tracking in Autonomous
+Vehicles: State of the Art and Future Directions,” IEEE Trans-
+actions on Intelligent Transportation Systems, vol. 26, no. 11,
+pp. 18 385–18 403, 2025.
+[12] A.-A. A. Boulogeorgos and A. Alexiou, “Performance Analysis
+of Reconfigurable Intelligent Surface-Assisted Wireless Systems
+and Comparison With Relaying,” IEEE Access, vol. 8, pp.
+94 463–94 483, 2020.
+[13] ——, “Coverage Analysis of Reconfigurable Intelligent Surface
+Assisted THz Wireless Systems,” IEEE Open Journal of Vehic-
+ular Technology, vol. 2, pp. 94–110, 2021.
+[14] A.-A. A. Boulogeorgos, N. D. Chatzidiamantis, H. G. San-
+dalidis, A. Alexiou, and M. D. Renzo, “Cascaded Composite
+Turbulence and Misalignment: Statistical Characterization and
+Applications to Reconfigurable Intelligent Surface-Empowered
+Wireless Systems,” IEEE Transactions on Vehicular Technol-
+ogy, vol. 71, no. 4, pp. 3821–3836, 2022.
+[15] A.-A. A. Boulogeorgos, S. E. Trevlakis, and T. A. Tsiftsis,
+“Holographic RIS Empowered THz Communications With
+Hardware Imperfections Under Adverse Weather Conditions,”
+IEEE Transactions on Communications, vol. 73, no. 1, pp. 662–
+676, 2025.
+JOURNAL OF LATEX CLASS FILES, VOL. 18, NO. 9, SEPTEMBER 2020 15
+[16] E. N. Papasotiriou, A.-A. A. Boulogeorgos, and A. Alexiou, “On
+the Impact of Beam Misalignment in Reconfigurable Intelligent
+Surface Assisted THz Systems,” in 2021 IEEE 22nd Interna-
+tional Workshop on Signal Processing Advances in Wireless
+Communications (SPAWC), 2021, pp. 121–125.
+[17] H. Han, T. Jiang, and W. Yu, “Active Sensing for Multiuser
+Beam Tracking With Reconfigurable Intelligent Surface,” IEEE
+Transactions on Wireless Communications, vol. 24, no. 1, pp.
+540–554, 2025.
+[18] I. I. Ioannou, M. Raspopoulos, P. Nagaradjane,
+C. Christophorou, W. Ali Aziz, V. Vassiliou, and A. Pitsillides,
+“DeepRISBeam: Deep Learning-Based RIS Beam Management
+for Radio Channel Optimization,” IEEE Access, vol. 12, pp.
+81 646–81 681, 2024.
+[19] H. Xia, Q. Xue, Y. Liu, B. Zhou, M. Hua, and Q. Chen,
+“Intelligent Angle Map-Based Beam Alignment for RIS-Aided
+mmWave Communication Networks,” IEEE Transactions on
+Network Science and Engineering, vol. 13, pp. 5833–5850, 2026.
+[20] F. Zhu, X. Wang, C. Huang, R. Jin, Q. Yang, A. A. Hammadi,
+Z. Zhang, C. Yuen, and M. Debbah, “Robust Continuous-
+Time Beam Tracking with Liquid Neural Network,” 2024,
+arXiv:2405.00365.
+[21] F. Zhu, X. Wang, C. Zhu, and C. Huang, “Liquid Neural Net-
+works: Next-Generation AI for Telecom from First Principles,”
+ZTE Communications, 2025.
+[22] H. Liu, Y. Lin, Y. Hu, X. Li, H. Xu, and S. Jin, “Channel
+Estimation, Blockage Processing, and Localization for Multi-
+RIS Assisted OFDM Systems,” IEEE Transactions on Commu-
+nications, vol. 73, no. 12, pp. 15 175–15 189, 2025.
+[23] Y. Yang, B. Zheng, S. Zhang, and R. Zhang, “Intelligent
+Reflecting Surface Meets OFDM: Protocol Design and Rate
+Maximization,” IEEE Transactions on Communications, vol. 68,
+no. 7, pp. 4522–4535, 2020.
+[24] T. Zhang, S. Wang, Y. Zhuang, C. You, M. Wen, and Y.-C. Wu,
+“Reconfigurable Intelligent Surface Assisted OFDM Relaying:
+Subcarrier Matching With Balanced SNR,” IEEE Transactions
+on Vehicular Technology, vol. 72, no. 2, pp. 2216–2230, 2023.
+[25] International Telecommunication Union Radiocommunication
+Sector (ITU-R), “Effects of Building Materials and Structures
+on Radiowave Propagation Above About 100 MHz,” ITU-R,
+Tech. Rep. Recommendation P.2040, Aug. 2023.
+[26] ETSI, “Study on Channel Model for Frequencies from 0.5 to 100
+GHz (3GPP TR 38.901 Version 16.1.0 Release 16),” European
+Telecommunications Standards Institute, Tech. Rep. TR 138
+901, Jul. 2020.
+[27] R. Mailloux, “Phased Array Antenna Handbook,” 01 1994.
+[28] J. Schulman, F. Wolski, P. Dhariwal, A. Radford, and
+O. Klimov, “Proximal Policy Optimization Algorithms,” arXiv
+preprint arXiv:1707.06347, 2017.
+[29] V. Nair and G. E. Hinton, “Rectified Linear Units Improve
+Restricted Boltzmann Machines,” in Proceedings of the 27th
+International Conference on Machine Learning (ICML), 2010,
+pp. 807–814.
+[30] J. Schulman, P. Moritz, S. Levine, M. Jordan, and P. Abbeel,
+“High-Dimensional Continuous Control Using Generalized Ad-
+vantage Estimation,” in Proceedings of the International Con-
+ference on Learning Representations (ICLR), 2016.
+[31] R. J. Williams, “Simple statistical gradient-following algorithms
+for connectionist reinforcement learning,” Machine Learning,
+vol. 8, no. 3, pp. 229–256, 1992.
+[32] R. S. Sutton and A. G. Barto, Reinforcement Learning: An
+Introduction, 2nd ed. Cambridge, MA, USA: MIT Press, 2018.
+[33] R. Hasani, M. Lechner, A. Amini, L. Liebenwein, A. Ray,
+M. Tschaikowski, G. Teschl, and D. Rus, “Closed-form
+continuous-time neural networks,” Nature Machine Intelligence,
+vol. 4, no. 11, pp. 992–1003, 2022.
+[34] R. Hasani, M. Lechner, A. Amini, D. Rus, and R. Grosu,
+“Liquid Time-constant Networks,” in Proceedings of the AAAI
+Conference on Artificial Intelligence, vol. 35, no. 9, 2021, pp.
+7657–7666.
+[35] M. Lechner, R. Hasani, A. Amini, T. A. Henzinger, D. Rus,
+and R. Grosu, “Neural circuit policies enabling auditable auton-
+omy,” Nature Machine Intelligence, vol. 2, no. 10, pp. 642–652,
+2020.
+[36] Y. LeCun, L. Bottou, G. B. Orr, and K.-R. Müller, “Eﬀicient
+BackProp,” in Neural Networks: Tricks of the Trade. Springer,
+1998, pp. 9–50.
+[37] W. Gerstner, W. M. Kistler, R. Naud, and L. Paninski, Neuronal
+Dynamics: From Single Neurons to Networks and Models of
+Cognition. Cambridge, U.K.: Cambridge University Press,
+2014.
+[38] J. K. Eshraghian, M. Ward, E. O. Neftci, X. Wang, G. Lenz,
+G. Dwivedi, M. Bennamoun, D. S. Jeong, and W. D. Lu,
+“Training Spiking Neural Networks Using Lessons From Deep
+Learning,” Proceedings of the IEEE, vol. 111, no. 9, pp. 1016–
+1054, 2023.
+[39] E. O. Neftci, H. Mostafa, and F. Zenke, “Surrogate Gradient
+Learning in Spiking Neural Networks: Bringing the Power of
+Gradient-Based Optimization to Spiking Neural Networks,”
+IEEE Signal Processing Magazine, vol. 36, no. 6, pp. 51–63,
+2019.
+[40] F. Zenke and S. Ganguli, “SuperSpike: Supervised Learning
+in Multilayer Spiking Neural Networks,” Neural Computation,
+vol. 30, no. 6, pp. 1514–1541, 2018.
+[41] I. Goodfellow, Y. Bengio, and A. Courville, Deep Learning.
+Cambridge, MA: MIT Press, 2016.
+[42] J. Hoydis, F. Ait Aoudia, S. Cammerer, F. Euchner, M. Nimier-
+David, S. ten Brink, and A. Keller, “Learning Radio Environ-
+ments by Differentiable Ray Tracing,” IEEE Transactions on
+Machine Learning in Communications and Networking, vol. 2,
+pp. 1527–1539, 2024.
+[43] J. Hoydis, S. Cammerer, F. Ait Aoudia, A. Vem, N. Binder,
+G. Marcus, and A. Keller, “Sionna: An Open-Source Library
+for Next-Generation Physical Layer Research,” arXiv preprint
+arXiv:2203.11854, 2022.
