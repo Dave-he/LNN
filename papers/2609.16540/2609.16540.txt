@@ -1,0 +1,1144 @@
+On the Importance of Gating:
+Memorization vs. In-Context Learning in
+State Space Models
+William L. Tong2,∗, Aryo Lotfi1, Emmanuel Abbe1, Kostas Vaggelakos1, Vishnu Banna1, Etai Littwin1, Josh
+Susskind1, Cengiz Pehlevan2, Eran Malach1
+1Apple, 2HarvardUniversity
+∗WorkdonewhileatApple
+StateSpaceModels(SSMs)haveemergedasacompellingalternativetoTransformers,enablingsequencemodeling
+withconstantmemoryandlinearcompute.AlthoughSSMsexhibitreasonableperformanceandfavorablecomputational
+characteristics,theycontinuetolagbehindTransformersontasksthatrequirein-contextlearningandpreciseretrieval,
+slowingtheiradoptionforlarge-scalelanguagemodeling.Inthiswork,wedemonstratethatboththesuccessandfailure
+ofSSMsinthesedomainscanbeexplainedbystudyingtheroleofthegatingmechanism,aprevalentcomponentin
+modernrecurrentnetworks.Specifically,weshowthroughtheoryandexperimentsthatthisgatingmechanismcauses
+SSMstofirstlearnanin-weights“memorization”solution,whiledelaying,orevenpreventing,convergencetoacorrect
+in-contextlearningsolution.Importantly,thishappensevenincaseswheretherearenofundamentallimitationsduetothe
+architectureoritsmemorycapacity.Ontheotherhand,wefindthatgatingisoftenbeneficialforimprovinggeneralization
+tolongsequencelengths.Ourresultsilluminatethecrucialroleofthegatingmechanisminshapingboththetraining
+dynamicsandgeneralizationofSSMs,andprovideabasisforunderstandingandimprovinglinear-timemodels.
+Correspondence:WilliamL.Tong:wtong@g.harvard.edu;EranMalach:e_malach@apple.com
+Date:September16,2026
+1 Introduction
+In recent years, linear-time architectures like State Space Models (SSMs, e.g. Gu et al. (2021)) and variants
+of Linear Attention (Katharopoulos et al., 2020) have gained popularity for language modeling. Their pri-
+mary benefit compared to Transformers is their memory and computational efficiency: their computational
+complexity grows linearly with the sequence length and their memory is constant, unlike Transformers that
+have quadratic computational complexity and linear scaling of memory1. Different works have demonstrated
+that small and medium scale linear-time architectures can reach loss that is better than Transformers (Gu
+and Dao, 2023; Yang et al., 2024), and can also achieve better length generalization (Malach et al., 2025).
+However, despite years of research, linear-time architectures are still not widely used for large scale language
+modeling2. Indeed, several studies have identified fundamental limitations of linear-time architectures in per-
+forming in-context learning (Waleffe et al., 2024), copying (Jelassi et al., 2024), retrieval (Arora et al., 2023)
+and handling long-contexts (Wang et al., 2025). These observations may suggest that such architectures
+do not scale as well as Transformers, and that the computational efficiency comes at a significant cost in
+performance degradation for critical capabilities.
+One common hypothesis as to why linear-time architectures lag behind Transformers is that there is simply
+1While a naive implementation of self-attention requires quadratic memory, efficient implementations such as FlashAttention
+(Dao et al., 2022) allow memory cost to be close to linear.
+2While various recent models have adopted linear-time layers as part of a hybrid architecture (Qwen, 2026; Blakeman et al.,
+2025), these models still rely on self-attention layers for enhanced retrieval capabilities.
+1
+arXiv:2609.16540v1  [cs.LG]  15 Sep 2026
+
+an expressivity gap: SSMs operate with fixed-size memory, and therefore any capability that requires large
+memory will be sacrificed. In this work, we explore an alternative explanation. We show that in many
+cases, the initialization and training dynamics of SSMs tend to favor solutions that overly rely on in-weights
+memorization, even when the memory capacity is sufficient for solving the task using a correct in-context
+learning (ICL) solution. In particular, we show that the gating mechanism — prevalent in many modern
+linear-time architectures — biases SSMs to find memorizing solutions. At the same time, we show that the
+same gating mechanism enables SSMs to generalize better on sequences longer than the training data. Our
+main contributions are:
+• We theoretically analyze the training dynamics of a simplified gated linear-time model, showing that,
+depending on the choice of the initial gating parameter, this model converges first to a “memorization”
+solution, even when a better ICL solution can be reached. On the other hand, we show that gating
+enables length generalization in some cases.
+• We validate our theoretical findings in synthetic retrieval and logical rules tasks, showing that gated
+SSMs may fail to find the correct ICL solution. We show that changing the gating parameter at
+initialization results in faster convergence in some settings.
+• To further validate our results, we finetune Mamba models on a tool-calling task with multiple tools
+presented in-context. We show that by tuning the initial gating parameter (after pretraining but before
+SFT), we can increase or decrease the hallucination rate, showing the important role of the gating
+parameter in in-context learning. Interestingly, we find that we can even improve performance by using
+a weaker gating than learned during pretraining.
+Related work. Prior work finds that SSMs can learn in-context on synthetic tasks (Park et al., 2024; Grazzi
+etal.,2024;Lietal.,2025a), whilepretrainedmodelsremainweakeronretrieval-intensiveevaluations(Waleffe
+et al., 2024). Copying and retrieval also deteriorate with distance or sequence length (Jelassi et al., 2024;
+Arora et al., 2023). Most closely related to our mechanism, recurrent gating has been associated both with
+stable length extrapolation and with recency bias, while near-no-decay “mimetic” initialization improves
+synthetic copying (Wang et al., 2024; Trockman et al., 2024). We complement these results by clarifying
+the optimization competition between memorization and retrieval, and the related inference-time tradeoff
+between distant signal retention and distractor accumulation. Appendix A offers a more detailed review.
+2 Theory: Retrieval with memorization “shortcuts”
+We begin by presenting a tractable setting to study the fundamental principles governing the relationship
+between gating, retrieval, and generalization. Formal statements and proofs are deferred to Appendix B.
+We aim to construct a retrieval task that differentiates between in-context learning and memorization (or
+“in-weights learning"). In our setting, the model may use memorization to partially solve the task, obtaining
+non-trivial but imperfect accuracy; perfect performance requires in-context learning. We analyze the training
+dynamics of a simplified Mamba model.
+Our analysis shows that the model either converges quickly to the ICL solution (when initialized with weak
+gating), or enters a plateau where memorization dominates before eventually recovering in-context learning
+(when initialized with strong gating). We then extend our analysis to long contexts, showing that strong
+gating may improve generalization. We validate our theoretical results through experiments in both our
+synthetic setting and more complex, naturalistic tasks. Overall, our results suggest the dual role of gating:
+stronger gating may induce memorization over ICL, but on the other hand improves performance on long
+contexts in certain settings.
+2.1 Task
+Let x1, x2, . . . , xP ∈ Rd be random vectors sampled iid as xi ∼ N (0, I/d). These points remain fixed through
+the duration of the task. To each of these P points, we assign a binary label y(xi) = ±1. For each example,
+we sample an ordered context of length ℓ and a query index q such that one context position contains xq .
+2
+
+The context reveals (possibly perturbed) labels, while the final query token reveals only the vector xq . We
+embed the resulting input as ( x1 x2 · · · xℓ xq
+˜y(x1) ˜y(x2) · · · ˜y(xℓ) 0
+)
+,
+where ˜y(xi) = ηiy(xi) and, independently for each context occurrence, Pr(ηi = −1) = ϵ and Pr(ηi = 1) = 1−ϵ.
+Thus, the set of P points and their underlying labels remain fixed, but the perturbations are resampled for
+every example. The target is the perturbed label attached to the context occurrence of xq ; the model needs
+to output ˜y(xq ). If ϵ is small, then the model may succeed through simple memorization by learning the
+mapping y(·). Otherwise, in order to attain high accuracy, the model must find a match for xq among the ℓ
+context points to deduce the correct (potentially perturbed) label. The specific choice of input embedding,
+in which we stack keys and labels, follows prior theoretical work on ICL (Zhang et al., 2024; Lu et al., 2025b),
+and lends itself to tractable, interpretable analysis. The task overall is inspired by synthetic formulations of
+in-context classification (Chan et al., 2022; Reddy, 2023).
+2.2 Model
+We study a simple Mamba-like SSM based on linear attention with a global gating parameter λ. Let ˜xt =
+(xt, ˜y(xt)) ∈ Rd+1 be an augmented context token that includes the label, and let a = −eλ be the continuous
+time decay factor. Construct the hidden state as h = ˜xq + ∑ℓ t=1 ea(ℓ−t+1) (˜x⊺ q ˜xt)˜xt and the model output as
+f (˜x1, . . . , ˜xℓ, ˜xq ) = w⊺h, for some learnable readout w ∈ Rd+1. We train the model through gradient descent
+with binary cross entropy (i.e. logistic) loss L(f (˜x1, . . . , ˜xq ), ˜y(xq )) = log(1 + exp(−˜yf )).
+Our model is equivalent to a single-head S6 layer from Mamba 2, with key, query, and value matrices all set
+to the identity. The trainable parameters are the gating parameter λ and readout w. We initialize w = 0,
+λ = λ0, and study the outcomes for different choices of λ0.
+2.3 Short context retrieval
+We first consider retrieval in the setting where d is very large and P ≪ d. Under these conditions, the input
+tokens are effectively orthonormal: xi · xj ≈ 0 if i ̸= j and xi · xi ≈ 1. For this analysis, we assume that the
+tokens are exactly orthonormal and that ϵ ∈ (0, 1/2). Without loss of generality, we focus on the learning
+dynamics for a single token xi and fix its context position to i. When clear that we are referring to xi, we
+drop the arguments for y, ˜y and f, which should be read as for instance y ≡ y(xi) and f ≡ f (˜x1, . . . , ˜xℓ, ˜xq )
+where xq = xi.
+We decompose the model’s readout as w = (wx, v), where wx ∈ Rd is the weight vector associated to the
+input x and v ∈ R is the weight associated with the label ˜y. To retrieve the label, the model needs to assign
+mass to weight v. A weight configuration with wx = 0 and v = 1 corresponds to a correct ICL solution.
+In-weights memorization corresponds to assigning non-zero weights to the input vector, thus memorizing the
+underlying mapping between inputs and values. We define u = y(xi)(wx · xi), which measures the model’s
+prediction according to the “memorized” label.
+We denote by α the decay factor between the query token and the corresponding context input, which appears
+at position i, namely α = exp(−(ℓ − i + 1)eλ). Note that strong gating (i.e. high λ) corresponds to low α,
+increasing the rate at which earlier tokens are decayed in the context. Weak gating (low λ) corresponds to
+high α, preserving more of the context.
+We track the signed margin for point xi, which is given by z = ˜yf. The signed margin tells us the degree
+to which a model classifies xi; a large, positive signed margin suggests the model classifies the point very
+confidently and correctly. We can show that z = (1 + α)ηu + αv, so the signed margin naturally decomposes
+into two terms (see full details in Appendix B). We call δm = (1 + α)u the memorization margin and δr = αv
+the retrieval margin, so that z = ηδm + δr . These margins quantify the degree to which the model is either
+memorizing or retrieving the label from context.
+Proposition1 (Behavioratinitialization). At initialization, the ratio of the initial growth rate of the retrieval
+margin to the initial growth rate of the memorization margin is
+˙δr (0)
+˙δm(0) = P α2 (1−2ϵ)(1+α)2 .
+3
+
+Proposition 1 analyzes the behavior of the model at initialization. For large α (weak gating), retrieval
+behavior dominates, and the model is able to quickly learn to retrieve the in-context label, solving the
+task. However, for small α (strong gating), memorization dominates, and the model is insensitive to the
+true label. This demonstrates that strong gating dampens in-context information, favoring memorization
+behavior. Proposition 1 suggests an approximate critical scale α∗ ≈ √ 1−2ϵ P . If α > α∗ at initialization,
+then the model favors retrieval; if α < α∗, the model favors memorization. We compare this prediction with
+trained SSMs in the experiments shown in Figure 1a.
+Next, we move beyond initialization to analyze training dynamics. Even if the model begins stuck memorizing,
+we find that it eventually escapes the memorization solution, with escape time depending on the initial value
+of α. We characterize the transition from memorization to retrieval by measuring the time at which δr > δm,
+i.e. when the signed margin is dominated by the retrieval margin. Our next proposition specifies the time at
+which this happens:
+Proposition 4 (Informal: Escape time from memorization). Let T be the first time at which δr (T ) = δm(T ).
+Then, under the leading-order reduced dynamics on the memorization plateau and for small enough α0, T =
+Θ
+(
+1
+α0 log(1/α0 )
+)
+.
+A formal version of the result and its proof are given in Proposition 4; the assumed reduced dynamics are
+stated explicitly in equation B.2 and equation B.3. This result establishes that a model is not fatally trapped
+in a memorization solution, but given sufficient time, it will also learn the full retrieval solution. However,
+the required time may be immense. Since α = exp(−(ℓ − i + 1)eλ), T may be exponential in the distance
+from the query ℓ − i + 1, or indeed double exponential in the scale of the initialization for λ. Hence, to learn
+a retrieval task for which the relevant tokens are far from the query, an initialization with a very weak gating
+parameter λ (and therefore α close to 1) is essential to perform well in a reasonable amount of time. We
+validate these observations in a trained SSM in Figure 1b.
+Interim summary In the short-context retrieval, the gating parameter λ controls the competition between
+memorization and retrieval. When gating is strong (and α is small), the label-coordinate readout v receives
+only a weak retrieval signal, while the token-specific component wx can quickly learn the fixed label assign-
+ment. This creates a memorization plateau that can be escaped in time of order Θ((α log(1/α))−1). Strong
+gating can delay in-context retrieval for a very long time, especially for tokens far from the query, even
+though the retrieval solution is eventually reachable. The short-context analysis therefore favors weak decay
+at initialization: preserving history makes it easier for gradient flow to discover the in-context solution before
+memorization dominates.
+The next section shows why this conclusion may not continue to hold for long contexts, where preserving too
+much context through weak gating causes noise to accumulate from too many tokens.
+2.4 Long context generalization
+We next consider the setting where the number of examples in the sequence ℓ is large. We focus on studying
+retrieval when the model is trained on finite ℓ, then must generalize to arbitrary ℓ. To isolate retrieval,
+we now assume that the xi are random Gaussian and that the labels are drawn uniformly s.t. yi ∼ {±1}
+(this corresponds to setting P → ∞ and ϵ = 1/2). In this setting, a model trained with finite ℓ learns a
+solution where wx = 0 and v = O(1) (Proposition 5). In the remainder of this section, we analyze the error
+of this solution as sequence length grows arbitrarily, identifying an “effective context length" determined by
+gating outside of which retrieval fails. For this analysis, we assume that the gating parameter λ is fixed
+at initialization. In practice, we find that gating remains close to its initialization in this setting, and our
+intuitions are representative of experiment (see Section B.3 for a more detailed discussion).
+Denote τ = e−λ, which characterizes the effective context length (as we will later show). Note that strong
+gating corresponds to a smaller τ. Let Err(τ ) be the error of the model given some choice of τ, namely
+Err(τ ) = Pr[f ̸= ˜y(xq )]. The following result analyzes the error of the model at the no-decay (large τ) limit:
+Proposition 8 (Informal: no-decay limit for long-context retrieval). For retrieval with ℓ ≥ 2 input vectors
+of dimension d it holds that limτ →∞ Err(τ ) ≈ Φ(−
+√
+d/ℓ − 1).
+4
+
+a c
+b d
+Figure 1 Validation of theoretical predictions in a simple trained SSM. We train the simple SSM described
+in Section 2.2 on our synthetic retrieval task, and verify that its behavior aligns with our theoretical predictions. (a)
+The critical α∗ predicted from Proposition 1 determines whether the retrieval margin δr or the memorization margin
+δm dominates at initialization. (b) The memorization plateau escape time measured from fully trained SSMs aligns
+closely with our predicted scaling from reduced dynamics in Proposition 4. (c) Bayes accuracy (dashed line) and
+experimentally measured accuracy (points) for varying τ. As τ increases, the accuracy asymptotes to the prediction
+from Proposition 8. (d) Heatmap comparing Bayes accuracy and accuracy of a trained SSM for varying τ and ∆.
+The contour predicted from Proposition 9 fits the measured accuracies well. Appendix D.1 enumerates the specific
+configurations for each experiment.
+Proposition 8 (stated formally in Appendix B) shows that without decay, the relevant signal competes against
+all L = ℓ − 1 distractors. We validate this prediction in Figure 1c. If L/d → ∞ (in particular, if d is fixed
+and L → ∞), then the no-decay signal-to-noise ratio converges to zero and the error approaches Φ(0) = 1/2.
+This is the sense in which some decay is necessary for long-context retrieval: the model must reduce the
+effective number of retained distractors.
+The next proposition gives more information about which positions specifically we have a chance to learn as
+context length increases and gating strengthens. We denote by Err(τ, ∆) the error of the model on queries
+with ∆ distance to the context input, i.e. Err(τ, ∆) = Pr[f ̸= ˜y(xq )|∆ = ℓ − q + 1].
+Proposition 9 (Decay induces locality). Suppose ℓ/τ → ∞, 1 ≤ τ = o(d). For any fixed δ ∈ (0, 1 2 ), let
+∆max be the maximum distance from the query such that the model’s error is at most δ, i.e. the maximal ∆
+s.t Err(τ, ∆) ≤ δ. Then ∆max = Θ
+(
+τ log d τ ) .
+Provided that τ ≪ d, Proposition 9 suggests that the distance of the furthest token away from which we can
+retrieve scales like τ log(d/τ ), which we validate in Figure 1d. Thus τ controls the effective context size up
+to a logarithmic factor. Hence, generalization is only possible when we enable decay, but decaying induces a
+locality on our retrieval. Random retrieval is impossible as context length increases, but provided the relevant
+tokens remain close to the query, we may generalize to arbitrarily long contexts.
+Together, the two regimes expose the basic tradeoff of gating. Weak gating makes it easier for gradient flow
+to favor retrieval over memorization in short contexts, but in long contexts it allows irrelevant tokens to
+accumulate enough variance to destroy the signal. Strong gating controls this variance and enables length
+generalization (within its effective context length τ), but may push the model into a long memorization
+plateau for short context retrieval.
+5
+
+3 Multi-Token Retrieval
+In the remainder of this paper, we examine retrieval-based experiments that interrogate our theoretical
+intuitions in progressively more realistic settings. We test whether weaker gating promotes better in-context
+retrieval, and whether stronger gating promotes better length generalization. We begin by examining a simple
+multi-token retrieval task.
+3.1 Setup
+For a fixed N, each training sample presents a list of n ∼ Unif[1, N ] key-value pairs in-context, followed by
+a set of query keys where each key/query consists of m tokens and the task is to predict the corresponding
+values of queried keys: k1 : v1, k2 : v2, . . . , kn : vn|k5 :?, k1 :?, k2 :?
+More specifically, we choose a query ratio q ∈ (0, 1) and train the model in two settings: best-first, where
+we query all the first q · n keys, and best-last, where we query all the last q · n keys. The best-first setting
+emphasizes in-context retrieval. From Section 2.3, we learned that increasing the distance between the target
+token and query amplifies the effect of gating by reducing the decay factor α. Hence, placing the relevant
+keys early in the context increases their distance to the query, amplifying the effect of gating. In contrast, the
+best-last setting emphasizes length generalization. From Section 2.4, we learned that strong gating improves
+length generalization but also imposes locality. We therefore predict that placing the relevant keys late in
+the context supports length generalization for strong gated models.
+Like in our theoretical setting, we fix a static dictionary of key-value pairs shared across all examples; then
+for each in-context demonstration, we sample a pair from the dictionary and perturb each value token
+independently with probability ϵ. We set N = 512, ϵ = 0.1, q = 0.1, and present each key/value using m = 8
+tokens. Under these parameters, memorizing the static mapping yields sequence accuracy (1 − ϵ)m ≈ 0.43;
+while achieving perfect accuracy requires in-context learning.
+To smoothly interpolate between standard and no-decay initialization, we use an offset parameterization: we
+shift each head’s initial λ0 by a constant ∆λ0, i.e., λ0 ← λ0 + ∆λ0. Setting ∆λ0 = 0 recovers the standard
+initialization, while ∆λ0 → −∞ approaches the no-decay regime. This allows us to study the effect of gating
+strength as a continuous parameter. See Appendix D.2 for details.
+3.2 Results
+Figure 2a and b present results for the best-first setting. When the gating parameter is small at initialization,
+the model learns the ICL solution. However, as the gating increases, the escape time from the memorization
+solution gets progressively longer. Further, Proposition 4 predicts an approximate scaling T ∝ 1/α up to log
+factors for escape time T and decay factor α. Since α ∝ e−offset, we may expect that T ∝ eoffset. Indeed,
+panel b plausibly supports a linear relationship between T and eoffset.
+In Figure 2c, we consider length generalization. Using the best-last setting, we evaluate how the gating
+initialization affects performance when the context is extended beyond the 512 key-value pairs observed
+during training. We observe that stronger gating at initialization leads to better length generalization,
+consistent with our theoretical results.
+4 Logical Rules Retrieval
+The tasks above are “pure” retrieval, where the model simply needs to match a pattern in the context. In
+practice, many settings involve more complex behavior, where the model needs to leverage information in
+the context to reason or act. To study more complex in-context retrieval, we consider agentic tool-use.
+During a tool use interaction, the model is presented with a pool of potentially relevant tools. The model must
+then retrieve an appropriate tool that advances the user’s query. In-context retrieval is naturally essential as
+the model must determine from context which of many potentially novel tools to select. Length generalization
+is also important as the number of tools presented to the model may be variable. More tools implies a greater
+likelihood that a relevant one is present, but also increases the size of the context.
+6
+
+a b c
+Figure 2 Performance on multi-token retrieval. (a) Accuracy across training steps for varying offset. Strong
+gating (large offset) never departs the memorization baseline within the training period. Smaller offset converge to
+perfect accuracy progressively faster. (b) Escape time across offsets. Proposition 4 predicts a linear scaling, which
+seems plausible in this experimental setting. (c) Accuracy across increasing context lengths. Models were trained on
+up to 512 KV pairs. Strong gating (large offset) generalizes better than weaker gating.
+This section develops a synthetic task that measures retrieval over Horn clauses, logical statements with a
+convenient form for capturing knowledge and relationships. Our task is inspired by tool-calling in realistic
+settings while abstracting away many of the confounds.
+4.1 Setup
+A Horn clause is a logical statement that has the form P1 ∧ P2 ∧ . . . ∧ Pn → Q, where the symbols Pi, Q are
+called propositions. Translated into English, this Horn clause reads “if P1 through Pn are true, then Q" is
+true. Horn clauses may be combined into longer deductions. For example, suppose I have clauses (1) P1 → Q
+and (2) P2 ∧ Q → R. If P1 and P2 are true, then I may use (1) to derive Q, and (2) to derive R, so R must
+also be true.
+Horn clauses are similar to function calls required in tool use. Like a function, a clause takes a set of inputs
+and produces an output. Suppose a user queries, “what is the weather right now in California?" The query
+embeds a set of propositions (“the time is 3:00pm," “the location is California"). The model must then call
+the “get_weather" function, which may be represented as the Horn clause (time_is_3pm), (location_is_-
+california) → (weather_is_sunny). Horn clauses certainly do not capture all the nuances of function calls,
+but they offer a simple and controlled analogy that bridges our purely synthetic tasks above with the full
+tool use experiments we present in Section 5.
+This task is constructed in the following way. We define M sets of propositions S1, . . . , SM . For each pair of
+adjacent sets Si, Si+1, we sample K Horn clauses with form A → B where A ∈ Si and B ∈ Si+1. The prompt
+consists of a starting proposition P ∈ S1 and a goal proposition Q ∈ SM . The model must produce the
+correct sequence of Horn clauses to trace an intermediate sequence of propositions joining P and Q. Clauses
+are prompted in single turns: every turn, the model produces a single clause. The starting proposition is
+then updated to be the output of the chosen clause. Hence, to construct a chain from P to Q, the model
+outputs clauses through M − 1 rounds of interaction.
+After being sampled, Horn clauses are fixed for the duration of the task. Each clause is assigned a random
+numeric name, which the model must output to select the corresponding clause. The mapping from names
+to clauses is presented in-context, and may vary between examples. Hence, a model must retrieve the
+appropriate clause in-context to advance the deduction, and cannot rely consistently on memorization of
+the name-to-clause association. During each turn, we select k clauses to present in context. If the current
+starting proposition is in set Si, then the input proposition of each context clause is also in Si 3. Figure 3a
+illustrates the task.
+We compare the performance of different Mamba models trained with varying gating strengths on this task.
+We also include a Transformer baseline. Specific details on training and task configuration are recorded in
+Appendix D.3.
+3Since there are K total clauses transitioning from Si to Si+1, we require that k < K.
+7
+
+c
+d
+P
+A
+R
+U
+T
+W
+Q
+C
+092
+092
+R->T
+514
+R->W
+806
+U->T
+a
+b
+Input context
+Figure 3 Performance on logical rules retrieval. (a) The logical rules retrieval task. Horn clauses transition
+between sets of propositions, with a starting proposition P and goal proposition Q. The model must select the correct
+clause by name from its context to advance the deduction. (b) In-distribution retrieval performance. “No oracle"
+tests memorization omitting the oracle clause in the context. “Random oracle name" tests retrieval by including an
+oracle clause in the context, but resampling its name. Weaker gating implies stronger retrieval performance and faster
+escape from the memorization plateau. (c) The same as in panel (b), but zoomed in to the start of training. (d)
+Length generalization performance. Stronger gating leads to stronger generalization.
+8
+
+4.2 Results
+Figure 3 summarizes our results on the logic rules retrieval task. Our results support the intuition that
+weaker gating promotes in-context retrieval, whereas stronger gating benefits length generalization.
+In-context retrieval. We compare retrieval performance on in-distribution context lengths, measured by the
+accuracy of the first turn4. Clause ordering is random, but an oracle clause is injected at a random position
+in every context during training. Similar to our prior setups, the mapping from names to clauses is static.
+However, names among the first q = 0.1 proportion of clauses are resampled per example, requiring the
+model to retrieve these from context rather than use their memorized association. This is analogous to the
+“best-first" setup from Section 3.
+Figure 3b compares accuracy in two settings, and Figure 3c zooms into early training. “No oracle" plots
+accuracy when the oracle is not injected into the context. Hence, a model would attain high accuracy only if
+it memorizes the name-to-clause mapping. "Random oracle name" plots the accuracy on examples in which
+the oracle is injected, but its name is resampled5. A model attains high accuracy in this setting only if it
+learns to retrieve names in-context.
+In general, we see that models with stronger gating tend to memorize for longer, maintaining high accuracy
+in the absence of an oracle but struggling to retrieve when its name is resampled. However, consistent with
+our theoretical intuition, the memorization phase appears to be a plateau that gives way to some degree of
+retrieval, where stronger decay delays the onset of retrieval behavior. For very weak gating (eλ0 < 1), the
+model never learns a full memorization solution and never saturates accuracy in the absence of an oracle,
+consistent with an initial bias for learning retrieval.
+Longcontextgeneralization. Wenextconsidergeneralizationtolongercontexts. Clausesareorderedaccording
+to the ranking model described in Appendix D.3.1, where the most relevant clause appears closest to the query,
+similar to the “best-last" setup in Section 3. All names are resampled for every example, forcing the model
+to learn retrieval. Models are trained on examples with variable pool size up to k = 8, then tested on larger
+pools up to the maximum K = 128 clauses per transition. Figure 3d plots our length generalization results.
+Consistent with our intuition, models with weaker gating generalize poorly, with decaying performance at
+longerlengths. Modelswithstrongergatingcontinuegeneralizingperfectlytolengthswellbeyondthetraining
+distribution.
+5 Tool-Calling SSMs with Tool-Retrieval
+To validate the intuitions developed in our theoretical setting and synthetic tasks, we study a naturalistic
+tool-calling task based on the Berkeley Function Calling Leaderboard (BFCL) (Patil et al., 2025). BFCL
+is a leading evaluation benchmark that measures a model’s ability to call tools. Given a natural language
+user query and pool of suggested tools, the model must execute a correct tool call. This setup furnishes a
+real-world tool use setting to validate our intuitions.
+5.1 Setup
+BFCL examples consist of a natural language user query together with a tool or list of tools to call . Tools
+are also presented with the arguments they take and a brief description of their function. The model must
+then decide on a tool, and output a well-formed function call , which is validated by a benchmark-specific
+deterministic checker. All parts of the function call must be correct in order for the example to pass. BFCL
+includes many different splits. We focus on evaluating the python simple split, where the tool calls consist
+of Python-style function invocations.
+We extend BFCL to include variable tool pool sizes. By default, python simple presents only a single
+suggested tool. To enable variable pool sizes, we first collect all tools across all examples into a shared pool.
+4It is possible that multiple paths exist from the current proposition to the goal. To account for these cases, first-turn
+accuracy considers a clause to be correct if the goal is reachable from the output proposition.
+5The oracle with resampled name is injected within the first q proportion of clauses, matching the training setup.
+9
+
+a b
+train k
+train k
+Figure 4 Evaluation on the BFCL benchmark. (a) Accuracy across tool pool sizes. Models were trained on tool
+pools with size up to k = 24. Scale is a factor s applied to Mamba’s decay rate before SFT (equivalently, λ ← λ + log s
+in our log-rate notation). Consistent with our intuition, models with weaker gating (lower scaling) perform better.
+Transformer performs well only on in-distribution lengths. (b) Hallucination rate counts examples where the model
+produces a syntactically valid tool call, but the tool does not exist in the input pool. Models with weaker gating also
+tend to hallucinate less, indicating stronger retrieval.
+For each example, we then use BM25 (Robertson and Zaragoza, 2009) to rank the tools according to their
+relevance to the user query. Finally, we take the top k tools from the ranking and present them to the model.
+This procedure reflects standard retrieval-augmented tool-use pipelines, in which a retriever first narrows a
+large tool or API set before the LLM selects and invokes tools; sparse retrievers such as BM25 are common
+baselines in this setting (Patil et al., 2024; Qin et al., 2023). In cases where BM25 does not surface the correct
+tool for an example, we inject the correct tool at a random position in the context.
+We evaluate a 2B parameter Transformer and 1.5B parameter Mamba models that were pretrained 300B
+tokens from the Nemotron-CC-HQ pretraining dataset (Su et al., 2025), then finetuned on the Nemotron
+Agentic tool-calling split (Basant et al., 2025). Aside from our custom tool pool system, we use the default
+BFCL evaluation harness to measure accuracy. See additional details on the experiment in Appendix D.4.
+5.2 Results
+Figure 4 summarizes our results on BFCL. All models were trained with variable pool size up to k = 24, then
+evaluated on larger pools. For the Mamba models, to control gating strength while also retaining skills learned
+during pretraining, we scale the gating parameter rather than re-initialize it. Larger scaling corresponds to
+stronger gating. Like in Section 3, the tool pool is ordered “best-first" so that the most relevant tool comes
+first, emphasizing the need for weak gating to preserve context.
+We plot both the overall accuracy of each model in Figure 4a, as well as the hallucination rate in Figure 4b.
+Hallucination is measured by counting examples in which the model outputs a syntactically valid tool call,
+but the function does not appear among the provided pool. Consistent with our intuition, we see that models
+with weaker gating tend to score moderately better and hallucinate less, successfully retrieving the correct
+tool from their context more reliably. However, gating does not appear to influence length generalization in
+the range we probe. Rather, all Mamba models continue to length generalize better than the Transformer
+baseline, suggesting some benefit from even weak gating.
+6 Discussion
+In this work, we studied the role of the gating mechanism in linear-time architectures, focusing on the
+Mamba model. We showed that the initialization of the gating can affect training dynamics in SSMs, causing
+the model to prioritize memorization over in-context learning. On the other hand, we showed that gating
+improves length generalization in certain settings. While our results identify the gating mechanism as a
+crucial factor affecting in-context learning capabilities, our work does not immediately offer a solution for
+improving such capabilities, as our focus is primarily on scientific understanding of SSMs. We note that
+it is unclear whether simply changing the initialization, or even removing the gating mechanism, may be a
+good solution, as gating improves long-context performance in many regimes. However, it is possible that a
+10
+
+simple gating mechanism using multiplication by a scalar is not sufficient for complex memory management
+required in common retrieval problems. Instead, state-transition through higher-dimensional linear operators,
+or even non-linear transitions, might be required for optimal retrieval in long-context settings. We leave the
+investigation of these directions to future work.
+Acknowledgments
+WLT is supported by a Kempner Graduate Fellowship. CP is supported by an NSF CAREER Award (IIS-
+2239780), DARPA grants DIAL-FP-038 and AIQ-HR00112520041, the Simons Collaboration on the Physics
+of Learning and Neural Computation, and the William F. Milton Fund from Harvard University. This work
+has been made possible in part by a gift from the Chan Zuckerberg Initiative Foundation to establish the
+Kempner Institute for the Study of Natural and Artificial Intelligence. LLMs were used in implementing the
+experiments, checking proofs, and polishing the writing.
+References
+Simran Arora, Sabri Eyuboglu, Aman Timalsina, Isys Johnson, Michael Poli, James Zou, Atri Rudra, and Christopher
+Ré. Zoology: Measuring and improving recall in efficient language models. arXiv preprint arXiv:2312.04927, 2023.
+Aarti Basant, Abhijit Khairnar, Abhijit Paithankar, Abhinav Khattar, Adithya Renduchintala, Aditya Malte, Akhiad
+Bercovich, Akshay Hazare, Alejandra Rico, Aleksander Ficek, et al. Nvidia nemotron nano 2: An accurate and
+efficient hybrid mamba-transformer reasoning model. arXiv preprint arXiv:2508.14444, 2025.
+Assaf Ben-Kish, Itamar Zimerman, Shady Abu-Hussein, Nadav Cohen, Amir Globerson, Lior Wolf, and Raja Giryes.
+Decimamba: Exploring the length extrapolation potential of mamba. arXiv preprint arXiv:2406.14528, 2024.
+Sidney Black, Stella Biderman, Eric Hallahan, Quentin Anthony, Leo Gao, Laurence Golding, Horace He, Connor
+Leahy, Kyle McDonell, Jason Phang, et al. Gpt-neox-20b: An open-source autoregressive language model. In
+Proceedings of BigScience Episode# 5–Workshop on Challenges & Perspectives in Creating Large Language Models,
+pages 95–136, 2022.
+Aaron Blakeman, Aaron Grattafiori, Aarti Basant, Abhibha Gupta, Abhinav Khattar, Adi Renduchintala, Aditya
+Vavre, Akanksha Shukla, Akhiad Bercovich, Aleksander Ficek, et al. Nvidia nemotron 3: Efficient and open
+intelligence. arXiv preprint arXiv:2512.20856, 2025.
+Stephanie Chan, Adam Santoro, Andrew Lampinen, Jane Wang, Aaditya Singh, Pierre Richemond, James McClelland,
+and Felix Hill. Data distributional properties drive emergent in-context learning in transformers. Advances in neural
+information processing systems, 35:18878–18891, 2022.
+Tri Dao and Albert Gu. Transformers are ssms: Generalized models and efficient algorithms through structured state
+space duality. arXiv preprint arXiv:2405.21060, 2024.
+Tri Dao, Dan Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. Flashattention: Fast and memory-efficient exact
+attention with io-awareness. Advances in neural information processing systems, 35:16344–16359, 2022.
+Qingxiu Dong, Lei Li, Damai Dai, Ce Zheng, Jingyuan Ma, Rui Li, Heming Xia, Jingjing Xu, Zhiyong Wu, Baobao
+Chang, et al. A survey on in-context learning. In Proceedings of the 2024 conference on empirical methods in
+natural language processing, pages 1107–1128, 2024.
+Riccardo Grazzi, Julien Siems, Simon Schrodi, Thomas Brox, and Frank Hutter. Is mamba capable of in-context
+learning? arXiv preprint arXiv:2402.03170, 2024.
+Albert Gu and Tri Dao. Mamba: Linear-time sequence modeling with selective state spaces. arXiv preprint
+arXiv:2312.00752, 2023.
+Albert Gu, Karan Goel, and Christopher Ré. Efficiently modeling long sequences with structured state spaces. arXiv
+preprint arXiv:2111.00396, 2021.
+Ningyuan Huang, Miguel Sarabia, Abhinav Moudgil, Pau Rodriguez, Luca Zappella, and Federico Danieli. Under-
+standing input selectivity in mamba: impact on approximation power, memorization, and associative recall capacity.
+arXiv preprint arXiv:2506.11891, 2025.
+11
+
+Samy Jelassi, David Brandfonbrener, Sham M Kakade, and Eran Malach. Repeat after me: Transformers are better
+than state space models at copying. In International Conference on Machine Learning, pages 21502–21521. PMLR,
+2024.
+Keller Jordan, Yuchen Jin, Vlado Boza, You Jiacheng, Franz Cesista, Laker Newhouse, and Jeremy Bernstein. Muon:
+An optimizer for hidden layers in neural networks, 2024. URL https://kellerjordan. github. io/posts/muon, 6(3):4,
+2024.
+Angelos Katharopoulos, Apoorv Vyas, Nikolaos Pappas, and François Fleuret. Transformers are rnns: Fast autoregres-
+sive transformers with linear attention. In International conference on machine learning, pages 5156–5165. PMLR,
+2020.
+Yuval Koren, Assaf Ben-Kish, Raja Giryes, Lior Wolf, and Itamar Zimerman. On the recall scaling laws in mamba:
+A theoretical and mechanistic study via hashing. arXiv preprint arXiv:2609.07681, 2026.
+Hongkang Li, Songtao Lu, Xiaodong Cui, Pin-Yu Chen, and Meng Wang. Can mamba learn in context with outliers?
+a theoretical generalization analysis. arXiv preprint arXiv:2510.00399, 2025a.
+Yingcong Li, Xupeng Wei, Haonan Zhao, and Taigao Ma. Can mamba in-context learn task mixtures? In ICML 2024
+Workshop on In-Context Learning, 2024.
+Yingcong Li, Davoud Ataee Tarzanagh, Ankit Singh Rawat, Maryam Fazel, and Samet Oymak. Gating is weighting:
+Understanding gated linear attention through in-context learning. arXiv preprint arXiv:2504.04308, 2025b.
+Ilya Loshchilov and Frank Hutter. Decoupled weight decay regularization. arXiv preprint arXiv:1711.05101, 2017.
+PengLu, JerryHuang, QiuhaoZeng, XinyuWang, BoxingChen, PhilippeLanglais, andYufeiCui. Mambamodulation:
+On the length generalization of mamba. arXiv preprint arXiv:2509.19633, 2025a.
+YueMLu, MaryLetey, JacobAZavatone-Veth, AninditaMaiti, andCengizPehlevan. Asymptotictheoryofin-context
+learning by linear attention. Proceedings of the National Academy of Sciences, 122(28):e2502599122, 2025b.
+Eran Malach, Omid Saremi, Sinead Williamson, Arwen Bradley, Aryo Lotfi, Emmanuel Abbe, Josh Susskind, and
+Etai Littwin. To infinity and beyond: Tool-use unlocks length generalization in state space models. arXiv preprint
+arXiv:2510.14826, 2025.
+Destiny Okpekpe and Antonio Orvieto. When recalling in-context, transformers are not ssms. arXiv preprint
+arXiv:2508.19029, 2025.
+Jongho Park, Jaeseung Park, Zheyang Xiong, Nayoung Lee, Jaewoong Cho, Samet Oymak, Kangwook Lee, and
+Dimitris Papailiopoulos. Can mamba learn how to learn? a comparative study on in-context learning tasks. arXiv
+preprint arXiv:2402.04248, 2024.
+Shishir G Patil, Tianjun Zhang, Xin Wang, and Joseph E Gonzalez. Gorilla: Large language model connected with
+massive apis. Advances in Neural Information Processing Systems, 37:126544–126565, 2024.
+Shishir G. Patil, Huanzhi Mao, Charlie Cheng-Jie Ji, Fanjia Yan, Vishnu Suresh, Ion Stoica, and Joseph E. Gonzalez.
+The berkeley function calling leaderboard (bfcl): From tool use to agentic evaluation of large language models. In
+Forty-second International Conference on Machine Learning, 2025.
+Yujia Qin, Shihao Liang, Yining Ye, Kunlun Zhu, Lan Yan, Yaxi Lu, Yankai Lin, Xin Cong, Xiangru Tang, Bill Qian,
+et al. Toolllm: Facilitating large language models to master 16000+ real-world apis. In The twelfth international
+conference on learning representations, 2023.
+Alibaba Qwen. Qwen3.5: Accelerating productivity with native multimodal agents, February 2026. URL https:
+//qwen.ai/blog?id=qwen3.5.
+Gautam Reddy. The mechanistic basis of data dependence and abrupt learning in an in-context classification task.
+arXiv preprint arXiv:2312.03002, 2023.
+Ruifeng Ren, Zhicong Li, and Yong Liu. Exploring the limitations of mamba in copy and cot reasoning. In Proceedings
+of the 2025 Conference on Empirical Methods in Natural Language Processing, pages 12550–12574, 2025.
+Stephen Robertson and Hugo Zaragoza. The probabilistic relevance framework: BM25 and beyond, volume 4. Now
+Publishers Inc, 2009.
+Ricardo Buitrago Ruiz and Albert Gu. Understanding and improving length generalization in recurrent models. arXiv
+preprint arXiv:2507.02782, 2025.
+12
+
+Dan Su, Kezhi Kong, Ying Lin, Joseph Jennings, Brandon Norick, Markus Kliegl, Mostofa Patwary, Mohammad
+Shoeybi, and Bryan Catanzaro. Nemotron-cc: Transforming common crawl into a refined long-horizon pretraining
+dataset. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1:
+Long Papers), pages 2459–2475, 2025.
+Jianlin Su, Murtadha Ahmed, Yu Lu, Shengfeng Pan, Wen Bo, and Yunfeng Liu. Roformer: Enhanced transformer
+with rotary position embedding. Neurocomputing, 568:127063, 2024.
+Asher Trockman, Hrayr Harutyunyan, J Zico Kolter, Sanjiv Kumar, and Srinadh Bhojanapalli. Mimetic initialization
+helps state space models learn to recall. arXiv preprint arXiv:2410.11135, 2024.
+Roger Waleffe, Wonmin Byeon, Duncan Riach, Brandon Norick, Vijay Korthikanti, Tri Dao, Albert Gu, Ali
+Hatamizadeh, Sudhakar Singh, Deepak Narayanan, et al. An empirical study of mamba-based language models.
+arXiv preprint arXiv:2406.07887, 2024.
+Peihao Wang, Ruisi Cai, Yuehao Wang, Jiajun Zhu, Pragya Srivastava, Zhangyang Wang, and Pan Li. Understanding
+and mitigating bottlenecks of state space models through the lens of recency and over-smoothing. arXiv preprint
+arXiv:2501.00658, 2024.
+Youjin Wang, Yangjingyi Chen, Jiahao Yan, Jiaxuan Lu, and Xiao Sun. Memmamba: Rethinking memory patterns
+in state space model. arXiv preprint arXiv:2510.03279, 2025.
+Songlin Yang, Bailin Wang, Yikang Shen, Rameswar Panda, and Yoon Kim. Gated linear attention transformers with
+hardware-efficient training. arXiv preprint arXiv:2312.06635, 2023.
+Songlin Yang, Jan Kautz, and Ali Hatamizadeh. Gated delta networks: Improving mamba2 with delta rule. arXiv
+preprint arXiv:2412.06464, 2024.
+Wangjie You, Zecheng Tang, Juntao Li, Lili Yao, and Min Zhang. Revealing and mitigating the local pattern shortcuts
+of mamba. In Findings of the Association for Computational Linguistics: ACL 2025, pages 12156–12178, 2025.
+Zhihao Zhan, Jianan Zhao, Zhaocheng Zhu, and Jian Tang. Overcoming long-context limitations of state-space models
+via context-dependent sparse attention. arXiv preprint arXiv:2507.00449, 2025.
+Ruiqi Zhang, Spencer Frei, and Peter L Bartlett. Trained transformers learn linear models in-context. Journal of
+Machine Learning Research, 25(49):1–55, 2024.
+13
+
+A Related Work
+In-ContextLearningwithSSMs In-context learning (ICL), the ability of language models to adapt their predic-
+tions based on examples in their context, has been extensively studied in Transformer-based models (Dong
+et al., 2024). More recently, different works have studied ICL in SSMs, showing that SSMs achieve com-
+petitive ICL behavior on many synthetic learning problems (Park et al., 2024; Grazzi et al., 2024), learn
+in-context with outliers (Li et al., 2025a) or learn from task mixtures (Li et al., 2024). While SSMs seem to
+perform well on ICL tasks when trained in toy settings, empirical results on large scale pretrained Mamba
+models indicates that they still lag behind Transformers on tasks that require retrieval and ICL abilities
+(Waleffe et al., 2024). Our work aims to bridge the gap between the positive ICL performance reported in
+toy settings and the limited ICL capabilities observed in real pretrained models. We show that when the
+data contains “memorization” shortcuts, where the model can memorize local patterns in-weights instead of
+leveraging in-context demonstrations, gated SSMs often converge to the “memorization” solution.
+Copying and Retrieval with SSMs The capabilities of SSMs to perform in-context retrieval has been studied
+extensively in the literature, benchmarking these models using Multi-Query Associative Recall (Arora et al.,
+2023) and string copying (Jelassi et al., 2024). It has been shown, both empirically and theoretically, that
+SSMs are able to perform retrieval from relatively short sequences (Huang et al., 2025; Koren et al., 2026).
+However, retrieval and copying capabilities have been shown to deteriorate as sequence length increases
+(Jelassi et al., 2024; Ren et al., 2025; Zhan et al., 2025). While we cannot expect SSMs to perform accurate
+retrieval across arbitrarily long sequences due to their fixed-size memory, it is unclear whether they perform
+well even in cases where memory size is not the bottleneck. For example, Okpekpe and Orvieto (2025) show
+that SSMs are much more sensitive to choice of training hyper-parameters compared to Transformers when
+trained on retrieval tasks. We analyze a retrieval task, showing that Mamba models often converge first to a
+“memorization” solution, even when the architecture can perfectly solve the retrieval problem.
+Gating and Recency Bias in SSMs Most modern linear RNNs introduce a gating mechanism, which decays the
+history state, often depending on the token input. This gating has been shown to stabilize training and
+improve generalization to longer sequence lengths, and is present in Gated Linear Attention (Yang et al.,
+2023), Mamba (Gu and Dao, 2023; Dao and Gu, 2024), Gated DeltaNet (Yang et al., 2024), and more. While
+some works have shown the benefits of the gating mechanism for outlier rejection (Li et al., 2025a) and
+in-context learning (Li et al., 2025b), other works expose some failures due to how gating is performed. For
+example, some works find that SSMs exhibit “recency bias” (Wang et al., 2024) or local pattern shortcuts
+(You et al., 2025), causing them to focus more on recent tokens and thus degrading performance on long
+context retrieval and causing information loss Wang et al. (2025). Trockman et al. (2024) find that adopting
+“mimetic” initialization, which essentially disables the gating at initialization, improves learning of copying
+in a synthetic setting.
+Length Generalization in SSMs The capability of SSMs to generalize to sequences longer than the ones they
+are trained on has been studied in different settings. Gu and Dao (2023) demonstrate that Mamba achieves
+dramatically better length generalization performance compared to Transformers on an induction heads task,
+while other works show that the length generalization of SSMs can be improved through simple modifications
+(Ben-Kish et al., 2024; Ruiz and Gu, 2025). More recently, Malach et al. (2025) show that SSMs equipped
+with tool-use achieve remarkable length generalization on various tasks. Lu et al. (2025a) relate length
+generalization capabilities of Mamba to state convergence as input length increases. Our work establishes a
+trade-off between performance on long sequences and in-context retrieval capabilities.
+B Detailed Theory
+In Section 2 we gave a brief and informal version of our main theoretical findings. Here we give more details
+on the theory, including formal statements of all the results, the derivation and the proofs.
+14
+
+B.1 Short context retrieval - extended version
+Decompose w = (wx, v), where wx ∈ Rd and v ∈ R. Define the following new variables:
+∆ = ℓ − i + 1 ,
+α∆ = exp(−∆ eλ) ,
+u = y(xi)(wx · xi) ,
+and let ˜y = ηy, where Pr(η = 1) = 1 − ϵ and Pr(η = −1) = ϵ. In this fixed-position calculation we abbreviate
+α = α∆. Then because our tokens are orthonormal, our model further simplifies to
+f = y(xi)[(1 + α)u + αηv] .
+A useful quantity to track is the signed margin for point xi, which is given by z = ˜yf. The signed margin
+tells us the degree to which a model classifies xi; a large, positive signed margin suggests the model classifies
+the point very confidently and correctly. The signed margin simplifies to
+z = (1 + α)ηu + αv .
+The signed margin naturally decomposes into two terms. We call δm = (1 + α)u the memorization margin
+and δr = αv the retrieval margin, so that z = ηδm + δr .
+The memorization margin represents the model’s capacity to memorize the fixed label for xi. It derives from
+wx, the component of w that dots only xi, with no information about its context label. Its contribution to the
+signed margin is multiplied by η, so it is flipped when the context label mutates from the fixed assignment.
+The retrieval margin represents the model’s capacity to retrieve the in-context label. v is the component
+of w that dots only the label coordinate, with no information about the actual token. In contrast to the
+memorization contribution, δr is not multiplied by η, so its classification is consistent regardless of whether
+the label mutates.
+Averaging over the label noise η, the gradient flow equations are as follows. The factor 1/P appears only in
+the equation for u, because u is specific to the point xi, while v and λ are shared parameters that receive
+symmetric contributions from all queried points.
+˙u = 1 P (1 + α) [(1 − ϵ)σ(−(δm + δr )) − ϵσ(δm − δr )] ,
+˙v = α [(1 − ϵ)σ(−(δm + δr )) + ϵσ(δm − δr )] ,
+˙α = (α log α)2 [(1 − ϵ)(u + v)σ(−(δm + δr )) + ϵ(v − u)σ(δm − δr )] .
+Proposition1 (Behavioratinitialization). At initialization, the ratio of the initial growth rate of the retrieval
+margin to the initial growth rate of the memorization margin is
+˙δr (0)
+˙δm(0) = P α2 (1 − 2ϵ)(1 + α)2 . (B.1)
+Proof. At initialization u(0) = v(0) = 0, so δm(0) = δr (0) = 0 and ˙α(0) = 0. The gradient flow equations
+give
+˙u(0) = (1 + α)(1 − 2ϵ) 2P and ˙v(0) = α 2 .
+Since δm = (1 + α)u and δr = αv, the initial margin growth rates are
+˙δm(0) = (1 + α)2(1 − 2ϵ) 2P and ˙δr (0) = α2 2 .
+Taking the ratio proves the claim.
+15
+
+Proposition 1 suggests the behavior of the model at initialization. For large α, retrieval behavior dominates
+at initialization, and the model is able to quickly learn to retrieve the in-context label, solving the task.
+However, for small α, memorization dominates at initialization, and the model is insensitive to the label.
+This corresponds to our intuition that strong gating dampens in-context information, favoring memorization
+behavior. For large P and small α, equation B.1 suggests an approximate critical scale α∗ ≈ √ 1−2ϵ P such that
+if at initialization, α > α∗, the model favors retrieval, whereas if α < α∗, the model favors memorization.
+If a model favors memorization initially, is it permanently trapped in such behavior, or will it uncover the
+retrieval solution eventually? In the remainder of this section, we establish that memorization is indeed a
+plateau rather than a sink, but that escaping this plateau may take significant time.
+At initialization, our gradient flow equations suggest that ˙u(0) = O(1/P ), while ˙v(0) = O(α) and ˙α(0) = 0. If
+α ≪ 1 P , then v remains effectively 0 while u grows to a finite quantity. Hence, we might reasonably model our
+learning dynamics by assuming that the SSM quickly attains a perfect memorization solution, then observe
+how v and α evolve.
+Lemma 2 (Perfect memorization). Fix v = 0 and α. Then the expected loss Eη [L(f, ˜y)] has a unique
+minimizer at
+u∗ = κ 1 + α ,
+where κ = log 1−ϵ ϵ = σ−1(1 − ϵ).
+Proof. With v = 0, the signed margin is z = η(1 + α)u. The expected loss as a function of u is
+L(u) = (1 − ϵ) log(1 + exp(−(1 + α)u)) + ϵ log(1 + exp((1 + α)u)).
+Differentiating,
+L′(u) = (1 + α) [σ((1 + α)u) − (1 − ϵ)] .
+Thus the only stationary point satisfies σ((1 + α)u) = 1 − ϵ, or equivalently (1 + α)u = κ. Moreover,
+L′′(u) = (1 + α)2σ((1 + α)u)(1 − σ((1 + α)u)) > 0,
+so this stationary point is the unique minimizer.
+Once the model attains the memorization manifold suggested by Proposition 2, namely δm = (1 + α)u = κ,
+the corresponding time derivatives for v and α are
+˙v
+⏐⏐
+δm =κ = α ϕ(δr ) ,
+˙α
+⏐⏐
+δm =κ = (α log α)2 [v ϕ(δr ) + u∗(α) ψ(δr )] ,
+where u∗(α) = κ/(1 + α) and
+ϕ(δ) = (1 − ϵ)σ(−(κ + δ)) + ϵσ(κ − δ) ,
+ψ(δ) = (1 − ϵ)σ(−(κ + δ)) − ϵσ(κ − δ) .
+Lemma 3 (Reduced dynamics on the memorization plateau). Fix ϵ ∈ (0, 1/2). There are constants c, C > 0,
+depending only on ϵ, such that for all δ ∈ [0, κ],
+c ≤ ϕ(δ) ≤ C and |ψ(δ)| ≤ C|δ| .
+Consequently, on the memorization manifold, whenever 0 ≤ δr ≤ κ,
+˙α = (α log α)2 [vϕ(δr ) + O(α|v|)] .
+Proof. We have ϕ(0) = 2ϵ(1 − ϵ) > 0 and ψ(0) = 0, using σ(κ) = 1 − ϵ and σ(−κ) = ϵ. The bounds on ϕ
+follow because ϕ is continuous and strictly positive on the compact interval [0, κ]. The bound on ψ follows
+from the mean-value theorem and boundedness of ψ′ on the same interval. Since u∗(α) ≤ κ and δr = αv, the
+approximation for ˙α follows from the exact plateau equation above.
+16
+
+Thus, to leading order in α, we study the reduced dynamics
+˙v = α ϕ(δr ) , (B.2)
+˙α = (α log α)2v ϕ(δr ) . (B.3)
+The omitted term can affect constants and the late part of the trajectory, but the early portion of the plateau
+dominates the asymptotic escape time below. Note that ˙v > 0 and ˙α > 0 after v becomes positive. Therefore,
+we expect that the model will transition eventually from memorization to retrieval. One way of characterizing
+this transition is by measuring the time at which δr > δm. When this is true, the signed margin shifts to
+retrieval rather than memorization. Our next proposition specifies the time scale at which this happens under
+the reduced dynamics.
+Proposition 4 (Escape time from the memorization plateau). Fix ϵ ∈ (0, 1/2) and let κ = log((1 − ϵ)/ϵ).
+Initialize v(0) = 0 and α(0) = α0 ∈ (0, 1). Let T be the first time at which δr (T ) = α(T )v(T ) reaches the
+memorization margin κ. Then, under the dynamics given by equation B.2 and equation B.3, as α0 → 0,
+T = Θ
+( 1
+α0 log(1/α0)
+)
+. (B.4)
+Proof. Let b = log(1/α) > 0 and b0 = log(1/α0), so α0 → 0 is equivalent to b0 → ∞. Before the hitting time,
+the retrieval margin satisfies δr = αv ∈ [0, κ], and therefore ˙v = αϕ(δr ) > 0. Hence we may use v as a clock.
+Dividing the two reduced equations gives
+dα
+dv = α(log α)2v.
+Equivalently, db/dv = −b2v, and hence
+1
+b(v) = 1 b0 + v2 2 , α(v) = exp ( − 1 b−1 0 + v2/2 ) .
+Let vT = v(T ). We first check that the value of v at the transition is Θ(1). The retrieval margin δr (v) = α(v)v
+is increasing because both α(v) and v are increasing. Since α(v) ≤ 1, reaching δr (vT ) = κ requires vT ≥ κ.
+Conversely, choose a constant V such that V exp(−2/V 2) > κ. From
+1
+b(V ) = 1 b0 + V 2 2 ≥ V 2 2 ,
+we get b(V ) ≤ 2/V 2, and hence α(V ) = e−b(V ) ≥ exp(−2/V 2). Thus the retrieval margin at v = V satisfies
+δr (V ) = α(V )V > κ, so the hitting time must occur by v = V and vT ≤ V. Therefore vT is bounded above
+and below by positive constants depending only on ϵ, uniformly as α0 → 0.
+On the whole interval before the transition, the retrieval margin satisfies 0 ≤ δr (v) = α(v)v ≤ κ. Lemma 3
+therefore lets us treat ϕ(δr ) as a constant up to multiplicative factors. Using dt = dv/ ˙v and ˙v = α(v)ϕ(δr ),
+T =
+∫ vT
+0
+dv
+α(v)ϕ(α(v)v) = Θ
+(∫ vT
+0
+exp
+( b0
+1 + b0v2/2
+)
+dv
+)
+.
+Because vT is bounded between positive constants, it remains only to estimate this integral.
+For the lower bound, for all sufficiently large b0, the interval [0, 1/b0] lies inside [0, vT ]. On this interval,
+writing x = b0v2/2, we have x ≤ 1/(2b0). Therefore
+b0 − b0 1 + x = b0x 1 + x ≤ b0x ≤ 1 2 .
+In particular,
+b0
+1 + b0v2/2 ≥ b0 − 1.
+17
+
+Hence the integral is at least eb0 −1/b0.
+For the upper bound, use vT ≤ V and integrate over [0, V ]. On 0 ≤ v ≤
+√
+2/b0, using (1 + x)−1 ≤ 1 − x/2
+for x ∈ [0, 1] gives
+b0
+1 + b0v2/2 ≤ b0
+(
+1 − 1 2 · b0v2 2 ) = b0 − b2 0v2 4 ,
+so this part contributes at most
+eb0
+∫ ∞
+0
+exp(−b2 0v2/4) dv = O(eb0 /b0).
+On the remaining interval
+√
+2/b0 ≤ v ≤ V, the denominator 1 + b0v2/2 is at least 2, so the exponent is at
+most b0/2. This tail contributes at most V eb0 /2 = o(eb0 /b0). Thus the integral is Θ(eb0 /b0). Since eb0 = 1/α0,
+the claimed scaling follows.
+In this way, we establish that a model is not necessarily trapped in a memorization solution forever, but
+given sufficient time, it will also learn the full retrieval solution. However, the required time may be immense.
+Since α = exp(−meλ), T may be exponential in the position of the token m, or indeed double exponential in
+the scale of the base initialization for λ. Hence, to learn a retrieval task for which the relevant tokens are far
+from the query, an initialization with very small λ (and therefore α close to 1) is essential to perform well in
+a reasonable amount of time.
+B.2 Long context generalization - extended version
+Let αj = exp(−jeλ) denote the decay weight at distance j from the query, and let ∆ = ℓ − t∗ + 1 be the
+distance from the query to the context occurrence of xq . In our long-context setting, we prioritize studying
+retrieval, and allow the label mapping ˜y(·) to be random (equivalent to setting ϵ = 0.5). We also drop our
+orthogonality assumption and allow P → ∞.
+Since labels are i.i.d. random, a model trained in this setting cannot memorize a stable mapping from inputs
+to labels, and must rely on the retrieval signal in the final coordinate of h. We might therefore expect the
+readout w = (wx, v) to have the form wx ≈ 0 and v > 0. We formalize this intuition in the following
+proposition.
+Proposition 5 (Pure retrieval solution). Consider the pure retrieval distribution used in the long-context
+setting: the context length ℓ and dimension d are finite, the inputs are iid xi ∼ N (0, I/d), the context labels ˜yi
+are iid uniform ±1 variables independent of the inputs, and the query token equals one context input xi∗ with
+target ˜yi∗ . Let ¯L(wx, v, λ) = E[L(f, ˜yt∗ )] be the expected logistic loss, and run gradient flow on ¯L initialized
+with wx(0) = 0 and v(0) = 0. Then for every training time t > 0,
+wx(t) = 0 and v(t) > 0.
+Proof. Write h = (hx, g), where g is the final coordinate. For any orthogonal matrix U ∈ Rd×d, applying U
+to every input vector maps hx to Uhx, while preserving all inner products and leaving g and the target ˜yt∗
+unchanged. The Gaussian input distribution is rotationally invariant, so the expected loss is also invariant
+under wx ↦→ Uwx: ¯L(wx, v, λ) = ¯L(Uwx, v, λ). (B.5)
+Let a = ∇wx ¯L(0, v, λ). Differentiating equation B.5 at wx = 0 gives a = U⊺a for every orthogonal U. Thus a
+isunchangedbyeveryrotationorreflection. Theonlyvectorwiththispropertyis 0. Hence ∇wx ¯L(0, v, λ) = 0,
+so gradient flow initialized at wx(0) = 0 preserves wx(t) = 0.
+Along this trajectory, the model output is vg. Therefore
+˙v = E [˜yt∗ g σ(−˜yt∗ vg)] .
+At v = 0,
+˙v = 1 2 E[˜yt∗ g] = 1 2 E[α∆∥xt∗ ∥2] > 0,
+18
+
+because the distractor terms in g have mean zero. Thus v(t) moves positive immediately and cannot cross
+from positive to negative.
+In the remainder of this section, we analyze the error of a model in which wx = 0 and v = 1. As Proposition 5
+suggests, this captures the classifier learned by gradient flow on the expected loss, up to an irrelevant positive
+rescaling of the output. We are particularly interested in the model’s capacity for length generalization, so
+we study the case in which ℓ → ∞.
+Let us denote the final coordinate of h as g (or equivalently, the output of the model when setting wx = 0
+and v = 1). From the simplified model’s definition, we see that
+g = α∆∥xq ∥2 ˜y(xq ) + ∑
+t̸=t∗
+αℓ−t+1(x⊺ q xt)˜y(xt) .
+Conditioned on a query xq and label ˜y(xq ), we observe that g has the following distribution with respect to
+randomness in the input tokens:
+g | xq , ˜y(xq ) = N
+(
+α∆∥xq ∥2 ˜y(xq ), 1 d ∥xq ∥2(S2(ℓ, λ) − α2 ∆) ) ,
+where S2(ℓ, λ) = ∑ℓ j=1 α2 j .
+Intuitively, we see that the margin on xq is weighted by α∆. For weaker decay, the weight α∆ is larger. At
+the same time, g is subject to variance that increases with S2. With weaker decay, S2 also grows larger,
+drowning out the margin. Hence, success through this coordinate requires selecting a moderate decay that
+promotes a large margin while controlling its variance. This is in contrast to the picture in Section 2.3, where
+weaker decay was monotonically better.
+To clarify this intuition, we rely on the following two lemmas. In Lemma 6, we establish the Bayes error
+rate for the scalar statistic g. In Lemma 7, we derive an asymptotic characterization of S2(ℓ, λ), yielding an
+“effective context size" as a function of our gating parameter.
+Lemma 6 (Label-coordinate Bayes error rate). Given the scalar statistic g for a query xq , the Bayes-optimal
+predictor based on g is sign(g). The conditional error is
+Pr(sign(g) ̸= ˜y(xq ) | xq ) = Φ
+(
+−α∆∥xq ∥
+√
+d
+S2(ℓ, λ) − α2 ∆
+)
+,
+where Φ is the standard Gaussian CDF.
+Proof. Conditional on xq and ˜y(xq ), the signal term in g is deterministic and equal to α∆∥xq ∥2 ˜y(xq ). For
+every distractor t ̸= t∗, the inner product x⊺ q xt is Gaussian with mean zero and variance ∥xq ∥2/d, and
+multiplication by the independent label ˜y(xt) leaves this Gaussian distribution unchanged. The distractor
+terms are independent, so their sum is Gaussian with variance ∥xq ∥2(S2(ℓ, λ) − α2 ∆)/d.
+The likelihood of g under ˜y(xq ) = 1 is a Gaussian with mean α∆∥xq ∥2, while the likelihood under ˜y(xq ) = −1
+has the same variance and the opposite mean. With equal priors, the Bayes decision boundary for g is
+therefore g = 0, so the Bayes predictor based on this statistic is sign(g). The error probability is the
+probability that a Gaussian with mean α∆∥xq ∥2 and variance ∥xq ∥2(S2(ℓ, λ) − α2 ∆)/d is negative, yielding
+the displayed expression.
+Lemma 6 formalizes our intuition from above, where larger α∆ (and therefore weaker decay) decreases the
+label-coordinate Bayes error. However, weaker decay also increases S2, which in turn increases the error. Our
+arguments revolve around this key insight as we employ this lemma below.
+Lemma 7 (Effective context size). Let τ = e−λ. If τ ≥ 1 and ℓ/τ → ∞, then
+S2(ℓ, λ) = Θ(τ ) .
+Moreover, S2(ℓ, λ) − α2 ∆ = Θ(τ ) uniformly over ∆ ∈ {1, . . . , ℓ}.
+19
+
+Proof. Since αj = exp(−j/τ ),
+S2(ℓ, λ) =
+ℓ∑
+j=1
+e−2j/τ = e−2/τ (1 − e−2ℓ/τ ) 1 − e−2/τ .
+For τ ≥ 1, set x = 2/τ ∈ (0, 2]. The inequalities x ≤ ex − 1 ≤ e2 −1 2 x imply
+τ
+e2 − 1 ≤ 1 e2/τ − 1 ≤ τ 2 .
+Since ℓ/τ → ∞ implies 1 − e−2ℓ/τ → 1, this proves S2(ℓ, λ) = Θ(τ ). For the second statement, the smallest
+value of S2(ℓ, λ) − α2 ∆ is obtained by removing the largest term, so it is
+ℓ∑
+j=2
+e−2j/τ = e−4/τ (1 − e−2(ℓ−1)/τ ) 1 − e−2/τ = Θ(τ ).
+The matching upper bound follows from S2(ℓ, λ) = Θ(τ ).
+Lemma 7 indicates that the size of S2(ℓ, λ) grows similarly with τ. Since S2(ℓ, λ) counts the contribution to
+variance from each input token in the context (weighted by the decay factor), τ can be thought of intuitively
+as the effective size of the context induced by a choice of gating λ. Higher λ implies more severe decay, which
+in turn reduces the size of τ; this is consistent with the intuition that more severe decay causes the model
+to forget earlier tokens, reducing the effective size of the context. We make the relationship between τ and
+context explicit in Proposition 9 below.
+Our next proposition makes the no-decay limit explicit.
+Proposition 8 (No-decay limit for long-context retrieval). Fix ℓ ≥ 2 and ∆ ∈ {1, . . . , ℓ}. Let τ = e−λ and
+let pτ,∆(xq ) denote the conditional label-coordinate Bayes error at distance ∆. Then, as τ → ∞,
+pτ,∆(xq ) → Φ
+(
+−∥xq ∥
+√
+d
+ℓ − 1
+)
+.
+Proof. By Lemma 6,
+pτ,∆(xq ) = Φ
+(
+−α∆∥xq ∥
+√
+d
+S2(ℓ, λ) − α2 ∆
+)
+.
+For fixed ℓ, αj = e−j/τ → 1 for every j ∈ {1, . . . , ℓ}. Therefore α∆ → 1 and
+S2(ℓ, λ) − α2 ∆ =
+ℓ∑
+j=1
+α2 j − α2 ∆ → ℓ − 1.
+The claimed limit follows by continuity of Φ.
+Proposition 8 shows that without decay, the relevant signal competes against all L = ℓ − 1 distractors. If
+L/d → ∞ (in particular, if d is fixed and L → ∞), then the no-decay signal-to-noise ratio converges to
+zero and the Bayes error approaches Φ(0) = 1/2. This is the sense in which some decay is necessary for
+long-context retrieval: the model must reduce the effective number of retained distractors. Lemma 7 says
+that in the regime ℓ/τ → ∞, this effective number scales as Θ(τ ), so nontrivial label-coordinate retrieval
+requires τ not to be much larger than d. The next proposition gives more information about which positions
+specifically we have a chance to learn as context length increases and gating strengthens.
+Proposition 9 (Decay induces locality). Suppose ℓ/τ → ∞, 1 ≤ τ = o(d), and ∥xq ∥ = Θ(1). For any fixed
+δ ∈ (0, 1 2 ), let ∆max be the maximum distance from the query such that the label-coordinate Bayes error for
+a token at ∆max is at most δ. Then
+∆max = Θ
+(
+τ log d τ ) .
+20
+
+Proof. Let cδ = −Φ−1(δ) > 0. By Lemma 6, the label-coordinate Bayes error at distance ∆ is at most δ if
+and only if
+α∆∥xq ∥
+√
+d
+S2(ℓ, λ) − α2 ∆ ≥ cδ .
+Lemma 7 gives S2(ℓ, λ) − α2 ∆ = Θ(τ ) uniformly over ∆. Since ∥xq ∥ = Θ(1) and α∆ = e−∆/τ , there
+are constants c1, c2 > 0 depending only on δ and the implicit constants in ∥xq ∥ = Θ(1) such that every
+retrievable distance satisfies
+e−∆/τ ≥ c1
+√ τ
+d ,
+and every distance satisfying e−∆/τ ≥ c2 √ τ /d is retrievable. Taking logarithms gives matching upper and
+lower bounds of the form
+τ
+( 1
+2 log d τ − log c2
+)
+≤ ∆max ≤ τ
+( 1
+2 log d τ − log c1
+)
+.
+Because τ = o(d), the logarithm diverges, so the additive constants are lower order. Therefore ∆max =
+Θ(τ log(d/τ )).
+Provided that τ ≪ d, Proposition 9 suggests that the distance of the furthest token away from which we can
+retrieve scales like τ log(d/τ ). Thus τ controls the effective context size up to a logarithmic factor. Hence,
+generalization is only possible when we enable decay, but decaying induces a locality on our retrieval. Random
+retrieval is impossible as context length increases, but provided the relevant tokens remain close to the query,
+we may generalize to arbitrarily long contexts.
+B.3 How representative is a static gate?
+Our long-context analysis conditions on a fixed λ, whereas the gates in our full Mamba experiments remain
+trainable. The short-context dynamics give one reason initialization may nevertheless remain informative:
+the update to the gating factor contains (α log α)2 (see equation B.3), which becomes small near both weak
+gating (α ≈ 1) and strong gating (α ≈ 0).
+We also directly measure gate drift in the logical-rules length-generalization experiment of Figure 3d. For
+each initialization, Table 1 reports the median effective length τ = −1/ log α across heads before and after
+200k training steps, together with the corresponding absolute drift in α. The effective lengths span five orders
+of magnitude at initialization. Their ordering is preserved after training, and the changes are modest relative
+to this sweep, although intermediate gates do move somewhat. Thus, initialization remains a useful proxy
+for the post-training gating regime.
+Table1 Gate drift during logical-rules length-generalization training. Medians are taken across Mamba heads
+in the experiment from Figure 3d.
+Initial median τ (tokens) Median τ after 200k steps |∆α|
+2.1 × 104 (weakest) 1.2 × 104 4 × 10−5
+297 315 1 × 10−3
+17 14 0.024
+2.8 3.0 0.083
+1.4 1.4 0.067
+0.8 0.7 0.053
+0.2 (strongest) 0.2 7 × 10−3
+C Weak Tool Retrieval
+In our logical-rules retrieval (Section 4) and tool-calling (Section 5) tasks, we assume that the relevant Horn
+clause or tool definition always appears in the context. In practice, agentic systems use cheap, often noisy
+21
+
+RandomRandom Ordered
+Horn clausesTool use
+Figure 5 Accuracy with a weak tool retriever. We plot the accuracy of Mamba with a variety of gating strength
+together with a Transformer model on the logical rules retrieval task (top) and BFCL tool use benchmark (bottom),
+for both a virtually random tool retriever (β = 0 for Horn clauses, β = 0.05 for tool use) and noisily ordered tool
+retriever (β = 1 for Horn clauses, β = 10) for tool use). The scale of β differs between the two settings since their
+rankings have different scales. We see that Mamba models can generally improve or remain constant in performance
+with larger pool sizes, benefiting from greater recall that compensates for a weaker retriever. However, Transformers
+and Mamba models with low gating generalize less well, with performance falling as pool size increases.
+tool retrievers to populate their context with relevant tools (Robertson and Zaragoza, 2009; Patil et al., 2024;
+Qin et al., 2023). As a result, the correct tool may not always be present.
+In this appendix, we briefly highlight a setting in which we have a tool retriever whose fidelity is parameterized.
+A strong retriever surfaces the correct tool with high probability. A weak retriever surfaces the correct tool
+with low probability, but its weakness may be compensated by increasing the number of retrieved tools. In
+this way, we highlight another dimension in which balancing retrieval with length generalization is important:
+a model that generalizes to longer context lengths may accept a larger tool pool, compensating for a weaker
+retriever. Hence, an SSM with perfect retrieval but poor length generalization may not perform as well as
+an SSM that sacrifices some retrieval in favor of better length generalization.
+C.1 Setup
+To parameterize a retriever with controllable strength, we use the ranking procedure described in Section
+D.3.1, which uses a Plackett-Luce (PL) noise model with a temperature parameter β. When β → ∞,
+the ranking is deterministic, such that the most relevant tool occurs first. When β = 0, ranking is purely
+random. Intermediate β interpolates between these two regimes, such that items with closer ranks experience
+a progressively greater probability of swapping as β decreases. We then take the top k items by rank to form
+our input context. Hence, higher β corresponds to stronger retrievers. We explore the performance of our
+models for varying β on both the logical rules retrieval and tool calling tasks below.
+C.2 Results
+See Figure 5 for results in our weak retrieval setting. In general, we find that a Mamba model with appro-
+priately balanced gating strength generalizes well to larger pool sizes: low gating prevents the model from
+generalizing effectively to large pool sizes (and thus misses the greater recall afforded at large pool sizes),
+while strong gating prevents the model from learning retrieval as effectively. Moderate gating allows the
+model to continue generalizing effectively while also learning strong retrieval, benefiting most in this setting
+when the tool retriever is imperfect.
+22
+
+D Additional Experimental Details
+Below, we record the particular model and task configurations in each experiment.
+D.1 Theoretical validation experiments (Section 2)
+We record additional details for the experiments used to validate our theoretical predictions, whose results
+are plotted in Figure 1. We train the simplified SSM model described in Section 2.2 using stochastic gradient
+descent with learning rate 0.1 and batch size 128; we use SGD here because it most directly matches our
+gradient-flow analysis. Additional panel-specific configurations are
+• Figure 1a (initialization bias): We configured the task with d = 512, P = 32, ℓ = 8, ∆ = 4, and ϵ = 0.1.
+The margins were computed from the model parameters after 25 gradient steps.
+• Figure 1b (escape time): We configured the task with d = 512, P = 32, ℓ = 4, ∆ = 1, ϵ = 0.1, and
+increased the learning rate to 0.3 to ensure escape time T fell within a tractable range.
+• Figure 1c (Accuracy with increasing τ): We configured the task with d = 128, ℓ = 1024, and trained
+for 10 thousand gradient descent steps before measuring accuracy.
+• Figure 1d (Heatmap for varying τ and ∆). We configured the task with d = 128, ℓ = 512, and trained
+for 10 thousand gradient descent steps before measuring accuracy.
+D.2 Multi-token retrieval task (Section 3)
+We give more details on the perturbed key-value experiments here. In all results, both keys and values are
+of length m = 8 tokens, drawn from a vocabulary of 64 tokens. We first generate a static dictionary D of
+key-value pairs, of size |D| = 10000. During training, we fix a maximal number of key-value pairs N, and
+for each example we sample n ∼ Unif({1, . . . , N }), sample (k1, v⋆ 1 ), . . . , (kn, v⋆ n) ∼ D and then perturb each
+token in each static value v⋆ i with probability ϵ, to generate an example with n in-context demonstrations
+(k1, v1), . . . , (kn, vn). During evaluation, we only evaluate on the maximal choice of N for our in-distribution
+experiments. We use ϵ = 0.1 and q = 0.1.
+D.2.1 Model Architecture and Initialization
+Mamba-2. We use Mamba-2 (Dao and Gu, 2024) with 24 layers, dmodel = 768, expansion factor 2, 24 heads
+(head dimension 64), and SSM state dimension dstate = 128. Input and output embeddings are tied.
+In Mamba-2’s default initialization, each head independently draws λ ∼ log(Uniform(1, 16)), giving one scalar
+per head with λ ∈ [0, log 16] ≈ [0, 2.77]. In the codebase, this parameter is referred to as Alog. In the offset
+configuration, we shift all λ values by a constant δ after this default initialization:
+λ ← λ + δ.
+Setting δ = 0 recovers the standard initialization. Negative offsets uniformly reduce the decay, e.g., δ = −10
+shifts the range to approximately [−10, −7.2], and effectively recovers the no-decay regime. This parameter-
+ization allows us to continuously vary the gating strength while retaining the per-head variation from the
+default initialization.
+Transformer. We use GPT-NeoX (Black et al., 2022) with 12 layers, dmodel = 768, 12 attention heads,
+intermediate size 3072, full RoPE (Su et al., 2024), Flash Attention 2, no dropout, and tied embeddings.
+D.2.2 Optimization
+All models are trained with AdamW (Loshchilov and Hutter, 2017) (β = (0.9, 0.95), weight decay 0.1, peak lr
+3 × 10−4) using linear warmup (5% of steps) followed by cosine decay to 10% of peak. Gradients are clipped
+to norm 1.0. Training uses bfloat16 mixed precision on 8 H100 GPUs with a global batch size of 128. We
+train for up to 100k steps with early stopping at 99% sequence accuracy.
+23
+
+D.2.3 Plot descriptions for Figure 2
+All experiments in Figure 2 use five random seeds.
+• (a) In-distribution training curves. For each offset value, we compute the escape time of each
+seed, defined as the first training step at which evaluation sequence accuracy exceeds 0.95. The plotted
+curve corresponds to the run with the median escape time among the five seeds. The default Mamba
+initialization (eoffset = 1) did not escape the memorization solution during our training (100k steps).
+• (b) Escape time vs. initialization. For each offset, escape times of all five seeds are shown as
+individual points. The linear fit is shown with R2 reported in the legend.
+• (c) Length generalization. All models are trained on N =512 KV pairs and evaluated on n ∈
+{512, 768, 1024, 1280, 1536, 1792, 2048}. For each offset and evaluation length, we report the mean final
+sequence accuracy across five seeds, with shaded bands indicating 95% confidence intervals.
+D.3 Logic rules retrieval task (Section 4)
+We provide additional details on the ranking procedure used to order clauses in context, and specific model/-
+task configurations.
+D.3.1 Ranking clauses
+During a tool use interaction, agentic systems rely on tool retriever algorithms to first collect a pool of tools
+relevant to the user query. This procedure is often done by using an efficient ranking algorithm like BM25
+to order the set of all available tools, then select the top k to present to the model (Robertson and Zaragoza,
+2009; Patil et al., 2024; Qin et al., 2023). Tool retrievers are often designed with efficiency in mind, with a
+tradeoff between speed and quality. Hence, the ranking procedure may involve a degree of noise.
+To model this procedure in the context of our synthetic logical rules retrieval task, we consider the following
+process. For a transition from Si to Si+1, we sort the Horn clauses that implement this transition into four
+classes.
+• Class 1. The clause is applicable given the current set of facts and the goal is reachable from the
+resulting state
+• Class 2. The clause is applicable given the current set of facts but the goal is not reachable from the
+resulting state
+• Class 3. The clause is not applicable given the current set of facts but the goal is reachable from the
+resulting state
+• Class 4. The clause is not applicable given the current set of facts and the goal is not reachable from
+the resulting state
+Given these classes, we order clauses probabilistically by class using a Plackett-Luce (PL) ranking model with
+a temperature parameter β. When β = 0, the order is random, and when β → ∞, the order is deterministic
+in class, with class 1 clauses appearing first, followed by lower classes6. We then take the top k clauses in the
+order, and these become the pool of clauses presented in-context to the model. Hence, higher β corresponds
+to a stronger tool retriever that more accurately orders clauses and ensures a relevant clause is likely to
+appear in the context.
+D.3.2 Model details
+Across all experiments, we use a Mamba-2 architecture with 4 layers, 16 heads, and the same head and state
+dimension of 256. We use a Transformer with a Llama-like architecture featuring 4 layers and 8 heads, each
+with dimension 128. All models are trained using the Muon optimizer (Jordan et al., 2024) with peak learning
+rate 1 × 10−3 attained after a linear warm-up for 0.1 proportion of the total training time, followed by cosine
+decay. We use a batch size 128.
+6The position of clauses within a class remains random
+24
+
+We use Muon because it trained both architectures substantially more reliably on this task; despite hyperpa-
+rameter sweeps, AdamW did not train them consistently. Optimizer choice may affect the quantitative timing
+of the memorization-to-retrieval transition, although the qualitative dependence on gating is consistent across
+the SGD, AdamW, and Muon experiments in this paper.
+D.3.3 Task details
+The prompt has the following format:
+name:clause|name:clause| . . . |start_prop,goal_prop<START>
+name is a four character sequence of numerals that are randomly sampled for each clause. clause takes
+the form r_abcd->r_efgh where the letters correspond to alphanumeric symbols. In this way, we represent
+propositions as the character sequence r_ followed by four alphanumeric symbols. start_prop is the start-
+ing/current proposition and goal_prop is the goal proposition. <START> is a special start token appended
+to the end of every prompt. | and , are special separator tokens. The model outputs a sequence of four
+numerals, corresponding to the name of the chosen clause.
+Across all tasks, we restrict Horn clauses to have a single input proposition and a single output proposition.
+The task consists of M = 3 sets of propositions, necessitating two rounds of interaction. There are 128
+propositions in each set, and K = 128 clauses transitioning between sets.
+During training, the pool size is sampled uniformly at random between 1 and some maximum k (inclusive)
+per example. For the in-context retrieval experiments, the maximum pool size is fixed to be k = 32 during
+training. For the length generalization experiments, the maximum pool size is fixed to be k = 8 during
+training.
+D.4 Tool-calling task (Section 5)
+Training and Optimization Both pretraining and SFT use AdamW. For pretraining, we train on 300B tokens,
+with sequence length 4K and global batch size of 256. We use cosine decay, peak learning rate of 0.0003 and
+weight decay of 0.1. The Mamba and Transformer models use the same data and training pipeline.
+Gate scaling Before SFT, we multiply Mamba’s decay rates eλ by the scale s shown in Figure 4. In the log-
+rate parameterization used in Section 2.2, this intervention is exactly λ ← λ + log s; it is therefore analogous
+to the additive offset used in the multi-token retrieval experiments.
+Architecture For the SSM, we use a standard Mamba-2 architecture, with 32 layers and dimension d = 2048,
+totaling 1.5B parameters (including the embedding layer). For the Transformer, we use a Llama-based
+architecture, with 28 layers and dimension d = 2048, totaling 2B parameters (including the embedding
+layer).
+D.5 Compute Resources
+For all experiments in the paper, we run each individual training run on one node with 8xH100 Nvidia GPUs,
+each experiment takes below 10 hours, with a total of around 200 experiments. For pretraining the models,
+we train each model (Transformer and Mamba) on 128xH100, training for less than two days. We estimate
+that we used under 28,288 H100 GPU hours in total for this paper.
+AppleandtheApplelogoaretrademarksofAppleInc.,registeredintheU.S.andothercountriesandregions.
+25

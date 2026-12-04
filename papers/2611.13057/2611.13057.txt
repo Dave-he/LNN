@@ -1,0 +1,1052 @@
+Continuous-Time Set-Transformers for Asynchronous WiFi-IMU Indoor
+Localization
+Mohamed Bachar
+ a , Ilyass Abouelaziz
+ b and Yuehua Ding
+ c
+CESI, CESI LINEACT, UR 7527, France
+{mbachar, iabouelaziz, yding}@cesi.fr
+Keywords:
+Indoor Localization, WiFi, IMU, Sensor Fusion, Transformers.
+Abstract:
+Indoor localization commonly combines WiFi received signal strength indicator (RSSI) fingerprints
+with inertial measurements. However, these sensor streams are sampled asynchronously at different
+rates; therefore, observations rarely align in time and may be missing or stale. Most existing
+methods resample the data onto a shared clock and process each modality using a separate branch.
+We instead present a continuous-time transformer that represents observations as an unordered
+set of timestamped tokens. Each token encodes its measurement, modality, and elapsed time since
+acquisition. A single attention block jointly fuses information across modalities and time, avoiding
+both resampling and modality-specific branches while remaining invariant to token order. During
+training, we randomly mask entire modalities and individual observations, enabling the model
+to operate under missing or outdated inputs. We validate the modality-specific encoders on their
+respective benchmarks and evaluate the fused model on both simulated and real datasets, including
+a cross-session dataset collected on unseen days. The proposed approach improves upon an open
+WiFi fingerprinting baseline under cross-session drift, remains competitive with learned fusion and
+dead-reckoning baselines, and degrades gracefully as observations become missing or stale. These
+results suggest that a single continuous-time transformer provides a practical framework for indoor
+localization from asynchronous sensors.
+1 INTRODUCTION
+Many agents that move through buildings must
+know where they are. A pedestrian following
+turn-by-turn directions on a smartphone, a mo-
+bile robot running warehouse logistics or facility
+inspection, and a tracked asset reporting its loca-
+tion all depend on a position estimate. Outdoors
+that estimate comes from GPS, but satellite sig-
+nals scarcely penetrate walls. Consequently, an
+indoor device must infer its position from the
+sensors it already carries. The inference is er-
+ror prone because no effective global reference is
+available indoors: the measurements are noisy,
+and the environment shifts as people and objects
+move. Accuracy is bounded further by the sens-
+ing hardware and by the site survey that cali-
+a
+ https://orcid.org/0009-0001-6222-3096
+b
+ https://orcid.org/0000-0001-7208-2509
+c
+ https://orcid.org/0000-0003-3100-2204
+brates it. An estimate that holds under one set
+of conditions can degrade sharply once any of
+them changes, so reliable indoor self-localization
+remains an open problem.
+Two sensors are carried by nearly all of these
+devices: a WiFi radio and an inertial measure-
+ment unit (IMU). A WiFi scan gives a sparse ab-
+solute reference to known access points. The IMU
+reports dense relative motion at a significantly
+higher rate. The two streams are complementary,
+yet heterogeneous and sampled asynchronously.
+No common clock aligns their arrivals, and either
+stream may become unavailable or arrive stale
+during operation. Fusing these imperfect, asyn-
+chronous signals into one position estimate is the
+core problem this work targets.
+In this paper, we propose a continuous-time
+transformer (Figure 1) that fuses asynchronous
+WiFi and IMU observations into a single (x, y)
+estimate within one model that remains accurate
+arXiv:2611.13057v1  [cs.LG]  9 Nov 2026
+
+when a sensor is missing or stale. The approach
+is not tied to a particular platform. It needs only
+WiFi scans and inertial windows, the same inputs
+a phone, a robot, or a wearable already produces,
+so it applies to any device that carries these two
+sensors. We validate it on real cross-session data.
+The remainder of this paper is organized as
+follows: Section 2 reviews related work, Sec-
+tion 3 states the problem, Section 4 develops
+the method, Section 5 describes the experimental
+setup, Section 6 reports the results, and Section 7
+concludes.
+2 RELATED WORK AND
+MOTIVATION
+WiFi received signal strength indicator (RSSI)
+fingerprints recover absolute indoor position by
+matching a live scan to a labeled survey (Bahl and
+Padmanabhan, 2000). On UJIIndoorLoc (Torres-
+Sospedra et al., 2014), a 1-NN reference method
+reports a 7.9 m error. Such fingerprinting stays
+single-modality, encodes neither elapsed time nor
+inertial motion, and drifts as environment and
+hardware change, which motivates pairing WiFi
+with a dense motion modality.
+Learned inertial navigation provides dense rel-
+ative estimates. RoNIN (Herath et al., 2020) is
+the standard benchmark, and attention entered
+the field through iMoT (Nguyen et al., 2025),
+which uses accelerometer and gyroscope channels.
+Yet the sampling rate is fixed by the window
+length or token dimension, and inertial tracking
+drifts due to the absence of absolute reference;
+combining WiFi’s absolute reference with inertial
+motion is the remedy.
+The fusion of these two heterogeneous streams
+is well studied, but mostly through a separate
+branch per modality, merged by a classical fil-
+ter or late concatenation. WIO-EKF, evaluated
+across a ten-day session gap (Zhou et al., 2024),
+keeps each sensor in its own EKF branch. Deep
+variants concatenate recurrent streams or substi-
+tute a null vector when WiFi is absent (Wei et al.,
+2021), and where attention appears it sits inside
+a branch rather than as the fusion itself. Two
+limits recur: streams are resampled onto a com-
+mon grid before fusion, and robustness to a miss-
+ing sensor is hand-set or filter-based rather than
+learned. Evaluation also tends to use random or
+cross-user splits, leaving generalization across ses-
+sions lightly tested.
+The ingredients for a different representa-
+Table 1: Methods scored against the three proper-
+ties. P1: continuous-time tokens without resampling
+or an ODE solver. P2: one permutation-invariant set
+transformer for cross-modal and cross-time fusion in
+a single self-attention block. P3: learned robustness
+to missing or stale sensors, validated across sessions.
+✓ holds,  partial, – absent or not applicable.
+Method Domain P1 P2 P3
+iMoT IMU – – –
+AFT-VO camera –  –
+ContiFormer general  – –
+SeFT / STraTS clinical ✓ ✓ –
+WIO-EKF WiFi+IMU – – 
+Deep concat fusion WiFi+IMU – – 
+Ours WiFi+IMU ✓ ✓ ✓
+tion already exist, scattered across domains.
+The Transformer’s positional encoding assumes
+equidistant positions (Vaswani et al., 2017),
+which breaks for multi-rate sensors, whereas
+set models are permutation-invariant over un-
+ordered inputs (Lee et al., 2019). Drop-
+ping an entire modality at training time, the
+precedent for robustness to an absent chan-
+nel, originates with ModDrop (Neverova et al.,
+2016). The learned embedding of real-valued
+time builds on Time2Vec and mTAN (Kazemi
+et al., 2019; Shukla and Marlin, 2021). SeFT
+and STraTS realize a single continuous-time set
+transformer without an ODE solver, but for clini-
+cal data (Horn et al., 2020; Tipirneni and Reddy,
+2022). Two differences set the proposed method
+apart from STraTS, beyond the domain shift. It
+adds an encoder per modality that maps het-
+erogeneous WiFi RSSI scans and inertial win-
+dows into the shared token, where STraTS as-
+sumes scalar clinical observations. It also trains
+with modality and instant dropout for robustness
+across sessions, which STraTS does not address.
+The closest localisation assemblies remain partial:
+AFT-VO fuses asynchronous sources in one trans-
+former but is camera-only and bins time (Kay-
+gusuz et al., 2022), while ContiFormer puts an
+ODE solver inside attention at high cost (Chen
+et al., 2023).
+Three properties separate these assemblies,
+and each holds only a subset. P1 is continuous-
+time tokens that avoid resampling and an ODE
+solver; P2 is one permutation-invariant set trans-
+former doing cross-modal and cross-time fusion in
+a single self-attention block; P3 is learned robust-
+ness to missing or stale sensors, validated across
+sessions. Table 1 scores the methods discussed
+above against the three.
+The proposed method completes the combi-
+
+nation for asynchronous WiFi–IMU localization.
+Each observation carries a learned sinusoidal en-
+coding of its real-valued elapsed ∆t, a lightweight
+alternative to resampling and ODE-in-attention.
+One set transformer performs cross-modal and
+cross-time fusion in a single self-attention block.
+Modality and instant dropout extend the earlier
+whole-modality scheme to the (modality, time)
+token set, giving graceful degradation under miss-
+ing and stale sensors that evaluation across ses-
+sions confirms.
+3 PROBLEM STATEMENT
+The objective of self-localization is for an agent
+to estimate its own position from heterogeneous
+data, asynchronously sampled by different sen-
+sors. For heterogeneous data fusion, every sensor
+reading is represented in a homogeneous form, as
+follows:
+(si, mi, ti, ai)
+where si is the raw sample, with samples drawn
+from different spaces,
+si 2
+(
+Rnap , if mi = wifi,
+RT F , if mi = imu, (1)
+an RSSI vector over nap access points for WiFi,
+and a T -step window of F inertial channels for the
+IMU. mi 2 M with M = fwifi, imug represents its
+modality (sensor type), ti is the acquisition time,
+and ai 2f0, 1g is an availability flag (’1’ stands
+for ’available’).
+A WiFi scan gives an absolute place refer-
+ence but arrives sparsely, whereas an IMU reports
+dense relative motion at a significantly higher
+rate. As the IMU reporting rate may largely ex-
+ceed the WiFi sampling rate, one can hardly have
+samples of both modalities at a given instant. A
+common time grid would discard the fast stream
+or pad the slow one. The input is therefore an
+unordered set of observations, not a synchronized
+sequence.
+Upon a localization query at time instant tq,
+the model groups its N recent observations in a
+set O0, as follows:
+O0 =  (si, mi, ti, ai) 	N i=1. (2)
+The general problem is finding a method f capa-
+ble of mapping the observations O0 to a planar po-
+sition ( ˆx, ˆy), which is mathematically formulated
+as follows:
+min
+f
+( ˆx, ˆy)   (x, y) 2
+s.t. ( ˆx, ˆy) = f
+ 
+O0, tq  , (3)
+where ( ˆx, ˆy) is the prediction and (x, y) the ground
+truth.
+Two conditions make the problem hard. First,
+deployment is across sessions: f is fit on one set
+of recording sessions and applied to others, the
+setting that carries our main claim. Second, the
+input is incomplete, since at a query a modal-
+ity may be missing, with no available sample, or
+stale, with only an old one. The method of Sec-
+tion 4 must absorb both of these.
+4 PROPOSED METHOD
+In this section, a single continuous-time set trans-
+former is proposed to regress from the asyn-
+chronous WiFi and IMU streams to a planar po-
+sition, with neither branch per modality nor re-
+sampling onto a common clock. To this end, the
+problem is reformulated and analyzed in the up-
+coming subsections.
+4.1 Problem Reformulation and
+Functional Decomposition
+In general, the absolute time instant does not in-
+fluence the localization results in a relatively sta-
+ble environment, but the timeliness of the data
+does. For localization query at instant tq, the
+timeliness of observations O0 is measured by the
+signed elapsed time ∆ti = ti  tq, non-positive for a
+past observation. This removes tq from the inputs
+and casts the observations as an unordered set
+O =
+
+(si, mi, ∆ti, ai)
+	N
+i=1, (4)
+holding K recent instants per modality, so N =
+KM slots are addressable and a slot with ai = 0
+contributes no token. One should note that the
+estimate of the position depends on the sample
+values in set O rather than the order of the sam-
+ples, so the map is invariant to any permutation
+π of the set,
+f (πO) = f (O). (5)
+Because the elements of O differ in type, dimen-
+sion and timing, f is decomposed into an encod-
+ing unit g and a set-level fusion unit h, which is
+described as:
+f = h  g,
+g : (si, mi, ∆ti) 7! zi 2 RD,
+h : fzig7! ( ˆx, ˆy).
+(6)
+The encoding and fusion process in (6) can
+be illustrated by Figure 1. Each sensor sample,
+
+WiFi- Net IMU- CNN
+Continuous- Time Encoding
+Δt
+Modality Encoding
+CLS
+Multi- Head
+Self- Attention
+Add & Norm
+Feed 
+Forward
+Add & Norm
+Masked Multi- Head 
+Cross- Attention
+Add & Norm
+Feed 
+Forward
+qτ
+V K Q
+ Encoding
+Fusion
+Figure 1: Overview of the proposed continuous-time transformer: each observation becomes one token, a single
+self-attention block fuses the set, and a learnable position query reads out ( ˆx, ˆy).
+whatever its rate, becomes one token of a shared
+latent space, and a single self-attention block per-
+forms the entire fusion. Figure 1 traces this end
+to end: an encoder for each modality realizes g,
+mapping each observation to one universal token;
+the attention block and a learnable position query
+realize h, which contextualizes the set and reads
+out ( ˆx, ˆy).
+Modality identity is carried by an additive em-
+bedding, rather than by token order; therefore, a
+modality added or removed by inserting or delet-
+ing tokens brings no change to the trunk. Toler-
+ance to missing and stale sensors is then a prop-
+erty of training, without changing the architec-
+ture.
+4.2 Universal Tokenization and
+Encoders for Each Modality
+This section realizes the encoding g of Equa-
+tion (6), mapping each element of the observa-
+tion set O to a common latent space; the fusion h
+that delivers the permutation invariance of Equa-
+tion (5) follows in Section 4.3.
+The encoding g sends every observation to one
+D-dimensional token holding the measurement,
+its modality, and its elapsed time relative to the
+query,
+zi = encmi (si) + emi + ϕ(∆ti). (7)
+The first term is the output of the encoder for
+that modality; the second a learnable modality
+embedding em 2 RD, carrying sensor identity ad-
+ditively so it survives permutation; the third the
+
+continuous-time encoding of ∆ti.
+Continuous-time encoding. The encoding ϕ ad-
+mits sensors of widely different rates into one
+model without resampling. Unlike the discrete
+positional encoding of sequence transformers, ϕ
+is a function of the real-valued ∆t in seconds. It
+evaluates n sinusoids whose angular frequencies
+ω = 2π/τ derive from periods τ spaced geometri-
+cally over [τmin, τmax]. Taking the sine and cosine
+of each gives 2n features, which a learned matrix
+Wϕ 2 RD2n projects to D dimensions,
+ϕ(∆t) = Wϕ
+
+sin(ω ∆t) k cos(ω ∆t)
+
+. (8)
+Under the geometric spacing, observation times
+close together receive similar codes while distant
+times stay separable, across periods from 0.05 s to
+120 s using n = 32 sinusoids. Reading the contin-
+uous ∆t rather than a discrete index places every
+token on one shared time axis regardless of when
+it arrived.
+WiFi-Net. WiFi-Net encodes the modality that
+fixes absolute place. It treats a single RSSI scan
+as a query against a learned set of Na reference
+points, producing a distribution that discrimi-
+nates place rather than a raw radio map. The
+scan s 2 Rnap (Equation (1)) is scored against the
+matrix of reference points A 2 RNanap , and a soft-
+max with learned temperature γ yields a soft as-
+signment w over the reference points,
+w = softmax
+ A s
+γ
+
+2 ∆Na 1, (9)
+a point on the (Na 1)-simplex. The weights w
+aggregate the embeddings of the reference points
+E 2 RNaD into a pooled vector, which a residual
+MLP with layer normalization then refines into
+the token,
+encwiﬁ(s) = t + MLP(t), t =
+Na
+∑
+j=1
+w j E j = w>E.
+(10)
+The reference points are learned, not tied to
+physical access points, so the encoder positions
+them where they best discriminate place. We use
+Na = 64 reference points (Figure 2).
+IMU-CNN. IMU-CNN summarizes dense mo-
+tion over a short temporal window, supplying the
+relative motion that complements WiFi’s abso-
+lute reference. The useful inertial signature is a
+local pattern in time, a brief acceleration or turn
+whose contribution to position should not depend
+on where in the window it falls. The encoder
+reads a fixed window X 2 RT F , the IMU sam-
+ple of Equation (1), with Xt, f the f -th inertial
+channel at step t.
+The encoder is a stack of three 1D-
+convolutional blocks. Each block convolves a
+learned filter bank along the time axis, then ap-
+plies batch normalization, a GELU nonlinearity
+σ and dropout,
+U(ℓ) = σ   BN(W(ℓ)  U(ℓ 1))  , ℓ = 1, 2, 3, (11)
+where  denotes 1D convolution along time, W(ℓ)
+is the learned filter bank of block ℓ, and U(0) = X>.
+Sharing filter weights across time makes each
+block shift-equivariant, so a motion pattern pro-
+duces the same response wherever it falls. The
+three blocks raise the channel count F ! C1 !
+C2 !C3 and compose local responses into deeper
+motion features U  U(3) 2 RC3T 0 .
+Global average pooling over time then col-
+lapses the window, averaging each channel’s re-
+Softmax
+MLP Head
+Refined Token
+Token
+Learned Embeddings
+Attention 
+weights
+Similarity
+Learned 
+Anchors
+RSSI 
+Scans
+Figure 2: WiFi-Net encoder. An RSSI scan is scored
+against Na learned reference points; a softmax over
+the similarities gives attention weights that aggregate
+the learned embeddings of those reference points into
+a token, refined by a residual MLP head.
+
+sponse across all positions,
+¯u = 1 T 0 T 0 ∑ t=1 U:,t 2 RC3 . (12)
+Pooling turns the blocks’ shift-equivariance into
+shift-invariance: any temporal shift of a feature
+leaves ¯u unchanged. A head of a linear layer Wo
+with layer normalization sends this summary to
+the D-dimensional token,
+encimu(X) = LN
+ 
+Wo ¯u  . (13)
+The window holds T = 32 steps of F = 9 iner-
+tial features (triaxial acceleration, triaxial an-
+gular rate, and roll, pitch, yaw), with channels
+(C1,C2,C3) = (32, 64, 128); the learned filters cap-
+ture dead reckoning over short intervals (Fig-
+ure 3). Both encoders emit the same D = 128 to-
+ken width, so each enters the fusion block without
+wiring specific to its modality. IMU-CNN holds
+about 0.05 M parameters.
+4.3 Set-Transformer Fusion and
+Position Readout
+This section realizes the fusion h of Equation (6).
+The tokens of Equation (7), one per available ob-
+servation, form the set the fusion block aggre-
+gates. Self-attention is permutation equivariant
+by construction. This is exactly the aggregation
+that the token encoding of Section 4.2 is built
+for. Once the set spans both modalities and K
+instants, the one operation performs cross-modal
+and cross-time fusion at once: a WiFi token at-
+tends to an IMU token from a different instant
+exactly as to one from its own. The block stacks
+L pre-norm transformer encoder layers with H at-
+tention heads, a feed-forward width of 4D and
+a GELU nonlinearity. Each layer applies multi-
+head self-attention (MHSA) and a position-wise
+feed-forward network (FFN) with residual con-
+nections,
+ˆZ = Z + MHSA   LN(Z), B  ,
+Z0 = ˆZ + FFN   LN( ˆZ)  , (14)
+for a token stack Z and an additive padding bias
+B. Multi-head self-attention runs H scaled-dot-
+product heads in parallel,
+headh = softmax
+ 
+QhK> hpdh + B ! Vh, dh = D H , (15)
+and concatenates them through an output pro-
+jection. The padding bias B assigns  ∞ to every
+token that is absent (ai = 0) or dropped, so it
+receives no attention mass. The set size N then
+enters only through which tokens are live, which
+is how the missing and stale conditions of Sec-
+tion 3 act on the model. A learnable classification
+(CLS) token is prepended and never masked, so
+every attention row keeps at least one live key.
+The readout maps the contextualized set to a
+position through a single learnable position query
+q (Figure 1). The query cross-attends to the con-
+textualized set, with the CLS token retained in its
+key set, and a two-layer MLP maps the attended
+vector to the predicted position ˆp = ( ˆx, ˆy),
+ˆp = MLP
+
+CrossAttn
+ 
+q + ϕ(τ), [c k Z0], B  , (16)
+where Z0 is the contextualized token set, c the
+contextualized CLS token, q the learnable query,
+and ϕ(τ) the continuous-time encoding of Equa-
+tion (8) evaluated at the query offset τ, so po-
+Conv Block 2
+Conv Block 3
+Conv Block 1
+MLP Head
+Token
+Pooled vector
+Feature map 3
+Feature map 2
+Feature map 1
+IMU 
+Window
+Figure 3: IMU-CNN encoder. A T  F inertial win-
+dow passes through three convolutional blocks; global
+average pooling collapses the final feature map over
+time into a pooled vector that an MLP head maps to
+the token.
+
+sition can be read at a chosen time. Collapsing
+the permutation-equivariant set to a single out-
+put makes the full map f permutation-invariant,
+as Equation (5) requires.
+Equation (3) poses the objective as squared
+error. Training minimizes a Huber surrogate Hδ,
+quadratic for small residuals and linear beyond a
+threshold δ, which limits the pull of outlier posi-
+tions,
+L = 1 Ns Ns ∑ i=1 Hδ   ˆpi   pi  ,
+Hδ(r) =
+( 1
+2 krk2, krk δ,
+δ
+ 
+krk  1 2 δ  , otherwise,
+(17)
+with pi the ground truth position. The optimizer
+and the threshold δ are given in Section 5, along
+with the modality and instant dropout that con-
+fer robustness to missing and stale sensors. Al-
+gorithm 1 assembles the encoding g, the fusion h
+and the loss into one pass.
+Input: observation set
+O = f(si, mi, ∆ti, ai)g; query offset τ;
+ground truth p (training only)
+Output: prediction ˆp = ( ˆx, ˆy); training
+loss L
+for i : ai = 1 do
+zi  encmi (si) + emi + ϕ(∆ti)
+// encoding g, Eq. (7)
+end
+Z  [ ccls kfzi : ai = 1g ] // CLS never
+masked
+for ℓ  1 to L do
+Z  Layerℓ(Z, B) // fusion h,
+Eq. (14), (15)
+end
+ˆp  MLP   CrossAttn(q + ϕ(τ), Z, B) 
+// readout of h, Eq. (16)
+L  Hδ( ˆp   p) // training, Eq. (17)
+return ˆp
+Algorithm 1: Forward pass and training loss. The
+encoding g builds the token set; the fusion h
+contextualizes it and reads out the position, so
+ˆp = h(g(O)) = f (O).
+The fusion trunk uses L = 6 pre-norm layers
+with H = 4 heads. The complete model holds
+about 1.5 M parameters, roughly 0.05 M per en-
+coder.
+5 EXPERIMENTAL SETUP
+5.1 Datasets
+The evaluation uses five datasets, one simulated
+and four real, each in a distinct role; Table 2 lists
+their settings and splits.
+The Webots TIAGO++ simulation supplies
+co-recorded WiFi and IMU trajectories. Its WiFi
+field is synthesized rather than measured, so the
+accuracy below one meter it permits is opti-
+mistic relative to a real deployment. MSILN
+site1/B1 (Microsoft Research, 2021) is the real
+cross-session test: its training, validation and test
+paths are recorded on separate days, so the test
+fingerprints belong to sessions the model never
+observed. IMUWiFine floor 4 (Nurpeiissov et al.,
+2022) holds out paths within a single session,
+testing within-session behavior on real WiFi–
+IMU data. UJIIndoorLoc (Torres-Sospedra et al.,
+2014) is a WiFi fingerprinting benchmark of un-
+ordered scans, testing the WiFi encoder in iso-
+lation. RoNIN canonical (Herath et al., 2020)
+holds out test sequences from subjects absent
+from training, testing the IMU encoder in isola-
+tion.
+5.2 Reference Methods
+One reference method is reported per claim, and
+each table column names it.
+• wlan_localization (Naribole, 2016): k-
+nearest-neighbor (k-NN) RSSI fingerprinting
+(k = 3, distance-weighted); the WiFi reference
+for both the encoder-only and the end-to-end
+fusion comparison.
+• ResNet1D (Herath et al., 2020): a 4.6 M-
+parameter learned regressor over inertial win-
+dows; the IMU reference for the encoder-only
+inertial comparison.
+• PDR-from-start: IMU-only pedestrian dead
+reckoning with step detection, anchored at the
+first ground-truth waypoint; the classical in-
+ertial reference for the fusion comparison.
+• IMUWiFine (Nurpeiissov et al., 2022): a four-
+layer LSTM that fuses WiFi and IMU; the
+learned-fusion reference for the comparison
+across sessions.
+5.3 Metrics
+Two metrics are reported, both in meters. Let
+ˆpi 2 R2 be the predicted planar position at sample
+
+Table 2: The five datasets. The Unit column names what each split count counts, as the datasets are not
+structured alike; #APs is the number of WiFi access points where the benchmark fixes it. MSILN is a Microsoft
+Indoor Localisation collection; Webots is a TIAGO++ simulation.
+Dataset Modalities Setting #APs Unit Train Val Test
+Webots sim WiFi, IMU Simulation (lab) 117 paths 11 3 3
+MSILN site1/B1 WiFi, IMU Real (cross-session) 1419 paths 94 34 5
+IMUWiFine fl.4 WiFi, IMU Real (held-out paths) 343 paths 40 20 20
+UJIIndoorLoc WiFi Real (isolation) 520 scans 19937 1111 n/a
+RoNIN canonical IMU Real (isolation) n/a sequences 73 n/a 32
+i, pi 2 R2 the ground truth, and Ns the number of
+samples. Mean absolute error (MAE) is the mean
+Euclidean position error,
+MAE = 1 Ns Ns ∑ i=1 k ˆpi   pik2, (18)
+and absolute trajectory error (ATE) is the root-
+mean-square Euclidean position error, reported
+without alignment as the raw ATE,
+ATE =
+vuut 1
+Ns
+Ns
+∑
+i=1
+k ˆpi   pik2 2. (19)
+Umeyama-aligned ATE (Umeyama, 1991), which
+removes a rigid-body offset by similarity align-
+ment before measuring error, appears only in the
+limitations discussion as contextual framing for
+the inertial encoder.
+5.4 Implementation and Training
+The set transformer of Section 4 is trained for 40
+epochs (AdamW, learning rate 1.3  10 3, weight
+decay 10 4; OneCycleLR; Huber loss with δ = 0.5;
+gradient clipping at 1.0; batch size 128; K = 4),
+with a fixed seed of 42, in PyTorch on a single
+NVIDIA Quadro P4000.
+6 EXPERIMENTAL RESULTS
+6.1 Encoder Evaluation by Modality
+Each encoder is first measured against its field’s
+standard benchmark, so any later fusion result
+rests on encoders already tested in isolation. Ta-
+ble 3 collects both comparisons.
+On UJIIndoorLoc, WiFi-Net reaches an MAE
+of 8.69 m on the validation scans, against 15.17 m
+for wlan_localization1, a reduction of 42.7%. The
+benchmark fixes 520 access points and carries no
+1The 7.9 m error in Section 2 is the original 1-
+Table 3: Encoder evaluation by modality, each en-
+coder scored on its field’s standard benchmark (MAE
+on UJIIndoorLoc, raw ATE on RoNIN canonical); the
+reference is wlan_localization for UJIIndoorLoc and
+ResNet1D for RoNIN canonical. Bold marks the low-
+est error in each row.
+Benchmark Metric Reference Ours Rel. ∆
+UJIIndoorLoc (val) MAE 15.17 8.69  42.7%
+RoNIN canonical raw ATE 5.14 9.72 +89.2%
+trajectory structure, so the comparison isolates
+the mapping from fingerprint to position with no
+temporal context.
+The inertial comparison is more demanding.
+On RoNIN canonical, IMU-CNN attains a raw
+ATE of 9.72 m on the 32 sequences held out
+from training, against 5.14 m for ResNet1D, trail-
+ing by 89.2%. The encoders differ sharply in
+size: IMU-CNN holds about 0.05 M parameters
+against ResNet1D’s 4.6 M, a factor of roughly
+95. IMU-CNN is competitive within its own do-
+main but pays a cross-subject generalization cost,
+which it incurs on a significantly smaller budget.
+The drift is visible on one such sequence in Fig-
+ure 4.
+The aggregate figure hides a more even pic-
+ture sequence by sequence. Figure 5 ranks IMU-
+CNN’s five best sequences by raw ATE against
+the ResNet1D mean of 5.14 m: four fall below
+that mean. The 89.2% gap thus comes from a
+few harder sequences, not a uniform shortfall.
+6.2 End-to-End Fusion
+With both encoders validated, the set trans-
+former fuses them, evaluated first in the con-
+trolled simulation, then on the real collection
+across sessions that carries the headline claim.
+Table 4 collects the fusion results against the
+three named reference methods.
+NN result on UJIIndoorLoc; wlan_localization is an
+open-source k-nearest-neighbor implementation (k =
+3, distance-weighted) evaluated here on the validation
+split.
+
+−10 −5 0 5 10 15 20
+x (m)
+−5
+0
+5
+10
+15
+20
+25
+30
+35y (m)
+GT
+ResNet1D
+Ours
+Figure 4: RoNIN canonical held-out sequence:
+ground truth, ResNet1D, and IMU-CNN (ours). The
+lighter inertial encoder follows the route but accumu-
+lates more drift than ResNet1D.
+a051_3 a029_1 a024_1 a058_2 a042_2
+0
+1
+2
+3
+4
+5raw ATE (m)
+2.6
+3.4
+4.3
+4.8
+5.2
+ResNet1D mean (5.14 m)
+Figure 5: IMU-CNN’s five best RoNIN canonical se-
+quences by raw ATE, against the dashed ResNet1D
+mean of 5.14 m. Four of the five fall below that mean,
+so the encoder is competitive per sequence despite
+trailing on the aggregate.
+In the Webots simulation the WiFi field is
+clean by construction. There the model fusing
+the two modalities at K = 4 reaches 0.61 m MAE
+on test (Figure 7). This figure, below one meter,
+is a controlled reference point, not a deployment
+claim: with a synthesized WiFi field it is not di-
+rectly comparable to the real numbers below.
+MSILN site1/B1 supplies the real evaluation
+across sessions. On the test session, held out for
+evaluation, the set transformer reaches 10.90 m
+MAE, against 28.31 m for wlan_localization,
+12.49 m for PDR-from-start and 52.69 m for
+IMUWiFine. On the validation session the
+margin is narrow: 16.67 m against 16.88 m
+for PDR-from-start, with wlan_localization at
+21.26 m and IMUWiFine at 65.15 m. Where
+wlan_localization nearly doubles its error from
+validation to test, the fusion error falls. Fus-
+ing the dense inertial stream against the sparse
+absolute reference maintains position across the
+session boundary. IMUWiFine, itself a learned
+WiFi–IMU fusion, remains above 52 m on both
+splits (Figure 6a), an informative negative re-
+sult for learned fusion under fingerprint drift.
+Beating wlan_localization, a distance-weighted
+WiFi k-NN with no motion model, is expected of
+any method that tracks motion, so the  61.5%
+figure is a sanity check; the comparisons that
+carry weight are against PDR-from-start and the
+IMUWiFine LSTM. The full distribution of test
+error per sample is in Figure 6b, and error for each
+path against PDR-from-start on the two paths
+where the proposed method is ahead in Figure 6c.
+6.3 Generalization to a Further Dataset
+IMUWiFine floor 4 (Nurpeiissov et al., 2022) pro-
+vides the complementary test: a split that holds
+out paths within the same distribution, on the
+LSTM’s own dataset, where the proposed method
+gains nothing from session drift. It reaches a test
+MAE of 6.37 m on this split, against a validation
+MAE of 2.31 m.
+On four paths where the proposed method is
+best or competitive (Figure 8), the LSTM tracks
+its home ground to roughly one meter, and the
+proposed method takes two of them (path 69 at
+0.93 m and path 64 at 0.73 m) while trailing nar-
+rowly on the others. Both learned methods im-
+prove over wlan_localization by roughly two to
+three times on every path. The LSTM is there-
+fore strong within its own distribution but not
+across sessions, whereas the proposed method is
+competitive within distribution and holds up on
+the MSILN test across sessions.
+6.4 Robustness and Ablations
+The remaining experiments run on the Webots
+simulation, where every signal is controlled and
+individual sensors can be suppressed or aged on
+demand, realizing the missing (ai = 0) and stale
+(large j∆tij) conditions defined in Section 3.
+
+0 5 10 15 20 25 30 35 40
+epoch
+50
+100
+150
+200val MAE (m)
+Ours
+IMUWiFine
+(a) Validation MAE over training. The proposed
+model converges toward roughly 16 m, while the
+IMUWiFine LSTM plateaus near 65 m.
+0 20 40 60 80 100 120 140
+per-sample error (m)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0cumulative fraction
+wlanloc
+IMUWiFine
+Ours
+(b) Error distribution per sample on the test ses-
+sion. The proposed method reaches 90% of samples
+within roughly 15 m.
+path 131 path 132
+0
+2
+4
+6
+8
+10
+12
+14
+16test MAE (m)
+16.7
+10.710.7
+7.6
+PDR-start
+Ours
+(c) Test MAE for each of the two paths where the
+proposed method is ahead of PDR-from-start.
+Figure 6: MSILN site1/B1 fusion across sessions. (a) training convergence against the IMUWiFine LSTM, (b)
+test error distribution per sample against wlan_localization and IMUWiFine, and (c) MAE per path against
+PDR-from-start on the paths where the proposed method is ahead.
+−10 −8 −6 −4 −2 0 2
+x (m)
+−18
+−16
+−14
+−12
+−10
+−8
+y (m)
+GT
+Ours
+Figure 7: Webots simulation test paths: predicted
+positions (ours) against ground truth. The controlled
+lab admits tracking below one meter when the WiFi
+field is clean.
+Modality dropout. Suppressing a modality at
+test time exposes what each stream contributes.
+With WiFi only the test MAE is 0.86 m; with
+IMU only it is 3.50 m; with both it is 0.61 m.
+The WiFi token provides the absolute reference,
+so dropping IMU costs little, while IMU alone
+path 69 path 64 path 68 path 71
+0
+1
+2
+3
+4
+5test MAE (m)
+2.7
+2.3
+3.5
+4.8
+1.6
+1.1 1.1 1.10.9
+0.7
+1.4 1.4
+wlanloc IMUWiFine_base Ours
+Figure 8: IMUWiFine floor 4: test MAE (m) for each
+of four paths where the proposed method is best or
+competitive.
+
+Table 4: End-to-end fusion: position MAE (m). The simulation has no public reference fusing two modalities;
+the MSILN comparison runs across sessions against three named reference methods. Bold marks the lowest error
+in each row.
+Dataset (split) wlan_localization PDR-from-start IMUWiFine Ours
+Webots sim (test) n/a n/a n/a 0.61
+MSILN site1/B1 (val) 21.26 16.88 65.15 16.67
+MSILN site1/B1 (test) 28.31 12.49 52.69 10.90
+drifts without it.
+Staleness. Aging the WiFi token while the
+IMU stream stays fresh exposes the cost of de-
+layed measurements. The test MAE climbs grad-
+ually, 0.61 ! 1.13 ! 1.48 ! 1.84 ! 2.05 m, reach-
+ing the level of IMU alone at 3.50 m only once the
+reference is fully stale: a slope rather than a cliff
+across moderate delays.
+Latency. On the Quadro P4000 the model
+runs at 4.77 ms per sample at batch size 1 and
+0.146 ms at batch size 32, fast enough for real-
+time use.
+6.5 Limitations
+Two limitations qualify the results. First,
+the +89.2% inertial gap on RoNIN canonical
+persists under Umeyama alignment (Umeyama,
+1991), narrowing only to +48.2% (7.62 m versus
+ResNet1D’s 5.14 m). Second, the MSILN test
+split is dominated by one WiFi dense path of 786
+samples, roughly 28% of the test mass, so the test
+figure is best read alongside the validation figure
+rather than in isolation.
+7 CONCLUSION
+We presented in this paper a continuous-time Set-
+Transformer for asynchronous WiFi-IMU indoor
+localization. Each observation is represented as a
+token with a learned encoding of its elapsed time,
+and a single permutation-invariant self-attention
+block fuses the resulting set. Modality and in-
+stant dropout make robustness to missing and
+stale observations a property of the training pro-
+cedure rather than the architecture itself. On
+standard single-modality benchmarks, the WiFi
+encoder outperforms an open-source fingerprint-
+ing baseline, while the lightweight inertial encoder
+remains competitive with a significantly larger
+reference model despite using fewer parameters.
+The fused model also outperforms an open WiFi
+reference method under real cross-session drift,
+the setting most representative of practical de-
+ployment, while degrading gracefully in the pres-
+ence of missing or stale inputs.
+The approach has several limitations. The
+simulated WiFi environment is synthetic, mak-
+ing its sub-meter accuracy optimistic. The in-
+ertial encoder still underperforms a significantly
+larger reference model on cross-subject trajecto-
+ries, and the cross-session margin is influenced, in
+part, by the composition of the test split. Future
+work will focus on integrating additional sensing
+modalities to improve robustness, as well as incor-
+porating physical constraints into both the fusion
+mechanism and the training process.
+ACKNOWLEDGEMENTS
+This work is funded in part by Région Grand Est
+(RGE), France.
+REFERENCES
+Bahl, P. and Padmanabhan, V. N. (2000). RADAR:
+An in-building RF-based user location and
+tracking system. In Proceedings IEEE INFO-
+COM 2000. Conference on Computer Communi-
+cations. Nineteenth Annual Joint Conference of
+the IEEE Computer and Communications Soci-
+eties, volume 2, pages 775–784.
+Chen, Y., Ren, K., Wang, Y., Fang, Y., Sun, W., and
+Li, D. (2023). ContiFormer: Continuous-time
+Transformer for irregular time series modeling.
+In Advances in Neural Information Processing
+Systems (NeurIPS).
+Herath, S., Yan, H., and Furukawa, Y. (2020).
+RoNIN: Robust neural inertial navigation in
+the wild: Benchmark, evaluations, and new
+methods. In IEEE International Conference on
+Robotics and Automation (ICRA), pages 3146–
+3152. IEEE.
+Horn, M., Moor, M., Bock, C., Rieck, B., and Borg-
+wardt, K. (2020). Set functions for time series.
+In Proceedings of the 37th International Confer-
+ence on Machine Learning (ICML). PMLR.
+Kaygusuz, N., Mendez, O., and Bowden, R. (2022).
+AFT-VO: Asynchronous fusion transformers for
+multi-view visual odometry estimation. In
+
+IEEE/RSJ International Conference on Intelli-
+gent Robots and Systems (IROS), pages 2402–
+2408. IEEE.
+Kazemi, S. M., Goel, R., Eghbali, S., Ramanan,
+J., Sahota, J., Thakur, S., Wu, S., Smyth,
+C., Poupart, P., and Brubaker, M. (2019).
+Time2Vec: Learning a vector representation of
+time. arXiv:1907.05321.
+Lee, J., Lee, Y., Kim, J., Kosiorek, A., Choi, S., and
+Teh, Y. W. (2019). Set Transformer: A frame-
+work for attention-based permutation-invariant
+neural networks. In Proceedings of the 36th
+International Conference on Machine Learning
+(ICML). PMLR.
+Microsoft Research (2021). Indoor location & naviga-
+tion. Kaggle competition. https://www.kaggle.
+com/competitions/indoor-location-navigation.
+Naribole, S. (2016). wlan_localization: WiFi RSSI
+fingerprinting for indoor localization. GitHub:
+github.com/sharan-naribole/wlan_localization.
+Open-source implementation, WiFi baseline of
+record.
+Neverova, N., Wolf, C., Taylor, G., and Nebout, F.
+(2016). ModDrop: Adaptive multi-modal ges-
+ture recognition. IEEE Transactions on Pattern
+Analysis and Machine Intelligence, 38.
+Nguyen, S. M., Le, D. V., and Havinga, P. J. M.
+(2025). iMoT: Inertial motion Transformer for
+inertial navigation. In Proceedings of the AAAI
+Conference on Artificial Intelligence, volume 39,
+pages 6209–6217.
+Nurpeiissov, M., Kuzdeuov, A., Assylkhanov, A.,
+Khassanov, Y., and Varol, A. (2022). End-to-
+end sequential indoor localization using smart-
+phone inertial sensors and WiFi. TechRxiv
+preprint. Introduces the IMUWiFine dataset;
+learned WiFi+IMU fusion baseline.
+Shukla, S. N. and Marlin, B. M. (2021). Multi-time
+attention networks for irregularly sampled time
+series. In International Conference on Learning
+Representations (ICLR).
+Tipirneni, S. and Reddy, C. K. (2022). Self-
+supervised Transformer for sparse and irregu-
+larly sampled multivariate clinical time-series.
+ACM Transactions on Knowledge Discovery
+from Data, 16(6):105:1–105:17.
+Torres-Sospedra, J., Montoliu, R., Martínez-Usó, A.,
+Avariento, J., Arnau, T., Benedito-Bordonau,
+M., and Huerta, J. (2014). UJIIndoorLoc:
+A new multi-building and multi-floor database
+for WLAN fingerprint-based indoor localization
+problems. In 2014 International Conference
+on Indoor Positioning and Indoor Navigation
+(IPIN).
+Umeyama, S. (1991). Least-squares estimation of
+transformation parameters between two point
+patterns. IEEE Transactions on Pattern Analy-
+sis and Machine Intelligence, 13(4):376–380.
+Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J.,
+Jones, L., Gomez, A. N., Kaiser, Ł., and Polo-
+sukhin, I. (2017). Attention is all you need. In
+Advances in Neural Information Processing Sys-
+tems (NeurIPS), volume 30. Curran Associates,
+Inc.
+Wei, X., Wei, Z., and Radu, V. (2021). Sensor-
+fusion for smartphone location tracking using
+hybrid multimodal deep neural networks. Sen-
+sors, 21(22):7488.
+Zhou, P., Wang, H., Gravina, R., and Sun, F. (2024).
+WIO-EKF: Extended Kalman filtering-based
+Wi-Fi and inertial odometry fusion method for
+indoor localization. IEEE Internet of Things
+Journal, 11(13):23592–23603.
