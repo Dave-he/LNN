@@ -1,0 +1,1721 @@
+On the Convergence and Size Transferability of
+Continuous-depth Graph Neural Networks
+Mingsong Yan∗, Charles Kulick†, and Sui Tang‡
+Abstract
+Continuous-depth graph neural networks, also known as Graph Neural Differential Equa-
+tions (GNDEs), combine the structural inductive bias of Graph Neural Networks (GNNs)
+with the continuous-depth architecture of Neural ODEs, offering a scalable and principled
+framework for modeling dynamics on graphs. In this paper, we present a rigorous conver-
+gence analysis of GNDEs with time-varying parameters in the infinite-node limit, providing
+theoretical insights into their size transferability. To this end, we introduce Graphon Neural
+Differential Equations (Graphon-NDEs) as the infinite-node limit of GNDEs and establish
+theirwell-posedness. Leveragingtoolsfromgraphontheoryanddynamicalsystems, weprove
+the trajectory-wise convergence of GNDE solutions to Graphon-NDE solutions. Moreover,
+we derive explicit convergence rates under two deterministic graph sampling regimes: (1)
+weighted graphs sampled from smooth graphons, and (2) unweighted graphs sampled from
+{0, 1}-valued (discontinuous) graphons. We further establish size transferability bounds,
+providing theoretical justification for the practical strategy of transferring GNDE models
+trained on moderate-sized graphs to larger, structurally similar graphs without retraining.
+Numerical experiments using synthetic and real data support our theoretical findings.
+1 Introduction
+Graph Neural Networks (GNNs) (Scarselli et al., 2008) have achieved remarkable success in
+addressing graph-based machine learning tasks. A practical attraction is their potential for size
+transferability: a model trained on smaller graphs can often be deployed on larger, structurally
+similar graphs while maintaining competitive performance (Ruiz et al., 2020; Levie et al., 2021),
+thanks to local message passing and shared weights. This property is especially valuable as it
+helps avoid the substantial computational cost of retraining on large-scale graphs.
+Size transferability does not arise unconditionally (Jegelka, 2022; Cai and Wang, 2022). Re-
+centtheoreticaladvancesjustifysizetransferabilitythroughconvergenceanalyseswithconditions
+on graph sequences, message-passing operators, and activation functions. For example, graph
+sequences are assumed to be drawn from a shared generative model (i.e., graphons), which is
+common in complex network theory for modeling structurally similar graphs (Lovász, 2012).
+Under appropriate assumptions, as graph size increases, the outputs of GNNs converge to a
+well-defined continuous limit, and specific convergence rates can be established. Notably, the
+convergence rates allow us to explicitly quantify the size transferability error between struc-
+turally similar graphs of varying sizes. Such results have recently been formalized for popular
+GNN architectures, including spectral, message-passing, invariant, and higher-order GNN net-
+works (Ruiz et al., 2020; Keriven et al., 2020; Kenlay et al., 2021a; Levie et al., 2021; Cai and
+∗Department of Mathematics, University of California, Santa Barbara, CA. (mingsongyan@ucsb.edu)
+†Department of Mathematics, University of California, Santa Barbara, CA. (charleskulick@ucsb.edu)
+‡Department of Mathematics, University of California, Santa Barbara, CA. (suitang@ucsb.edu)
+1
+arXiv:2510.03923v2  [cs.LG]  18 Apr 2026
+Wang, 2022; Maskey et al., 2023; Cordonnier et al., 2023; Le and Jegelka, 2024; Herbst and
+Jegelka, 2025).
+Although the existing literatures primarily focus on discrete-layer GNN architectures, mo-
+tivated by the growing interest in AI-for-Science applications, continuous-depth GNN models,
+often referred to as Graph Neural Differential Equations (GNDEs), have recently gained atten-
+tion (Poli et al., 2019; Liu et al., 2025). GNDEs model node features as solutions of an ordinary
+differential equation (ODE) parameterized by a GNN, which combine the expressivity of Neu-
+ral ODEs (Chen et al., 2018) with the structural inductive biases inherent in GNNs. Distinct
+from discrete-layer architectures, GNDEs naturally incorporate time-varying parameters, allow-
+ing the model to capture evolving node interactions and dynamic message-passing patterns over
+continuous time. Empirically, GNDEs have demonstrated strong performance, often matching
+or outperforming standard finite-depth GNNs without residual connections, across a range of
+static and dynamic graph tasks, including node classification and link prediction (Poli et al.,
+2019; Chamberlain et al., 2021; Rusch et al., 2022; Lin et al., 2024), as well as practical applica-
+tions such as epidemic forecasting (Luo et al., 2023; Huang et al., 2024), traffic prediction (Poli
+et al., 2019; Choi et al., 2022; Wen et al., 2024), physical simulations (Han et al., 2022; Huang
+et al., 2023), and recommendation systems (Xu et al., 2023).
+Despite their promise, GNDEs suffer from a crucial limitation of scalability. This limitation
+arises because solving ODEs on large-scale graphs is computationally prohibitive (Finzi et al.,
+2023; Liu et al., 2025). To address this issue, we pursue a potential remedy via size transferability,
+which motivates the following question:
+Question (Size Transferability of GNDEs). Do GNDEs exhibit size transferability? More specifi-
+cally, if a GNN architecture with known size transferability is used to parameterize a Neural ODE,
+does the resulting continuous-depth model (i.e., GNDE) inherit this transferability property?
+Building on prior work in GNNs, we study the size transferability of GNDEs by analyz-
+ing the convergence of their solutions as the input graphs grow and converge to a limiting
+graphon. Notably, GNDEs necessitate a stronger notion of convergence than GNNs in terms
+of the infinite-node limit. For standard GNNs, the discrete-layer architecture generates only
+finitely many hidden states (i.e., layer-wise outputs) during forward propagation. In contrast,
+the continuous-depth structure of GNDEs evolves node features through infinitely many interme-
+diate states, forming a trajectory over a continuous time horizon. Existing convergence results
+for GNNs (Ruiz et al., 2020; Maskey et al., 2023) indicate that each hidden state would converge
+to a limiting function as the graph size grows. For GNDEs, an analogous property is expected:
+the entire feature trajectory should uniformly converge as the number of nodes tends to infin-
+ity (cf. Figure 1). This trajectory-wise convergence is crucial for both forward and backward
+propagation.
+• During forward propagation, trajectory-wise convergence ensures that the continuous-time
+evolution of node features remains stable and consistent with increasing graph size. This
+is important for time-sensitive tasks such as forecasting and control, where intermediate
+states directly inform predictions and decisions.
+• During backward propagation, trajectory-wise convergence provides a necessary prereq-
+uisite (though not by itself sufficient) for controlling the accumulation of approximation
+errors along the continuous-time trajectory, which underlies gradient-level stability consid-
+erations in continuous-depth models.
+Although trajectory-wise convergence for GNDEs is preferable, it cannot be obtained by simply
+discretizing the dynamics (e.g., Euler’s method) into a deep GNN with residual connections and
+2
+invoking existing GNN results. This limitation arises for two main reasons. (i) It is challenging
+to select a uniform step size that remains suitable as the graph size increases, which prevents
+the discrete solution from accurately approximating the continuous-time graphon limit. (ii)
+Evaluating the solution only at discrete time points overlooks the accumulation of error between
+those points and provides no guarantees on the temporal regularity of the solution. In light of
+the above issues, we perform the analysis directly in continuous time to obtain simultaneous,
+uniform-in-time control of the entire trajectory as the graph size increases. This enables the use
+of techniques from dynamical systems, including stability estimates derived from Grönwall-type
+inequalities, which are more naturally obtained in the continuous-time setting than through
+purely discrete-time analyses.
+Graphon
+Limits
+Limits
+GNDEGNDEGNDEGraphon-NDE
+Graph
+ODE solution
+ 8 nodes 16 nodes 32 nodes
+Figure 1: Convergence of GNDE solutions (bottom) on graphon-sampled graphs (top) via in-
+duced graphon representations. Discrete GNDE solutions are visualized using piecewise-constant
+embeddings. The bottom row shows the values of a scalar node feature at a fixed time, plotted
+against nodes ordered according to their latent graphon positions (or the continuum coordinate
+u ∈ [0, 1] in the graphon limit). Convergence to the smooth Graphon-NDE solution is observed
+as the graph size increases.
+Overview of the results Analytically, we draw inspiration from the rich literature on de-
+riving graphon limits for nonlocal diffusion equations (Medvedev, 2014; Ayi and Duteil, 2021;
+Paul and Trélat, 2022; Kaliuzhnyi-Verbovetskyi and Medvedev, 2022). In particular, we adapt
+the stability-based graph-limit framework established by the seminal work of Medvedev (2014),
+originally developed for nonlinear heat equations, to the context of continuous-depth GNDEs
+parameterized by spectral Graph Convolutional Networks (GCNs). Our theoretical results are
+summarized as follows:
+• Infinite-node limits (Graphon-NDEs). We introduce an infinite-node limit of GN-
+DEs, termed Graphon Neural Differential Equations (Graphon-NDEs), which are a class
+of nonlocal integro-differential equations defined on graphon spaces. We establish the well-
+posedness by identifying a set of explicit and architecture-driven regularity conditions on
+the activation functions and learnable filters. These assumptions effectively translate the
+kernel regularity requirements of the classical nonlocal diffusion framework (Medvedev,
+2014) into concrete, verifiable constraints on the neural architecture.
+• Trajectory-wise convergence. We prove that solution trajectories of GNDEs (a se-
+quence of ODEs) uniformly converge to the solution trajectory of a Graphon-NDE (a
+3
+PDE) whenever the underlying graph sequences and initial features converge, as illus-
+trated in Figure 1. Crucially, our analysis accommodates time-varying filter parameters,
+a capability that enhances the expressivity of GNDEs over discrete GNNs. We establish
+that, even with this added complexity (i.e., nonautonomous dynamics), the entire inference
+trajectory remains stable and consistent as the graph size grows.
+• Convergence rates. We derive explicit convergence rates for both weighted and un-
+weighted graphs which are generated deterministically from graphons. For weighted graphs
+sampled from smooth graphons, we present a convergence rate of O(1/nα) with Hölder
+smoothness exponent α ∈ (0, 1]; for unweighted graphs sampled from {0, 1}-valued (hence
+discontinuous) graphons, we leverage the box-counting dimension analysis established by
+Medvedev (2014) to show a convergence rate of O(1/nc), with c ∈ (0, 1) depending on
+the box-counting dimension of the boundary of the graphon’s support. In Section 4.1, we
+provide numerical evidence consistent with these rates on representative graphons.
+• Size transferability bounds. Leveraging our derived convergence rates, we establish
+upper bounds on the solution discrepancy of GNDEs over graphs of different sizes. This
+provides theoretical justification for the size transferability of GNDEs—models trained
+on smaller graphs can reliably generalize to larger, structurally similar graphs without
+retraining.
+1.1 Novelty and positioning to related work
+Our results adapt the analytical techniques of Medvedev (2014); Kaliuzhnyi-Verbovetskyi and
+Medvedev (2022) to the complex setting of vector-valued, nonautonomous neural dynamics. Fol-
+lowing (Medvedev, 2014), we establish well-posedness via fixed-point arguments and trajectory-
+wise stability estimates through Grönwall inequalities. Our contribution lies in identifying the
+proper conditions on the neural architecture, such as specific constraints on activation functions
+and time-evolving filters, to align with this classical stability framework. Technically, our stabil-
+ity estimates retain the structural form of classical nonlocal diffusion bounds (Medvedev, 2014;
+Kaliuzhnyi-Verbovetskyi and Medvedev, 2022), where the solution discrepancy is controlled by
+the initial condition mismatch and the graphon approximation error. The distinction in the
+GNDE setting lies in the coefficients of this bound, which explicitly rely on the neural architec-
+ture, including activation functions, filters, network depth and convolutional channels. Finally,
+while we adopt Hölder assumptions on the graphon and initial features for a clear first presen-
+tation, these regularity assumptions enter only through the approximation terms, making the
+bound structurally compatible with the Lp-modulus-of-continuity (e.g., Lip(α, Lp)) framework
+of Kaliuzhnyi-Verbovetskyi and Medvedev (2022); We leave extensions to more general graphon
+classes and more general GNN architectures for future work.
+To bridge theory with practice, Section 4.2 investigates these stability predictions on real-
+world node classification benchmarks using node subsampling. While real-world networks are
+finite and may not originate from a strict graphon limit, we leverage the induced graphon embed-
+ding as a canonical scaling representation that allows graphs of differing sizes to be compared
+within a common functional framework. Across ten datasets spanning both homophilic and het-
+erophilic regimes, we observe that the empirical performance gap under size transfer is strongly
+correlated with this theoretically motivated induced-graphon discrepancy in our stability esti-
+mates.
+Error Decomposition for Zero-Shot Size Transfer in Learning Nonlocal Diffusion Dy-
+namics Nonlocal diffusion equations are widely used to model collective dynamics in physical
+4
+and biological systems, and GNDEs have shown strong empirical performance as data-driven
+surrogates for such dynamics, including multi-particle and network traffic dynamics (Poli et al.,
+2019), as well as opinion dynamics on graphs (Berndt et al., 2025). From a data science per-
+spective, this work provides a theoretical foundation for using GNDEs as data-driven surrogate
+models for learning diffusion-like dynamics with zero-shot size transferability, the ability to de-
+ploy a model trained on graphs of one size to graphs of different sizes without retraining.
+Formally, let G be a graph sampled from a graphon, and let SG denote the solution of a
+target discrete dynamical system posed on G (e.g., a nonlocal diffusion ODE). We consider a
+GNDE model ΦG (θ) trained to approximate SG , where θ denotes the learned parameters. To
+reduce training cost, we train a surrogate GNDE model on a smaller graph Gsmall sampled from
+the same graphon, yielding parameters ˆθ, and then evaluate the resulting model in a zero-shot
+manner on the larger graph G. By lifting all quantities to a common function space via induced
+graphon representations, the total prediction error admits the following decomposition by the
+triangle inequality:
+‖‖ΦG (ˆθ) − SG ‖‖ ≤ ‖‖ΦG (ˆθ) − ΦGsmall (ˆθ) ‖‖ | {z }
+(I) model transfer error
++
+‖‖ΦGsmall (ˆθ) − SGsmall ‖‖ | {z }
+(II) training error
++
+‖‖SGsmall − SG ‖‖ | {z }
+(III) graph discretization error
+.
+(1)
+Term (III) represents the graph discretization error, which captures the error induced by approx-
+imating the underlying physical law via a finite graph and is governed by classical graph-limit
+theory (Medvedev, 2014). Term (II) corresponds to the training error on the source graph; In
+Table 5 in Section 4.3 and Figure 6 in Section 4.3, we show that this term is small for four
+representative nonlocal diffusion dynamics on graphs sampled from five underlying graphons
+under a standardized training protocol. Term (I), the model transfer error, is the primary focus
+of the present work. Our analysis shows that this term is controlled by the underlying graphon
+approximation and initial feature mismatch.
+Taken together, the above observations support continuous-depth spectral GNDEs as a prin-
+cipled surrogate class for learning diffusion-like dynamics across graph scales, and help bridge
+graph-limit theory with practical transfer learning for graph-based dynamical models.
+Additional Related Works Convergence theory in deep learning includes width-wise limits,
+where infinitely wide networks converge to kernel models via the Neural Tangent Kernel (NTK)
+(Jacot et al., 2018), and depth-wise limits, where deep residual networks converge to Neural
+ODEs (Weinan, 2017; Chen et al., 2018; Avelin and Nyström, 2021; Sander et al., 2022; Thorpe
+and van Gennip, 2023). In contrast, our focus is on input-wise convergence: we analyze whether
+GNDEs produce stable outputs as the input graphs grow in size and converge to a limiting
+graphon. Closely related works apply graphon theory and analyze infinite-node limits for GNNs
+and message-passing networks (Ruiz et al., 2020; Gama et al., 2020; Keriven et al., 2020; Ruiz
+et al., 2021a; Morency and Leus, 2021; Kenlay et al., 2021a,b; Levie et al., 2021; Maskey et al.,
+2023; Cordonnier et al., 2023; Le and Jegelka, 2024). We extend prior graphon-based conver-
+gence results for GNNs to continuous-depth models with time-varying parameters, establishing
+a stronger trajectory-wise convergence. A summary comparison is provided in Table 1.
+2 Notation and Preliminary Concepts
+Let N := {1, 2, . . .} and R+ := [0, ∞). For n ∈ N, let [n] := {1, 2, . . . , n}, Zn := {0, 1, . . . , n − 1}.
+The norm ∥ · ∥2 is the Euclidean norm for vectors and the spectral norm for matrices. We denote
+the unit interval as I := [0, 1] and I 2 := I × I. For an interval J ⊆ I, by |J | we denote the
+5
+Attribute GNNs GNDEs (ours)
+Layer Type Discrete Continuum
+Coefficient Type Static Temporally Continuous
+Convergence Notion Layer-wise Trajectory-wise
+Graphon Type Convergence Rates
+Smooth Lipschitz Continuous
+O(1/√n) (Ruiz et al., 2020); O(1/n) (Maskey et al., 2023) Hölder Continuous O(1/nα), α ∈ (0, 1]
+{0, 1}-valued Inexplicit1 (Morency and Leus, 2021; Kenlay et al., 2021a,b) O(1/nc), c ∈ (0, 1)
+Table 1: Infinite-node Convergence Rates for GNNs and GNDEs
+length of J, and we define the indicator function χJ : J → {0, 1} as χJ (u) := 1 if u ∈ J, and
+χJ (u) := 0 otherwise. For a finite set S, by |S| we denote the number of elements in the set S.
+Function spaces The function space Lp(I; R1×F ) consists of all Lp-integrable vector valued
+functions mapping I to R1×F , where p ∈ [1, ∞] and F denotes the number of features. The
+norm in Lp(I; R1×F ) is defined by ∥Z∥Lp(I;R1×F ) := (∑ f ∈[F ] ∥Zf ∥2 Lp(I))1/2 for Z = [Zf : f ∈ [F ]].
+By
+∫
+I Z(u)du we denote the entry-wise integral
+[∫
+I Zf (u)du : f ∈ [F ]
+]
+. Let Ω be a subset of
+R+ and p ∈ [1, ∞], the Banach space C(Ω; Lp(I; R1×F )) is composed of vector-valued functions
+X = [Xf : f ∈ [F ]] : I × Ω → R1×F satisfying that for each t ∈ Ω, X(·, t) ∈ Lp(I; R1×F ); for
+each u ∈ I and f ∈ [F ], Xf (u, ·) is continuous on Ω; and with finite norm ∥X∥C(Ω;Lp(I;R1×F )) :=
+supt∈Ω ∥X(·, t)∥Lp(I;R1×F ). By C 1(Ω; Lp(I; R1×F )) we denote a subspace of C(Ω; Lp(I; R1×F )),
+in which the vector-valued function X = [Xf : f ∈ [F ]] satisfies that for each f ∈ [F ] and u ∈ I,
+Xf (u, ·) is continuously differentiable.
+Graph and graph features A graph is denoted by G = ⟨V (G), E(G), WG ⟩, where V (G) is
+the set of nodes, E(G) ⊆ V (G) × V (G) is the set of edges, and WG = [[WG ]ij ∈ I : i, j ∈ |V (G)|]
+represents the adjacency matrix, where [WG ]ij = [WG ]ji is nonzero if and only if (i, j) ∈ E(G).
+We say a graph G is weighted if the entries in its adjacency matrix WG are real numbers in the
+unit interval I, and unweighted if the entries in WG are restricted to {0, 1}, where [WG ]ij = 0
+indicates the absence of an edge and [WG ]ij = 1 indicates the presence of an edge. A graph G is
+simple if it is undirected, and containing no self-loops or multiple edges. Let F be the number
+of features and by ZG we denote the graph node feature matrix ZG ∈ R|V (G)|×F over the graph
+G, which assigns a feature vector [ZG ]i,: ∈ R1×F for each node i ∈ V (G).
+Graphon and graphon features A graphon is a bounded, symmetric, and measurable func-
+tion W : I 2 → I, serving as a continuous generalization of the discrete adjacency matrix. One
+can treat a graphon as an undirected graph with a continuum of nodes from the unit interval I,
+where the edge weight between nodes ui, uj ∈ I is given by W(ui, uj ). A graphon can represent
+the limiting structure of a sequence of finite graphs, with the formal definition of convergence
+deferred to Section 2.1. This perspective enables graphons to model entire classes of graphs
+with similar connectivity patterns. A graphon feature function Z over a graphon W is a function
+Z : I → R1×F , where Z(u) represents the node features for each u ∈ I. Similarly, graphon
+feature functions can be viewed as a generalization of discrete graph node feature matrices over
+continuum nodes.
+1“Inexplicit” means that convergence is established, but no explicit rate is provided.
+6
+2.1 Graph Limits
+In this section, we provide more details of graphons as graph limits. We begin with the con-
+cept of a sequence of graphs converging to a graphon in the sense of homomorphism density
+(Lovász, 2012). A motif F is an arbitrary simple graph. A homomorphism from a motif F to
+a simple unweighted graph G is an adjacency-preserving mapping ϕ : V (F ) → V (G), meaning
+(i, j) ∈ E(F ) implies (ϕ(i), ϕ(j)) ∈ E(G), and the homomorphism number hom(F , G) refers to
+the total number of homomorphisms from F to G. The homomorphism density t(F , G) is defined
+astheratioofhom(F , G)and |V (G)||V (F )|, whichrepresentstheprobabilityofarandommapping
+ϕ : V (F ) → V (G)beingahomomorphism. Thenotionofhomomorphismdensitycanbesimilarly
+extended to the case of G being a weighted graph (Lovász, 2012). For a weighted graph G, the ho-
+momorphism density preserves the form t(F , G) := hom(F , G)/|V (G)||V (F )|, but with the homo-
+morphism number generalized for weighted edges as hom(F , G) := ∑ ϕ ∏ (i,j)∈E(F )[WG ]ϕ(i)ϕ(j),
+where the sum runs over all maps ϕ : V (F ) → V (G).
+The homomorphism density from a motif to a graphon is generalized via integrals. We define
+the homomorphism density from a motif F to a graphon W, denoted by t(F , W), as
+t(F , W) :=
+∫
+I |V (F )|
+∏
+(i,j)∈E(F )
+W(ui, uj )
+∏
+i∈V (F )
+dui. (2)
+We say that a sequence of graphs {Gn}∞ n=1 converges to the graphon W in the sense of homo-
+morphism density if, for any motif F, it holds that
+lim
+n→∞
+t(F , Gn) = t(F , W).
+In the sense of homomorphism density, every graphon is a limit object of some convergent
+graph sequence, and conversely, every convergent graph sequence converges to a unique graphon
+(Lovász, 2012). Thus, a graphon represents a family of graphs that approximate a same under-
+lying structure, even if their sizes differ. By categorizing graphs into such “graphon families”,
+graphons allow for easier and more structured analysis of graph sequences, providing a robust
+framework for studying large-scale networks.
+In the following, we review the relation of convergence in homomorphism density and cut
+norm. The cut norm of a graphon W is defined by
+∥W∥□ := sup
+S,S′⊆I
+⏐⏐⏐⏐ ∫ S×S′ W(x, y) dx dy ⏐⏐⏐⏐ , (3)
+wherethesupremumistakenoverallsubsets S and S′ of I. Thecutnormmeasuresthemaximum
+connection strength between any two subsets of nodes, serving as a metric to quantify the struc-
+tural difference between graphons. Let G be a graph with adjacency matrix WG ∈ R|V (G)|×|V (G)|.
+For each i ∈ [|V (G)|], let Ii :=
+[
+i−1
+|V (G)| , i |V (G)|
+)
+. The induced graphon representation of WG ,
+denoted as WG : I 2 → R, is defined by
+WG (u, v) :=
+|V (G)|∑
+i,j=1
+[WG ]ij χIi (u) χIj (v), u, v ∈ I. (4)
+A permutation π acts as a relabeling of the nodes of a graph. Formally, for a graph G, a
+permutation π is a bijection on V (G). The permuted graph, denoted by π(G), is defined as the
+graph with the same node set V (G), edge set E(π(G)) := {(π(i), π(j)) : (i, j) ∈ E(G)}, and
+adjacency matrix Wπ(G) given by [Wπ(G)]π(i),π(j) := [WG ]i,j , i, j ∈ V (G). The following result
+from Lovász (2012) states that the convergence of graphs in terms of homomorphism density
+implies convergence in the cut norm of induced graphons, up to some permutations.
+7
+Lemma 1. Let {Gn}∞ n=1 be a sequence of graphs with adjacency matrices {WGn }∞ n=1. Suppose
+that {Gn}∞ n=1 converges to a graphon W in the sense of homomorphism density. Then, there
+exists a sequence {πn}∞ n=1 of permutations such that limn→∞ ∥Wπn(Gn) − W∥□ = 0.
+Given a sequence {Gn}∞ n=1 of graphs converging to a graphon W in the sense of homomor-
+phism density, we introduce a set of the permutation sequences {πn}∞ n=1 such that the permuted
+induced graphons Wπn(Gn) converge under the cut norm to the graphon W, that is,
+P :=
+{
+{πn}∞ n=1 : lim n→∞ ∥Wπn(Gn) − W∥□ = 0 } . (5)
+It is clear that the set P is not empty due to Lemma 1.
+2.2 Graph-feature limits
+In the following, we formulate the convergence of a sequence of graph-feature pairs to a graphon-
+feature pair. To this end, we introduce the convergence of induced graphon feature functions.
+Let G be a graph with node feature matrix ZG ∈ R|V (G)|×F . The induced graphon feature
+function ZG : I → R1×F , defined as the piecewise constant interpolation of the node feature
+matrix ZG , is given by
+ZG (u) :=
+|V (G)|∑
+i=1
+[ZG ]i,: χIi (u), u ∈ I. (6)
+We adopt the following definition of graph-feature pairs converging to a graphon-feature pair,
+introduced in Ruiz et al. (2021a).
+Definition 2. Let {Gn}∞ n=1 be a sequence of graphs with adjacency matrices {WGn }∞ n=1 and
+graph node feature matrices {ZGn }. Suppose that {Gn}∞ n=1 converges to a graphon W in the
+sense of homomorphism density. Let Z ∈ L2(I; R1×F ) be a graphon feature function. We say
+that {(Gn, ZGn )}∞ n=1 converges to (W, Z) if there exists a sequence of permutations {πn}∞ n=1 ∈ P
+such that limn→∞ ∥Zπn(Gn) − Z∥L2(I;R1×F ) = 0, where the set P is defined by (5).
+2.3 Graph Neural Differential Equations
+Graph Neural Differential Equations (GNDEs) (Poli et al., 2019) extend Neural ODEs (Chen
+et al., 2018) to the graph domain by modeling the continuous-time dynamics with a Graph
+Neural Network (GNN). Formally, a GNDE is defined as
+d
+dt X(t) = GNN
+(
+X(t); S, H(t)
+)
+,
+X(0) = Z ∈ R|V (G)|×F ,
+(7)
+in which X(t) ∈ R|V (G)|×F denotes the node feature matrix at time t and is initialized by the
+input node feature matrix Z at t = 0; and GNN is parameterized by a graph shift operator
+S and trainable, time-varying parameters H(t). We remark that the well-posedness (i.e., the
+existence and uniqueness of solutions) of the GNDE system follows directly from standard theory
+of ODEs (e.g., the Picard–Lindelöf theorem), under standard regularity conditions (formalized
+later as Assumptions AS0 and AS1).
+While various GNN designs for the velocity field in (7) have been proposed in the GNDE
+literature (Xhonneux et al., 2020; Chamberlain et al., 2021; Rusch et al., 2022; Choi et al.,
+2023), we focus here on the case where it is parameterized by a spectral GCN. Our analysis can
+similarly be applied to more general choices, which we leave for future work. The convergence
+8
+analysis of GNNs in the infinite-node limit has been well studied in the literature (Ruiz et al.,
+2020; Krishnagopal and Ruiz, 2023; Keriven and Vaiter, 2023; Maskey et al., 2023), whereas our
+goal is to establish trajectory-wise convergence for GNDEs, due to their fundamentally different
+continuous-depth architecture.
+Graph Neural Networks To ground our discussion, we first review the formulation of spec-
+tral GCNs. For a graph G, a matrix S ∈ R|V (G)|×|V (G)| is called a graph shift operator (GSO)
+if it satisfies Sij = 0 for (i, j) /∈ E(G) and i ̸= j (Shuman et al., 2013; Sandryhaila and Moura,
+2013; Ortega et al., 2018). Common choices for S include the normalized adjacency matrix or
+the graph Laplacian, both of which effectively capture the topological structure of the graph.
+In spectral GNNs, the notion of convolution from image-based Convolutional Neural Networks
+(CNNs) is generalized to graph-structured data using the GSO. Let x ∈ R|V (G)| be a graph signal,
+and let h = [h0, h1, . . . , hK−1] ∈ RK be a filter. Here, the value of K is a model hyperparameter,
+which is given and fixed a priori. The graph convolution of x with h is defined as ∑K−1 k=0 hkSkx,
+where Sk is the k-th power of S. This operation employs powers of the GSO to aggregate infor-
+mation from a node’s neighbors up to K − 1 hops away (Bruna et al., 2013; Kipf and Welling,
+2016), which we refer to as K-hop aggregation.
+Now, let H = {h(ℓ) f gk ∈ R : f, g ∈ [F ], k ∈ ZK , ℓ ∈ [L]} be the set of filter parameters, which
+are trainable. Here, h(ℓ) f gk is the k-th component of the filter used in the ℓ-th layer to transform
+the g-th input feature into the f-th output feature. The f-th feature output of the ℓ-th layer
+is computed by X (ℓ) f := σ(∑F g=1 ∑K−1 k=0 h(ℓ) f gkSkX (ℓ−1) g ) where X (0) is the input feature matrix,
+σ is a nonlinear activation function (e.g., ReLU). Then a GNN with L layers can be compactly
+expressed as GNN(X (0); S, H) := X (L), which represents the overall GNN mapping from the
+input features X (0) to the output X (L), conditioned on the GSO S and the filter parameters H.
+In GNDEs, the velocity dX/dt is evaluated as the GNN output, where we allow the filter
+parameters H to vary over time. Specifically, we denote
+H(t) :=
+{
+h(ℓ,t) f gk : f, g ∈ [F ], k ∈ ZK , ℓ ∈ [L] } . (8)
+The setting of time-varying parameters enables the model to capture more complex dynamic
+processes on graphs.
+GraphonNeuralNetworks WebrieflyreviewthesetupofGraphon Neural Networks (Graphon-
+NNs) and one can refer to (Ruiz et al., 2020) for more technical details. Given a graphon
+W : I 2 → I, the graphon integral operator, denoted by TW, is defined for any feature func-
+tion x ∈ L2(I; R) as TWx(v) := ∫ I W(u, v)x(u) du, v ∈ I. This operator is self-adjoint
+and Hilbert-Schmidt, with eigenvalues in [−1, 1] accumulating around zero. For a filter h =
+[h0, h1, . . . , hK−1], the graphon convolution of x with h is defined by ∑K−1 k=0 hkT k Wx, where T 0 W
+is the identity operator and T k W is the k-fold composition of TW. Let X(0) ∈ L∞(I; R1×F ) be the
+input feature function of a Graphon-NN. The f-th feature at the ℓ-th layer of the Graphon-NN
+is updated via X(ℓ) f = σ(∑F g=1 ∑K−1 k=0 h(ℓ) f gkT k WX(ℓ−1) g ), where σ is a nonlinear activation function.
+Then a Graphon-NN with L layers can be expressed as WNN(X(0); W, H) := X(L), where WNN
+represents the entire Graphon-NN mapping from the input feature function X(0) to the output
+feature function X(L), associated with graphon W and parameters H.
+9
+3 Main Results
+3.1 Infinite-Node Limits: Graphon Neural Differential Equations and Well-
+Posedness
+To explore the infinite-node limiting structure of GNDEs, we introduce Graphon Neural Differ-
+ential Equations (Graphon-NDEs). Recalling that a graphon, as the limiting object of finite
+graphs, can be viewed as a graph with a continuum of nodes over the unit interval, we define
+Graphon-NDEs in a form similar to GNDEs (7), but tailored to operate on graphons rather than
+finite graphs. Specifically, we formulate Graphon-NDEs as
+∂
+∂t X(u, t) = WNN(X(u, t); W, H(t)),
+X(u, 0) = Z(u),
+(9)
+where X(·, t) : I → R1×F is the graphon node feature function at time t and initialized by an
+input node feature function Z at t = 0; and WNN is a Graphon-NN applying on X(·, t) through
+graphon W and time-varying parameters H(t) as in (8).
+The continuum nature of both the node and time variables in Graphon-NDEs necessitates
+careful technical treatment to establish that they are well-posed. We prove that the temporal
+continuity of the filter evolution and the Lipschitz property of the activation function (Assump-
+tions AS0 and AS1 below) suffice to guarantee well-posedness.
+• AS0. The convolutional filters evolve continuously in time, i.e., h(ℓ,t) f gk is a continuous
+function of t ∈ [0, T ], for each f, g ∈ [F ], ℓ ∈ [L], k ∈ ZK .
+We remark that, in practice, the filter parameters h(ℓ,t) f gk may be chosen to be constant with
+respect to t, or parameterized as ∑ i ai ϕi(t), where {ϕi} are fixed, continuous basis functions.
+In the second case, training would optimize the finite-dimensional coefficients {ai}.
+• AS1. The activation function σ is Lσ-Lipschitz continuous, i.e., |σ(x) − σ(y)| ≤ Lσ|x − y|,
+for all x, y ∈ R; and σ(0) = 0.
+Theorem 3 (Well-posedness, proof in Appendix A). Suppose that AS0 and AS1 hold. If
+W ∈ L∞(I 2) and Z ∈ L∞(I; R1×F ), then for any T > 0, there exists a unique solution
+X ∈ C1 ( [0, T ]; L∞(I; R1×F ) ) to the Graphon-NDE (9).
+Discussion We remark that Assumptions AS0 and AS1 in Theorem 3 are mild and are com-
+monly satisfied in practical settings. GNDEs equipped with temporally continuous filters benefit
+from effective training methodologies, such as the Galerkin method, which represents filters as
+linear combinations of predefined continuous basis functions (Massaroli et al., 2020). Another
+prominent class of GNDEs utilizes temporally piecewise constant filters (Massaroli et al., 2020),
+which do not satisfy AS0. Nevertheless, our results remain applicable to individual time inter-
+vals, guaranteeing the existence of the graphon limit on each interval. Furthermore, standard
+activation functions, including ReLU, leaky ReLU, and tanh, adhere to AS1 with Lσ = 1 (Vir-
+maux and Scaman, 2018). The proof of Theorem 3 follows a Banach fixed-point argument
+adapted from Theorem 3.2 in Medvedev (2014), where nonlinear heat equations on graph limits
+were studied. Our contribution is to adapt this argument to vector-valued dynamics induced by
+multi-layer spectral GCN architectures with time-dependent filters.
+The well-posedness result established in Theorem 3 paves the way for the subsequent conver-
+gence analysis of GNDE solutions to the Graphon-NDE solution as the sequence of structurally
+similar graphs converges to a graphon. Theorem 3 presents that the unique solution X of the
+10
+Graphon-NDE is uniformly bounded, which immediately implies that X is square integrable, i.e.,
+X ∈ C
+(
+[0, T ]; L2(I; R1×F ) ) . Our forthcoming convergence results and rate estimates for GNDE
+solutions will be formulated in this L2-based function space.
+Object GNDE (finite graph) Graphon-NDE (continuum limit)
+Neural operator GNN( · ; S, H(t)) WNN( · ; W, H(t))
+Dynamics
+d
+dt X(t) = GNN(X(t); S, H(t))
+X(0) = Z
+∂
+∂t X(u, t) = WNN(X(u, t); W, H(t))
+X(u, 0) = Z(u)
+Graph structure Adjacency matrix W ∈ [0, 1]n×n
+Graph shift operator S = W /n Graphon W : [0, 1]2 → [0, 1]
+State representation X : [0, T ] → Rn×F X : [0, 1] × [0, T ] → R1×F
+Initial condition Feature matrix Z ∈ Rn×F Feature function Z : [0, 1] → R1×F
+Table 2: GNDEs on finite graphs and their infinite-node limits, Graphon-NDEs. Here H(t) ∈
+RL×F ×F ×K denotes the (time-varying) trainable filter coefficients shared across graph sizes.
+3.2 Trajectory-Wise Convergence
+We proceed to study the convergence of GNDEs to Graphon-NDEs in terms of their solution
+trajectories. Let {Gn}∞ n=1 be a sequence of graphs with adjacency matrices {WGn }∞ n=1. Let the
+GSO SGn be defined as the adjacency matrix WGn normalized by 1/|V (Gn)|, i.e.,
+SGn := WGn /|V (Gn)|.
+Recalling (7), we formulate a sequence of GNDEs as
+d
+dt XGn (t) = GNN(XGn (t); SGn , H(t)),
+XGn (0) = ZGn ∈ R|V (Gn)|×F ,
+(10)
+where ZGn is the initial node feature matrix for graph Gn. Below we establish the trajectory-wise
+convergence of GNDE solutions to Graphon-NDE solutions.
+Theorem 4 (Trajectory-wise convergence, proof in Appendix C). Suppose that AS0 and AS1
+hold, and let W ∈ L∞(I 2) and Z ∈ L∞(I; R1×F ). Let X and XGn denote the solutions of
+Graphon-NDE (9) and GNDE (10), respectively. If {(Gn, ZGn )}∞ n=1 converges to (W, Z) (cf.
+Definition 2), then for any T > 0, there exists a sequence {πn}∞ n=1 of permutations such that
+lim
+n→∞
+∥X − Xπn(Gn)∥C([0,T ];L2(I;R1×F )) = 0,
+where Xπn(Gn) denotes the induced graphon feature function of Xπn(Gn).
+Discussion The norm in the function space C([0, T ]; L2(I; R1×F )) involves taking the supre-
+mum over t ∈ [0, T ]. Consequently, the convergence we establish is uniform in time; that is, as
+n → ∞, the approximation error diminishes uniformly along the entire trajectory, which consists
+of infinitely many intermediate states. In contrast, the convergence results in the literature for
+GNNs with finitely many layers (Ruiz et al., 2020; Keriven et al., 2020; Maskey et al., 2023)
+establish convergence only at the discrete set of layer outputs as the graph size grows. The
+11
+trajectory-wise convergence we prove for GNDEs is therefore strictly stronger. Moreover, we re-
+mark that the established trajectory-wise convergence relies on Grönwall-type inequalities from
+dynamical systems and stability theory, which are tools typically not required in the analysis of
+discrete GNNs.
+Technically, a key challenge in the convergence analysis is the dimensional mismatch be-
+tween the matrix-valued output of GNDEs and the function-valued output of Graphon-NDEs,
+making direct comparison infeasible. This is resolved by reformulating GNDEs as equivalent
+Graphon-NDEs using the induced (piecewise constant) graphon representation, which enables
+both outputs to be compared within the same underlying function space.
+Theorem 4 also establishes a stability property of GNDEs: their behavior remains well
+controlled as the number of nodes increases along structurally similar graphs. This hinges
+on the temporal continuity of convolutional filters and Lipschitz conditions for the activation
+function. The latter assumption aligns with recent empirical studies of GNNs (Dasoulas et al.,
+2021; Arghal et al., 2022), which demonstrate that enhanced Lipschitz continuity in GNNs
+improves robustness, generalization, and performance on large-scale tasks. Moreover, Theorem
+4 identifies C([0, T ]; L2(I; R1×F )) as the function space in which GNDE solutions converge in
+the continuum regime. This complements recent advancements in the study of GNN limits and
+their expressive capabilities (Keriven et al., 2021; Keriven and Vaiter, 2023).
+3.3 Convergence Rates
+In this section, we use graphons as generative models to construct convergent graph sequences:
+weighted graphs sampled from smooth graphons and unweighted graphs sampled from {0, 1}-
+valued (discontinuous) graphons. We further refine our convergence theorem by deriving explicit
+convergence rates for each case.
+3.3.1 Weighted Graphs
+Let W : I 2 → I be a graphon and Z ∈ L∞(I; R1×F ) be a graphon feature function. For each
+n ∈ N, we partition the unit interval I into n sub-intervals by defining ui := (i − 1)/n and
+Ii := [ui, ui+1) for i ∈ [n]. We construct a sequence of weighted graphs {Gn}∞ n=1, where each
+graph is defined as Gn := ⟨[n], [n] × [n], WGn ⟩, with adjacency matrix WGn ∈ Rn×n generated by
+direct sampling on the graphon W over the mesh grid as
+[WGn ]ij := W(ui, uj ), i, j ∈ [n]. (11)
+The corresponding node feature matrix ZGn ∈ Rn×F of graph Gn is generated by sampling on
+the graphon feature function Z as
+[ZGn ]i,: := Z(ui), i ∈ [n]. (12)
+This weighted graph model is particularly well-suited for applications requiring fully con-
+nected network structures, such as dense communication networks and recommendation systems
+(Barrat et al., 2004; Newman, 2004; Aggarwal, 2016). In these settings, the graphons are typ-
+ically assumed to be Hölder continuous, reflecting the fact that interactions between entities
+(e.g., users, devices, or items) evolve gradually and predictably. We summarize the assumptions
+below.
+• AS2. The graphon W is (A1, α1)-Hölder continuous for A1 > 0 and α1 ∈ (0, 1], that is,
+|W(u2, v2) − W(u1, v1)| ≤ A1(|u2 − u1| + |v2 − v1|)α1 , for all v1, v2, u1, u2 ∈ I.
+12
+• AS3. The initial graphon feature function Z = [Zf : f ∈ [F ]] ∈ L∞(I; R1×F ) is (A2, α2)-
+Hölder continuous for A2 > 0 and α2 ∈ (0, 1], that is, for each f ∈ [F ], |Zf (u2) − Zf (u1)| ≤
+A2|u2 − u1|α2 , for all u1, u2 ∈ I.
+Theorem 5 (Rates for weighted graphs, proof in Appendix D). Suppose that AS0-AS3 hold.
+Let the adjacency matrices and node feature matrices of graphs {Gn}∞ n=1 be generated according
+to (11) and (12), respectively. Let T ∈ R+ and α := min{α1, α2}. Let X be the solution of
+Graphon-NDE (9) and XGn be the induced graphon function of the solution XGn of GNDE (10).
+Then it holds that
+∥X − XGn ∥C([0,T ];L2(I;R1×F )) ≤ C nα , (13)
+where C is constant independent of n and with explicit formula provided in equation (35). As a
+result, for any n1, n2 ∈ N, it holds that
+∥XGn1 − XGn2 ∥C([0,T ];L2(I;R1×F )) ≤ C
+( 1
+nα 1 + 1 nα 2
+)
+. (14)
+Discussion Theorem 5 establishes an O(1/nα) convergence rate for weighted graphs and ini-
+tial features sampled from their respective underlying Hölder continuous functions. This rate
+is known to be optimal for approximating Hölder continuous functions by piecewise constant
+functions (Schumaker, 2007). Furthermore, the rate for GNDEs we obtain is trajectory-wise
+(i.e., uniform-in-time), which is strictly stronger than the linear convergence rates established
+for discrete-layer GNNs on Lipschitz continuous graphons (α1 = 1) (Maskey et al., 2023; Krish-
+nagopal and Ruiz, 2023).
+3.3.2 Unweighted Graphs
+Let W : I 2 → {0, 1} be a binary-valued graphon and Z ∈ L∞(I; R1×F ) be a graphon feature
+function. We denote by W+ the support set of function W, that is W+ := {(u, v) : W(u, v) = 1}.
+Weconstructasequenceofunweightedgraphs {Gn}∞ n=1 where Gn := ⟨[n], E(Gn), WGn ⟩, withedge
+set E(Gn) defined by E(Gn) := {(i, j) ∈ [n] × [n] : (Ii × Ij ) ∩ W+ ̸= ∅}, and adjacency matrix
+WGn defined as
+[WGn ]ij :=
+{
+1, if (i, j) ∈ E(Gn),
+0, otherwise, (15)
+The corresponding node feature matrix ZGn for graph Gn is generated, from a Lipschitz contin-
+uous graphon feature function Z, as
+[ZGn ]i,: := 1 |Ii| ∫ Ii Z(u) du, i ∈ [n]. (16)
+This model is for generating network structures with binary relations, which are prevalent in
+social networks, citation graphs, and biological networks (Jeong et al., 2000; Milo et al., 2002;
+Girvan and Newman, 2002; Leskovec et al., 2009; Easley and Kleinberg, 2010).
+The discontinuity of graphons prevents AS2 from being satisfied. To tackle this issue, we
+adopt the upper box-counting dimension (Falconer, 2014) for the boundary ∂W+, where W+
+is the support of the graphon W. The application of the box-counting dimension to graph
+limits was established by Medvedev (2014) for the nonlinear heat equation on dense graphs.
+We review the definition of upper box-counting dimension as follows. Let Ω be any non-empty
+13
+bounded subset of R2 and let Nδ (Ω) be the number of δ-mesh cubes that intersect Ω. The upper
+box-counting dimensions of Ω is defined as
+dimBΩ := lim δ→0
+log Nδ (Ω)
+− log δ . (17)
+It is clear that dimB(Ω) ∈ [0, 2] for any non-empty bounded subset Ω of R2. As a simple example,
+the straight line {(x, 0) : x ∈ [0, 1]} has an upper box-counting dimension of 1.
+Theorem 6 (Rates for unweighted graphs, proof in Appendix D). Suppose that AS0, AS1 and
+AS3 hold. Let W : I 2 → {0, 1} be a graphon for unweighted graphs with b := dimB(∂W+) ∈ [1, 2).
+Let the adjacency matrices and node feature matrices of graphs {Gn}∞ n=1 be generated according
+to (15) and (16), respectively. Let T ∈ R+. Let X be the solution of Graphon-NDE (9) and XGn
+be the induced graphon function of the solution XGn of GNDE (10). Then for any ϵ ∈ (0, 2 − b),
+there exists a positive integer Nϵ,W (depending on ϵ and W) such that when n > Nϵ,W, it holds
+that
+∥X − XGn ∥C([0,T ];L2(I;R1×F )) ≤
+~C
+nmin{1− b+ϵ 2 ,α2} , (18)
+where ~C is a constant independent of n, and with explicit formula provided in equation (39). As
+a result, for any n1, n2 > Nϵ,W, it holds that
+∥XGn1 − XGn2 ∥C([0,T ];L2(I;R1×F )) ≤ ~C
+
+ 1
+n
+min{1− b+ϵ 2 ,α2}
+1
++ 1
+n
+min{1− b+ϵ 2 ,α2}
+2
+
+ . (19)
+Discussion The ϵ > 0 in Theorem 6 is a pre-specified parameter that can be chosen arbitrar-
+ily small, making the convergence rate in Theorem 6 almost O
+(
+1/nmin{1−b/2,α2}) . Here, the
+Graphon-NDE depends on the equivalence class of W, whereas the convergence rate is tied to
+the specific representative used to generate the graphs {Gn}. Accordingly, the box-counting
+dimension b reflects the geometric regularity of the chosen representative, which may change
+under modifications on null sets or measure-preserving rearrangements, rather than being de-
+termined solely by the equivalence class. To simplify the following discussion, we specifically
+focus on the case where the initial feature function is Lipschitz continuous (α2 = 1 in AS3). In
+this setting, the convergence rate is dominated by the graphon approximation error, yielding
+a rate of approximately O
+(
+1/n1−b/2) . In contrast to the rate for weighted graphs established
+in Theorem 5, the rate for unweighted graphs relies on the complexity of the boundary ∂W+,
+measured by its upper box-counting dimension b. The more intricate ∂W+ is, leading to the
+larger value of b, the poorer the convergence rate becomes. For boundaries with box-counting
+dimension b = 1 (e.g., smooth curves or piecewise linear segments), convergence is relatively fast
+at rate O(1/n0.5). For boundaries with greater fractal complexity, where b ∈ (1, 2) (e.g., moder-
+ately irregular or self-similar structures such as the hexaflake), convergence slows to O(1/nc) for
+some c ∈ (0, 0.5). We note that numerical experiments (see hierarchical stochastic block model
+(HSBM) and hexaflake graphons in Figure 3) suggest that our theoretical rate for unweighted
+graphs may be pessimistic, reflecting a worst-case scenario. Empirically, faster convergence rates
+are observed. In addition, we find that the HSBM graphon appears to yield faster convergence
+than the hexaflake, likely due to its smaller box-counting dimension. This observation is consis-
+tent with the trend indicated in Theorem 6, where a larger box-counting dimension corresponds
+to a slower convergence rate.
+We mention that the graphons for unweighted graphs are discontinuous and prior studies on
+GNNs (Ruiz et al., 2021a,b; Morency and Leus, 2021; Maskey et al., 2023) lack convergence rates
+14
+for this case. In contrast, our result goes beyond GNNs and establishes trajectory-wise rates for
+GNDEs over unweighted graphs, using a novel analysis based on the box-counting dimension.
+We finally remark that the convergence established in Theorem 4 relies crucially on the
+existence of an admissible sequence of permutations to be valid. In contrast, Theorems 5 and
+6 do not require permutations; the specific way of constructing the graphs in these theorems is
+sufficient to guarantee convergence without reordering.
+4 Numerical Experiments
+4.1 Graphon Convergence Rates
+Graphons To empirically verify Theorem 5, we examine the convergence behavior of the tent
+graphon (Xia et al., 2023), a weighted smooth graphon defined by W(u, v) = 1−|u−v|α, u, v ∈ I,
+with α = 1 2 (Hölder- 1 2 ) or α = 1 (Lipschitz).
+For verification of Theorem 6, two {0, 1}-valued graphons with varying box-counting dimen-
+sion are considered. We examine the HSBM graphons (Holland et al., 1983; Crane and Dempsey,
+2015) with multiscale community structure, where the box-counting dimension of the support is
+1 with a controllable grid size parameter. We also consider the hexaflake fractal, a Sierpiński n-
+gon–based construction that has been used in certain practical design applications (Choudhury
+and Matin, 2012), as a novel graphon with box-counting dimension of log(7) log(3) or about 1.77.
+Figure 2: Hölder Tent (left), Tent (center-left), HSBM (center-right), and Hexaflake (right)
+graphon visualizations.
+Experimentsetup WeuseGNDEsparameterizedwithatwo-layerGNN,basedonthemodels
+of Poli et al. (2019), where both the feature and hidden dimensions are 1 (F = 1) so that each
+layer inputs and outputs a single feature. GNDEs share the same constant-in-time filters with
+entries bounded in [−1, 1]. Filters are initialized randomly and are not trained. The initial
+conditions are random Fourier polynomials of degree D, defined by Z(u) := ∑D k=1 ak cos(2πku)+
+bk sin(2πku), where ak and bk are chosen randomly, creating diverse and smooth signals over
+graph nodes. The details are in Appendix E.1.
+Evaluation To approximate the graphon solution X, we use a reference graph with Nlargest =
+5000 nodes. We present the log-log convergence plot of maxt ∥Xn(t)−X5000(t)∥2 ∥X5000(t)∥2 for number of nodes n ranging from 550 to 1950 with a step size of 100. This approximates the maximal
+relative error over all t ∈ [0, 1] of GNDE evolution. We evolve GNDEs through the Dormand-
+Prince method of order 5 (Dormand and Prince, 1980). We plot the resulting curves in Figure
+3.
+15
+Figure 3: Convergence rates of GNDE so-
+lutions. Mean relative errors between GNDE
+and Graphon-NDE solutions on graphs sam-
+pled from four graphons: (1) Tent graphon
+(Lipschitz), matching O(1/n) rate in Theo-
+rem 5, (2) HSBM graphon (box counting di-
+mension 1), (3) Hexaflake graphon (fractal
+boundary with box counting dimension 1.77),
+and (4) Hölder Tent which is Hölder- 1 2 and
+exhibits a rate near O(1/n0.5) as expected
+from Theorem 5. The HSBM graphon yields
+faster convergence than the hexaflake, consis-
+tent with the trend indicated in Theorem 6.
+We refer to Figure 9 in Section E.1 for their
+convergence plots with error bars.
+Adddtional graphons We also include three additional cases: one Lipschitz graphon with a
+larger Lipschitz constant, and two binary graphons: a checkerboard graphon (with box-counting
+dimension 1) and a Sierpiński graphon (with box-counting dimension 1.89) as presented in
+Section E.1, with their convergence plots shown in Figure 10. The observed phenomenon is
+consistent with the results in Figure 3.
+Discussion As shown in Figure 3, for the considered feature functions the empirical conver-
+gence rates are consistently better than the theoretical rate predicted by Theorem 6, suggesting
+that the theorem provides a pessimistic bound. In practice, one often observes faster conver-
+gence. This gap arises because our theoretical rate characterizes the worst-case scenario, whereas
+in many applications the signals of interest lie in low-dimensional or low-frequency subspaces,
+thereby avoiding regions where convergence is intrinsically slow. Furthermore, we observe a
+clear dependence of the convergence rate on the box-counting dimension: the more complex
+the boundary, the slower the convergence. This highlights a fundamental link between graphon
+boundary complexity and the scalability of graph neural differential equations.
+4.2 Real Data Node Classification
+In this section, we explore the size transferability of GNDEs on real node classification tasks
+using benchmark real-world datasets by first training a model on a subgraph and then assessing
+its performance on the full graph. For node classification, the GNDE solution at the terminal
+time provides node embeddings, which are then mapped to class labels through a fixed readout
+layer. Accordingly, changes in classification accuracy under size transfer reflect changes in the
+GNDE solution induced by perturbations of the underlying graph, which we quantify using
+induced graphon representations constructed with respect to the original node indexing.
+Graph Datasets We adopt a variety of widely used benchmark node classification datasets.
+We examine the homophilic citation networks Cora (McCallum et al., 2000), Pubmed (Namata
+et al., 2012) and Citeseer (Sen et al., 2008) where similar nodes are connected, and we adopt
+standard fixed (Planetoid) splits (Yang et al., 2016). We also consider the heterophilic graph
+datasets Cornell, Texas, Wisconsin (Craven et al., 1998), the Squirrel and Chameleon datasets
+(Rozemberczki et al., 2021), and the Actor dataset (Tang and Liu, 2009), where dissimilar nodes
+16
+are connected and learning may be more difficult, each with randomized 60/20/20 splits. For a
+large scale example, we consider the ogbn-arxiv dataset (Hu et al., 2021) using standard splits.
+Their statistics are summarized in Table 6 in Appendix F.
+Graph construction Each dataset consists of a graph with binary edge values ({0, 1}) and
+associated node features. From the full graph, we extract sequences of random subgraphs of
+varying sizes, retaining between 10% and 90% of all nodes. For each proportion, we indepen-
+dently sample the specified percentage of nodes from the training, validation, and test sets. The
+selected nodes from all three sets are then combined to form a subgraph. This sampling pro-
+cess ensures that the resulting subgraphs maintain a balanced representation of nodes across all
+classes.
+Experiment setup We train GNDE models on each random subgraph for each dataset. For
+each node classification task on a subgraph, we create a corresponding GNDE model which
+consists of three layers: a GNN head (L = 1, K = 2) mapping the high dimensional initial input
+features to lower dimensional input features for the GNDE, a GNDE parameterized by a GNN
+with fixed input, output, and hidden dimensions (L = 2, K = 2), and a linear GNN readout layer
+(L = 1, K = 1) mapping the output of the dynamics to the class labels for the final classification
+task. After training, model weights are transferred to the full graph. In practice, this means
+that model weights are kept constant after training, corresponding to zero-shot transfer, but the
+trained model is now applied to the full graph with the inherited graph shift operator and node
+data.
+Implementation details We implement GNDEs using the torchdiffeq library (Chen et al.,
+2018) and the code provided by Poli et al. (2019). Model filters are trained using cross-entropy
+loss optimized with Adam (Kingma and Ba, 2014). Our primary objective is not to achieve
+state-of-the-art performance on the node classification task, but to analyze the generalization
+and transfer behavior of GNDEs under a standardized training protocol. Details regarding
+hyperparameter selection, training, and computational complexity are provided in Appendix F.
+Evaluation We require meaningful evaluation metrics to assess performance. We gather three
+test accuracies for each GNDE trained on a subgraph: the test accuracy on the associated
+subgraph (STA), the test accuracy on the full graph after transfer (FTA), and the test accuracy
+on the subset of test nodes associated with the subgraph but after transfer (SFTA).
+We also define secondary metrics to measure transfer and graphon error. Suppose that G is
+the full graph with adjacency matrix WG , and G′ is a subgraph of G with adjacency matrix WG′ .
+By WG and WG′ we denote the induced graphon representation (cf. equation (4)) of WG and
+WG′ , respectively. We define
+graphon error := ∥WG′ − WG ∥L2(I)
+∥WG ∥L2(I)
+. (20)
+We also define transfer errors on subgraphs (cf. equation (21)), which are calculated as the
+relative difference of STA and SFTA:
+transfer error := |STA −SFTA| |STA| . (21)
+Our evaluation methodology aligns with that used for GNNs in prior work (Ruiz et al., 2020).
+17
+Figure4: Nodeclassificationexperimentresults, withtwoplotsforeachdataset. Left: Subgraph
+test accuracy (STA) and full graph test accuracy (FTA). Right: Transfer error (TE) and
+graphon error (GE).
+18
+Discussion Numericalresultsareplottedin Figure 4intheform of mean ±standarddeviation.
+We observe that transfer errors on subgraphs decay as their size increases, a trend consistent
+with the decay of graphon errors. This behavior is consistent with the stability predictions
+implied by Theorem 4. Additionally, we find that STA and FTA are numerically similar and
+increasing as the size increases, further supporting the generalization capability of GNDEs.
+Computational time Below we report training and inference times for the models used in
+each experiment, broken down by the size of the training subgraph. Training times are reported
+as an average per 200 epochs, and inference times are reported as the average for inference on the
+full graph. For smaller datasets, the size of the training subgraph does not meaningfully impact
+overall training time due to fixed and dominating computational costs such as data loading, GPU
+initialization, and communication overhead. However, the larger ogbn-arxiv shows a clear trend.
+Training on a subgraph containing only 50% of the nodes achieves 64% accuracy with an average
+training time of 8.94 seconds. In comparison, training on the full graph yields 67% accuracy
+but requires about 19.98 seconds. This demonstrates the feasibility of achieving comparable
+accuracy while cutting training time by more than half for large-scale graphs. This result both
+empirically supports our theoretical claim that GNDEs trained on smaller graphs can effectively
+generalize to larger ones and provides meaningful motivation for adopting this approach.
+Dataset 10% Subgraph 50% Subgraph 100% Full Graph Inference Time
+actor 2.38 ± 0.08 2.62 ± 0.05 3.03 ± 0.07 0.0098 ± 0.0007
+chameleon 2.40 ± 0.05 2.63 ± 0.05 2.97 ± 0.24 0.0098 ± 0.0010
+cornell 2.39 ± 0.09 2.41 ± 0.05 2.32 ± 0.14 0.0079 ± 0.0008
+citeseer 2.13 ± 0.15 2.38 ± 0.17 2.69 ± 0.17 0.0107 ± 0.0008
+cora 2.04 ± 0.05 2.09 ± 0.05 2.17 ± 0.05 0.0076 ± 0.0005
+pubmed 2.05 ± 0.08 2.25 ± 0.04 2.79 ± 0.09 0.0123 ± 0.0009
+ogbn-arxiv 2.16 ± 0.05 8.94 ± 0.03 19.98 ± 0.03 0.0650 ± 0.0002
+squirrel 2.51 ± 0.12 2.69 ± 0.11 3.27 ± 0.10 0.0079 ± 0.0001
+texas 2.37 ± 0.11 2.40 ± 0.06 2.24 ± 0.17 0.0085 ± 0.0007
+wisconsin 2.37 ± 0.28 2.59 ± 0.48 2.23 ± 0.25 0.0051 ± 0.0001
+Table 3: Average training time per 200 epochs (seconds), and average inference time (seconds),
+which measures the time required to make predictions on the test set using the trained model.
+4.3 Fitting graph diffusion dynamics using GNDEs
+In this section, we present numerical results demonstrating that GNDE models parameterized
+by spectral GCNs can fit graph-based diffusion dynamics governed by the nonlocal diffusion
+equations in Table 4 with good accuracy.
+Graphons For each graphon in Figure 5, we construct four discrete graphs with sizes ranging
+from 50 to 200 through the sampling processes detailed in Sections 3.3.1 and 3.3.2. For the
+unweighted case, we consider the binary HSBM, Koch curve, and hexaflake fractal graphons.
+For the weighted case, we consider the product graphon defined by W(x, y) = xy and the Hölder
+tent graphon.
+Training Setup For each source graph with n nodes sampled from the graphon, we sample
+M initial conditions and simulate both the reference dynamics from Table 4, with solution
+19
+HSBM
+ Koch
+ Hexaflake
+ Product
+ Hölder
+Figure 5: Five graphons (left to right): three binary graphons HSBM, Koch, and Hexaflake with
+increasing boundary complexity; and two weighted graphons: Product (Lipschitz) and Hölder
+( 1 2 -Hölder).
+denoted by X ∗ n(t), and the GNDE model, with solution denoted by Xn(t; θ) as in (2.6). The
+GNDE is trained on a fixed time grid 0 = t0 < t1 < · · · < tP = T by minimizing the following
+trajectory-wise loss
+L(θ) = 1 M (P + 1) M∑ m=1 P∑ ℓ=0 ‖‖‖X (m) n (tℓ; θ) − X ∗ n (m)(tℓ) ‖‖‖ 2 F .
+where X ∗(m) n refers to the m-th trajectory and X (m) n is the GNDE solution of the m-th trajectory.
+We simulate the dynamics in Table 4 on each generated discrete graph, using M = 10 random
+Fourier initial conditions with bandwidth D = 10, as described in Appendix E.1, with P = 3
+trajectory snapshots. All GNDE models are parameterized by spectral GCNs with K = 2 hops
+and L = 2 hidden layers, a choice informed by preliminary experiments and selected to balance
+approximation accuracy and computational cost. Each model has scalar input and output with
+hidden dimension F1, F2 = 16 in the interior layers. Training is performed using the Adam
+optimizer (Kingma and Ba, 2014) with default hyperparameters for 200 epochs, which was
+observed as sufficient for convergence.
+Dynamics Equation on node i Description
+Linear Heat d dt [X ∗ n]i = 1 n n∑ j=1 wij ( [X ∗ n]j − [X ∗ n]i ) Classical diffusion (graph Laplacian flow); models linear heat propagation on graphs.
+Nonlinear Heat d dt [X ∗ n]i = 1 n n∑ j=1 wij sin ( [X ∗ n]j − [X ∗ n]i ) Diffusion with nonlinear coupling; equivalent to the Kuramoto model with uniform natural frequencies.
+Allen–Cahn d dt [X ∗ n]i = − ϵ2 n n∑ j=1 wij ( [X ∗ n]j − [X ∗ n]i ) + [X ∗ n]i − [X ∗ n] 3 i Double-well potential dynamics; describes phase separation and bistability.
+Nonlinear Consensus d dt [X ∗ n]i = 1 n n∑ j=1 wij [X ∗ n]j − [X ∗ n]i 1 + ([X ∗n]j − [X ∗n]i)2 Nonlinear averaging with saturating influence; models bounded-confidence consensus.
+Table 4: Ground truth graph-based dynamical systems, where wij denotes the adjacency weights
+and [X ∗ n]i represents the node feature at vertex i.
+20
+Binary Graphons Weighted Graphons
+Dynamics nval Hexaflake HSBM Koch Product Hölder
+Allen-Cahn
+50 0.175 ± 0.084 0.143 ± 0.025 0.156 ± 0.054 0.180 ± 0.081 0.136 ± 0.010
+100 0.140 ± 0.016 0.137 ± 0.017 0.152 ± 0.054 0.175 ± 0.078 0.135 ± 0.010
+150 0.155 ± 0.064 0.138 ± 0.020 0.152 ± 0.054 0.173 ± 0.079 0.135 ± 0.011
+200 0.156 ± 0.064 0.136 ± 0.016 0.152 ± 0.053 0.173 ± 0.078 0.136 ± 0.010
+Consensus
+50 0.115 ± 0.019 0.110 ± 0.015 0.150 ± 0.295 0.190 ± 0.294 0.102 ± 0.009
+100 0.109 ± 0.019 0.107 ± 0.013 0.151 ± 0.295 0.182 ± 0.280 0.103 ± 0.011
+150 0.102 ± 0.019 0.104 ± 0.008 0.149 ± 0.296 0.179 ± 0.281 0.103 ± 0.012
+200 0.103 ± 0.018 0.106 ± 0.009 0.152 ± 0.295 0.177 ± 0.280 0.102 ± 0.012
+Linear Heat
+50 0.048 ± 0.012 0.054 ± 0.039 0.028 ± 0.011 0.048 ± 0.020 0.047 ± 0.012
+100 0.041 ± 0.014 0.030 ± 0.005 0.029 ± 0.015 0.041 ± 0.014 0.045 ± 0.011
+150 0.036 ± 0.013 0.026 ± 0.003 0.028 ± 0.011 0.038 ± 0.013 0.043 ± 0.012
+200 0.036 ± 0.013 0.025 ± 0.003 0.026 ± 0.011 0.036 ± 0.013 0.040 ± 0.012
+Nonlin Heat
+50 0.150 ± 0.019 0.162 ± 0.031 0.059 ± 0.008 0.089 ± 0.012 0.137 ± 0.014
+100 0.141 ± 0.012 0.150 ± 0.026 0.054 ± 0.009 0.093 ± 0.014 0.136 ± 0.012
+150 0.123 ± 0.012 0.149 ± 0.025 0.054 ± 0.008 0.092 ± 0.012 0.137 ± 0.011
+200 0.124 ± 0.012 0.148 ± 0.025 0.054 ± 0.008 0.093 ± 0.012 0.136 ± 0.011
+Table 5: Mean ± std. of trajectory-wise training error across 10 training sets, reported for
+different dynamics and graphons.
+Evaluation metric Suppose ˆθ is obtained after training. To quantify how well the GNDE
+fits the target diffusion dynamics, we define a relative trajectory-wise training error using a
+discrete approximation of the maximum-in-time L2 error. Specifically, for each initial condition,
+we define
+Err(m) traj := max0≤ℓ≤Q
+(‖‖X (m) n (tℓ; ˆθ) − X ∗ n (m)(tℓ) ‖‖ )
+max0≤ℓ≤Q
+(‖‖X ∗n (m)(tℓ) ‖‖ ) .
+Here ∥ · ∥ denotes the Euclidean norm, applied componentwise to the node-feature vector at each
+time point, and Q is chosen sufficiently large so that the discrete maximum over {tℓ}Q ℓ=0 provides
+a reliable approximation of the continuous-time maximum, with Q = 100 in our experiments.
+The results are reported for each dynamics and graphon pair in Table 5, and a representative
+visualization of the resulting learned model is provided in Figure 6.
+21
+Figure 6: Ground truth, GNDE predicted dynamics, and absolute error plots for the four graph
+dynamics on a discrete graph of size 100 generated from the HSBM graphon. Plots show varying
+patterns of both spatial and temporal error accumulation across dynamics; while some dynamics
+exhibit short-time fidelity, others such as Allen-Cahn display spatially localized errors from early
+in the evolution.
+5 Implications and Future Work
+We now discuss the implications of our results and directions for future work.
+22
+Computational cost For a dense graph with n nodes, the computational cost of a single
+forward pass of a GNDE with T solver steps, L layers per step, K-hop aggregation, and feature
+dimension F is O(n2T LKF ), which scales quadratically in n and can be prohibitive for large
+graphs. When graphs are sampled from smooth or binary graphons, the approximation error to
+the graphon solution decays as O(n−r) for some r > 0 depending on the graphon’s regularity, in
+which r is Hölder smoothness exponent for smooth graphons, or relying on boundary complexity
+forbinarygraphons. Toachieveatargetaccuracy ε, itsufficestotake n ≳ ε−1/r, whichassociates
+to computational cost O(ε−2/rT LKF ).
+Size transferability bounds Estimates (14) and (19) provide quantitative bounds on the
+discrepancy between GNDE solutions over structurally similar graphs of different sizes n1 and
+n2, assuming shared convolutional filters. These bounds characterize the size transferability of
+GNDEs, showing how solution trajectories remain consistent as the graph scales, and highlight
+the role of graph structure (e.g., graphon regularity) and model smoothness (e.g., convolutional
+filters, activation functions) in enabling reliable transfer. Our analysis further indicates that
+transferability becomes more challenging for highly irregular graphs.
+Two-scale convergence of discretized GNDEs Discretized GNDEs can be obtained by
+applying numerical solvers to GNDEs, resulting in novel constructions of GNNs with residual
+connections. Despite their practical importance, no convergence analysis for these discretized
+GNDEs exists in the current literatures. Our convergence results show that GNDE solutions
+over size-n graphs converge uniformly in time to a Graphon-NDE solution with rate O(n−r),
+with r dependent on regularity of graphons. To ensure that such convergence behavior carries
+over to discretized GNDEs used in practice, we also need to control the numerical solver error.
+Specifically, if a solver with global error O(hp) is used, then to preserve the overall convergence
+to the graphon limit, we need to require hp ≪ n−r. This setup potentially reflects a two-
+scale convergence: as both the graph size increases and the time step decreases, the discretized
+numerical solutions of GNDEs will converge to the Graphon-NDE solution. In practice, this
+informs the choice of solver: for smooth GNDEs, high-order explicit methods (e.g., RK4) suffice,
+while stiff dynamics may call for implicit solvers to control long-term error growth. This principle
+ensures that the discretized model remains consistent across graph sizes and time resolutions.
+We leave a rigorous mathematical analysis of two-scale convergence for future studies.
+Future Directions Future work includes extending our trajectory analysis to GNDEs pa-
+rameterized by more general GNN architectures that admit a well-defined graphon limit. For
+example, within the spectral GNN framework, while our results are proved for static graphs, a
+time-varying graph sequence may be handled under suitable regularity assumptions on the graph
+evolution. One could also consider extensions to general message passing neural networks. Key
+challenges remain in generalizing to non-symmetric architectures, such as attention-based GNNs
+(Veličković et al., 2017; Yun et al., 2019), which will require novel technical approaches. Addi-
+tionally, extending our framework to graphs sampled stochastically from underlying graphons
+represents an important direction, requiring the integration of our trajectory-wise bounds with
+concentration tools for random graphs.
+Acknowledgment
+The authors thank the anonymous reviewers and the Associate Editor for their careful reading
+of the manuscript and for their valuable comments and suggestions, which helped improve the
+23
+presentation of this work. Mingsong Yan acknowledges support from a Simons travel grant.
+C. Kulick and S. Tang were supported by NSF DMS CAREER Grant No. 2340631.
+References
+Charu C. Aggarwal. Recommender systems, volume 1. Springer, 2016.
+RaghuArghal, EricLei, andShirinSaeediBidokhti. Robustgraphneuralnetworksviaprobabilis-
+tic lipschitz constraints. In Learning for Dynamics and Control Conference, pages 1073–1085.
+PMLR, 2022.
+Benny Avelin and Kaj Nyström. Neural ODEs as the deep limit of ResNets with constant
+weights. Analysis and Applications, 19(03):397–437, 2021.
+Nathalie Ayi and Nastassia Pouradier Duteil. Mean-field and graph limits for collective dynamics
+models with time-varying weights. Journal of Differential Equations, 299:65–110, 2021.
+Alain Barrat, Marc Barthelemy, Romualdo Pastor-Satorras, and Alessandro Vespignani. The
+architecture of complex weighted networks. Proceedings of the National Academy of Sciences,
+101(11):3747–3752, 2004.
+Torben Berndt, Benjamin Walker, Tiexin Qin, Jan Stühmer, and Andrey Kormilitzin. Permu-
+tation equivariant neural controlled differential equations for dynamic graph representation
+learning. Neurips, 2025.
+Joan Bruna, Wojciech Zaremba, Arthur Szlam, and Yann LeCun. Spectral networks and locally
+connected networks on graphs. arXiv preprint arXiv:1312.6203, 2013.
+John C. Butcher. Numerical Methods for Ordinary Differential Equations. John Wiley & Sons,
+2008.
+Chen Cai and Yusu Wang. Convergence of invariant graph networks. In International Conference
+on Machine Learning, pages 2457–2484. PMLR, 2022.
+Ben Chamberlain, James Rowbottom, Maria I. Gorinova, Michael Bronstein, Stefan Webb, and
+Emanuele Rossi. GRAND: Graph neural diffusion. In International Conference on Machine
+Learning, pages 1407–1418. PMLR, 2021.
+Ricky T. Chen, Yulia Rubanova, Jesse Bettencourt, and David K. Duvenaud. Neural ordinary
+differential equations. Advances in Neural Information Processing Systems, 31, 2018.
+Jeongwhan Choi, Hwangyong Choi, Jeehyun Hwang, and Noseong Park. Graph neural controlled
+differential equations for traffic forecasting. In Proceedings of the AAAI conference on artificial
+intelligence, volume 36, pages 6367–6374, 2022.
+Jeongwhan Choi, Seoyoung Hong, Noseong Park, and Sung-Bae Cho. GREAD: Graph neural
+reaction-diffusion networks. In International Conference on Machine Learning, pages 5722–
+5747. PMLR, 2023.
+Sajid M. Choudhury and M. A. Matin. Effect of FSS ground plane on second iteration of hex-
+aflake fractal patch antenna. In 2012 7th International Conference on Electrical and Computer
+Engineering, pages 694–697, 2012.
+24
+Matthieu Cordonnier, Nicolas Keriven, Nicolas Tremblay, and Samuel Vaiter. Convergence of
+message passing graph neural networks with generic aggregation on large random graphs.
+arXiv preprint arXiv:2304.11140, 2023.
+Harry Crane and Walter Dempsey. A framework for statistical network modeling. arXiv preprint
+arXiv:1509.08185, 2015.
+Mark Craven, Dan DiPasquo, Dayne Freitag, Andrew McCallum, Tom Mitchell, Kamal Nigam,
+and Seán Slattery. Learning to extract symbolic knowledge from the world wide web. In
+Proceedings of the Fifteenth National/Tenth Conference on Artificial Intelligence/Innovative
+Applications of Artificial Intelligence, AAAI’98/IAAI’98, page509–516, USA,1998.American
+Association for Artificial Intelligence. ISBN 0262510987.
+George Dasoulas, Kevin Scaman, and Aladin Virmaux. Lipschitz normalization for self-attention
+layers with application to graph neural networks. In International Conference on Machine
+Learning, pages 2456–2466. PMLR, 2021.
+John R. Dormand and Peter J. Prince. A family of embedded Runge-Kutta formulae. Journal
+of Computational and Applied Mathematics, 6(1):19–26, 1980.
+Sever S. Dragomir. Some Gronwall type inequalities and applications. Science Direct Working
+Paper, 0(S1574-0358):04, 2003.
+David Easley and Jon Kleinberg. Networks, crowds, and markets: Reasoning about a highly
+connected world, volume 1. Cambridge university press Cambridge, 2010.
+Kenneth Falconer. Fractal geometry: mathematical foundations and applications. John Wiley &
+Sons, 2014.
+Marc Finzi, Andres Potapczynski, Matthew Choptuik, and Andrew G. Wilson. A stable
+and scalable method for solving initial value PDEs with neural networks. arXiv preprint
+arXiv:2304.14994, 2023.
+Fernando Gama, Joan Bruna, and Alejandro Ribeiro. Stability properties of graph neural net-
+works. IEEE Transactions on Signal Processing, 68:5680–5695, 2020.
+Michelle Girvan and Mark E. Newman. Community structure in social and biological networks.
+Proceedings of the National Academy of Sciences, 99(12):7821–7826, 2002.
+ZhichaoHan, DavidS.Kammer, andOlgaFink. Learningphysics-consistentparticleinteractions.
+PNAS nexus, 1(5), 2022.
+Daniel Herbst and Stefanie Jegelka. Higher-order graphon neural networks: Approximation and
+cut distance. arXiv preprint arXiv:2503.14338, 2025.
+Paul W. Holland, Kathryn B. Laskey, and Samuel Leinhardt. Stochastic blockmodels: First
+steps. Social networks, 5(2):109–137, 1983.
+Weihua Hu, Matthias Fey, Marinka Zitnik, Yuxiao Dong, Hongyu Ren, Bowen Liu, Michele
+Catasta, and Jure Leskovec. Open graph benchmark: Datasets for machine learning on graphs.
+arXiv preprint arXiv:2005.00687, 2021.
+Zijie Huang, Yizhou Sun, and Wei Wang. Generalizing graph ODE for learning complex system
+dynamics across environments. In Proceedings of the 29th ACM SIGKDD Conference on
+Knowledge Discovery and Data Mining, page 798–809, 2023.
+25
+Zijie Huang, Jeehyun Hwang, Junkai Zhang, Jinwoo Baik, Weitong Zhang, Dominik Wodarz,
+Yizhou Sun, Quanquan Gu, and Wei Wang. Causal graph ODE: Continuous treatment effect
+modeling in multi-agent dynamical systems. In Proceedings of the ACM on Web Conference
+2024, pages 4607–4617, 2024.
+Arthur Jacot, Franck Gabriel, and Clément Hongler. Neural tangent kernel: Convergence and
+generalization in neural networks. Advances in Neural Information Processing Systems, 31,
+2018.
+Svante Janson. Graphons, cut norm and distance, couplings and rearrangements. arXiv preprint
+arXiv:1009.2376, 2010.
+Stefanie Jegelka. Theory of graph neural networks: Representation and learning. In The Inter-
+national Congress of Mathematicians, pages 1–23, 2022.
+Hawoong Jeong, Bálint Tombor, Réka Albert, Zoltan N. Oltvai, and A-L. Barabási. The large-
+scale organization of metabolic networks. Nature, 407(6804):651–654, 2000.
+Dmitry Kaliuzhnyi-Verbovetskyi and Georgi S. Medvedev. Sparse Monte Carlo method for
+nonlocal diffusion problems. SIAM Journal on Numerical Analysis, 60(6):3001–3028, 2022.
+Henry Kenlay, Dorina Thano, and Xiaowen Dong. On the stability of graph convolutional
+neural networks under edge rewiring. In ICASSP 2021-2021 IEEE International Conference
+on Acoustics, Speech and Signal Processing (ICASSP), pages 8513–8517, 2021a.
+Henry Kenlay, Dorina Thanou, and Xiaowen Dong. Interpretable stability bounds for spectral
+graph filters. In International Conference on Machine Learning, pages 5388–5397. PMLR,
+2021b.
+Nicolas Keriven and Samuel Vaiter. What functions can graph neural networks compute on
+random graphs? the role of positional encoding. Advances in Neural Information Processing
+Systems, 36:11823–11849, 2023.
+Nicolas Keriven, Alberto Bietti, and Samuel Vaiter. Convergence and stability of graph convolu-
+tional networks on large random graphs. Advances in Neural Information Processing Systems,
+33:21512–21523, 2020.
+Nicolas Keriven, Alberto Bietti, and Samuel Vaiter. On the universality of graph neural networks
+on large random graphs. Advances in Neural Information Processing Systems, 34:6960–6971,
+2021.
+Diederik P. Kingma and Jimmy Ba. Adam: A method for stochastic optimization. arXiv e-prints,
+pages arXiv–1412, 2014.
+Thomas N. Kipf and Max Welling. Semi-supervised classification with graph convolutional
+networks. arXiv preprint arXiv:1609.02907, 2016.
+Sanjukta Krishnagopal and Luana Ruiz. Graph neural tangent kernel: Convergence on large
+graphs. In International Conference on Machine Learning, pages 17827–17841. PMLR, 2023.
+Anders Krogh and John Hertz. A simple weight decay can improve generalization. Advances in
+Neural Information Processing Systems, 4, 1991.
+Thien Le and Stefanie Jegelka. Limits, approximation and size transferability for gnns on sparse
+graphs via graphops. Advances in Neural Information Processing Systems, 36, 2024.
+26
+Jure Leskovec, Kevin J. Lang, Anirban Dasgupta, and Michael W. Mahoney. Community struc-
+ture in large networks: Natural cluster sizes and the absence of large well-defined clusters.
+Internet Mathematics, 6(1):29–123, 2009.
+Ron Levie, Wei Huang, Lorenzo Bucci, Michael Bronstein, and Gitta Kutyniok. Transferability
+of spectral graph convolutional neural networks. Journal of Machine Learning Research, 22
+(272):1–59, 2021.
+Xixun Lin, Wenxiao Zhang, Fengzhao Shi, Chuan Zhou, Lixin Zou, Xiangyu Zhao, Dawei Yin,
+Shirui Pan, and Yanan Cao. Graph neural stochastic diffusion for estimating uncertainty in
+node classification. In Forty-first International Conference on Machine Learning, 2024.
+Zewen Liu, Xiaoda Wang, Bohan Wang, Zijie Huang, Carl Yang, and Wei Jin. Graph ODEs
+and beyond: A comprehensive survey on integrating differential equations with graph neural
+networks. arXiv preprint arXiv:2503.23167, 2025.
+László Lovász. Large networks and graph limits, volume 60. American Mathematical Society,
+2012.
+Xiao Luo, Jingyang Yuan, Zijie Huang, Huiyu Jiang, Yifang Qin, Wei Ju, Ming Zhang, and
+YizhouSun. Hope: High-ordergraphODEformodelinginteractingdynamics. InInternational
+Conference on Machine Learning, pages 23124–23139. PMLR, 2023.
+Sohir Maskey, Ron Levie, and Gitta Kutyniok. Transferability of graph neural networks: an
+extended graphon approach. Applied and Computational Harmonic Analysis, 63:48–83, 2023.
+Stefano Massaroli, Michael Poli, Jinkyoo Park, Atsushi Yamashita, and Hajime Asama. Dissect-
+ing neural ODEs. Advances in Neural Information Processing Systems, 33:3952–3963, 2020.
+Andrew K. McCallum, Kamal Nigam, Jason Rennie, and Kristie Seymore. Automating the
+construction of internet portals with machine learning. Information Retrieval, 3:127–163,
+2000.
+Georgi S. Medvedev. The nonlinear heat equation on dense graphs and graph limits. SIAM
+Journal on Mathematical Analysis, 46(4):2743–2766, 2014.
+Ron Milo, Shai Shen-Orr, Shalev Itzkovitz, Nadav Kashtan, Dmitri Chklovskii, and Uri Alon.
+Network motifs: simple building blocks of complex networks. Science, 298(5594):824–827,
+2002.
+Matthew W. Morency and Geert Leus. Graphon filters: Graph signal processing in the limit.
+IEEE Transactions on Signal Processing, 69:1740–1754, 2021.
+Galileo Namata, Ben London, Lise Getoor, and Bert Huang. Query-driven active surveying for
+collective classification. In Proceedings of the Workshop on Mining and Learning with Graphs,
+2012.
+Mark E. Newman. Analysis of weighted networks. Physical Review E—Statistical, Nonlinear,
+and Soft Matter Physics, 70(5):056131, 2004.
+Antonio Ortega, Pascal Frossard, Jelena Kovačević, José M. Moura, and Pierre Vandergheynst.
+Graph signal processing: Overview, challenges, and applications. Proceedings of the IEEE,
+106(5):808–828, 2018.
+27
+Thierry Paul and Emmanuel Trélat. From microscopic to macroscopic scale equations: mean
+field, hydrodynamic and graph limits. arXiv preprint arXiv:2209.08832, 2022.
+HongbinPei, BingzheWei, KevinChen-ChuanChang, YuLei, andBoYang. Geom-gcn: Geomet-
+ric graph convolutional networks. In International Conference on Learning Representations,
+2020.
+AI Perov. K voprosu o strukture integral’noı voronki. Nauc. Dokl. Vysšeıi Školy. Ser FMN, 2,
+1959.
+Michael Poli, Stefano Massaroli, Junyoung Park, Atsushi Yamashita, Hajime Asama, and
+Jinkyoo Park. Graph neural ordinary differential equations. arXiv preprint arXiv:1911.07532,
+2019.
+Benedek Rozemberczki, Carl Allen, and Rik Sarkar. Multi-scale attributed node embedding.
+arXiv preprint arXiv:1909.13021, 2021.
+Luana Ruiz, Luiz Chamon, and Alejandro Ribeiro. Graphon neural networks and the trans-
+ferability of graph neural networks. Advances in Neural Information Processing Systems, 33:
+1702–1712, 2020.
+Luana Ruiz, Luiz F. Chamon, and Alejandro Ribeiro. Graphon signal processing. IEEE Trans-
+actions on Signal Processing, 69:4961–4976, 2021a.
+Luana Ruiz, Luiz F. Chamon, and Alejandro Ribeiro. Graphon filters: Signal processing in
+very large graphs. In 2020 28th European Signal Processing Conference (EUSIPCO), pages
+1050–1054. IEEE, 2021b.
+Carl Runge. Über die numerische auflösung von differentialgleichungen. Mathematische Annalen,
+46(2):167–178, 1895.
+T Konstantin Rusch, Ben Chamberlain, James Rowbottom, Siddhartha Mishra, and Michael
+Bronstein. Graph-coupled oscillator networks. In International Conference on Machine Learn-
+ing, pages 18888–18909. PMLR, 2022.
+Michael Sander, Pierre Ablin, and Gabriel Peyré. Do residual neural networks discretize neural
+ordinary differential equations? Advances in Neural Information Processing Systems, 35:
+36520–36532, 2022.
+Aliaksei Sandryhaila and José M. Moura. Discrete signal processing on graphs. IEEE transac-
+tions on signal processing, 61(7):1644–1656, 2013.
+Franco Scarselli, Marco Gori, Ah C. Tsoi, Markus Hagenbuchner, and Gabriele Monfardini. The
+graph neural network model. IEEE Transactions on Neural Networks, 20(1):61–80, 2008.
+Larry Schumaker. Spline functions: basic theory. Cambridge university press, 2007.
+Prithviraj Sen, Galileo Namata, Mustafa Bilgic, Lise Getoor, Brian Gallagher, and Tina Eliassi-
+Rad. Collective classification in network data. The AI Magazine, 2008.
+David I. Shuman, Sunil K. Narang, Pascal Frossard, Antonio Ortega, and Pierre Vandergheynst.
+The emerging field of signal processing on graphs: Extending high-dimensional data analysis
+to networks and other irregular domains. IEEE Signal Processing Magazine, 30(3):83–98,
+2013.
+28
+Waclaw Sierpiński. Sur une courbe cantorienne qui contient une image biunivoque et continue
+de toute courbe donnée. C. R. Acad. Sci., Paris, 162:629–632, 1916. ISSN 0001-4036.
+Nitish Srivastava, Geoffrey Hinton, Alex Krizhevsky, Ilya Sutskever, and Ruslan Salakhutdinov.
+Dropout: a simple way to prevent neural networks from overfitting. The Journal of Machine
+Learning Research, 15(1):1929–1958, 2014.
+Lei Tang and Huan Liu. Relational learning via latent social dimensions. In Proceedings of
+the 15th ACM SIGKDD International Conference on Knowledge Discovery and Data Mining,
+page 817–826, 2009.
+Matthew Thorpe and Yves van Gennip. Deep limits of residual neural networks. Research in
+the Mathematical Sciences, 10(1):6, 2023.
+Petar Veličković, Guillem Cucurull, Arantxa Casanova, Adriana Romero, Pietro Lio, and Yoshua
+Bengio. Graph attention networks. arXiv preprint arXiv:1710.10903, 2017.
+Aladin Virmaux and Kevin Scaman. Lipschitz regularity of deep neural networks: analysis and
+efficient estimation. Advances in Neural Information Processing Systems, 31, 2018.
+E Weinan. A proposal on machine learning via dynamical systems. Communications in Mathe-
+matics and Statistics, 1(5):1–11, 2017.
+Song Wen, Hao Wang, Di Liu, Qilong Zhangli, and Dimitris Metaxas. Second-order graph ODEs
+for multi-agent trajectory forecasting. In 2024 IEEE/CVF Winter Conference on Applications
+of Computer Vision, pages 5079–5088, 2024.
+Louis-Pascal Xhonneux, Meng Qu, and Jian Tang. Continuous graph neural networks. In
+International Conference on Machine Learning, pages 10432–10441. PMLR, 2020.
+Xinyue Xia, Gal Mishne, and Yusu Wang. Implicit graphon neural representation. arXiv preprint
+arXiv:2211.03329, 2023.
+Ke Xu, Yuanjie Zhu, Weizhi Zhang, and Philip S. Yu. Graph neural ordinary differential
+equations-based method for collaborative filtering. In 2023 IEEE International Conference
+on Data Mining, pages 1445–1450. IEEE, 2023.
+Zhilin Yang, William Cohen, and Ruslan Salakhudinov. Revisiting semi-supervised learning with
+graph embeddings. In International Conference on Machine Learning, pages 40–48. PMLR,
+2016.
+Seongjun Yun, Minbyul Jeong, Raehyun Kim, Jaewoo Kang, and Hyunwoo J. Kim. Graph
+transformer networks. Advances in Neural Information Processing Systems, 32, 2019.
+A Proof of Theorem 3
+Prior to the detailed proof of Theorem 3, we present several useful observations. Under the
+assumption AS0, for T > 0, we define a constant
+hT := sup
+t∈[0,T ]
+max
+f,g∈[F ],ℓ∈[L],k∈ZK
+⏐⏐⏐h(ℓ,t) f gk ⏐⏐⏐ . (22)
+29
+Lemma 7. Let T > 0 and X ∈ C([0, T ]; L∞(I; R1×F )). Suppose that AS0 and AS1 hold. Then,
+for p ∈ [1, ∞], ℓ ∈ [L] and t ∈ [0, T ], it holds that
+‖‖‖X(ℓ,t) ‖‖‖
+Lp(I;R1×F ) ≤ F KhT Lσ
+‖‖‖X(ℓ−1,t) ‖‖‖
+Lp(I;R1×F ) ,
+where hT is defined in (22).
+Proof. Note that the updating rule of Graphon-NN gives
+X(ℓ,t) f = σ
+
+
+F∑
+g=1
+K−1∑
+k=0
+h(ℓ,t) f gk T k WX(ℓ−1,t) g
+
+ , f ∈ [F ], ℓ ∈ [L], t ∈ [0, T ].
+It follows that
+‖‖‖X(ℓ,t) f ‖‖‖ Lp(I) ≤ hT Lσ (K−1∑ k=0 ∥TW∥k Lp(I)→Lp(I) ) ‖‖‖‖‖‖ F∑ g=1 X(ℓ−1,t) g ‖‖‖‖‖‖ Lp(I) ≤ hT LσK √ F ‖‖‖X(ℓ−1,t) ‖‖‖ Lp(I;R1×F ) ,
+in which the first inequality is due to AS0, AS1 and triangle inequality; the second is according
+to the fact of ∥TW∥Lp(I)→Lp(I) ≤ ∥W∥L∞(I 2) ≤ 1 and the norm defined in Lp(I; R1×F ). The
+desired result immediately follows by rewriting the norm of X(ℓ,t).
+Proposition 8. Suppose that AS0 and AS1 hold. Let T > 0 and X, ~X ∈ C([0, T ]; L∞(I; R1×F )).
+Then for all t ∈ [0, T ], it holds that
+‖‖‖WNN(X(·, t); W, H(t)) − WNN( ~X(·, t); W, H(t)) ‖‖‖
+L∞(I;R1×F ) ≤ (F KhT Lσ)L
+‖‖‖X(·, t) − ~X(·, t) ‖‖‖
+L∞(I;R1×F ) .
+Proof. According to the Lipschitz continuity of activation function σ, similarly to the proof of
+Lemma 7 with p = ∞, we have
+‖‖‖X(ℓ,t) − ~X (ℓ,t)‖‖‖
+L∞(I;R1×F ) ≤ F KhT Lσ
+‖‖‖X(ℓ−1,t) − ~X (ℓ−1,t)‖‖‖
+L∞(I;R1×F ) . (23)
+Recall the notations X(·, t) = X(0,t), WNN(X(·, t); W, H(t)) = X(L,t) (similar for ~X). The desired
+result follows from recursively applying (23).
+Proof of Theorem 3. The proof is based on the Banach contraction mapping principle, adapting
+the argument of Medvedev (2014) to our setting of vector-valued dynamics with time-dependent
+coefficients. Let T > 0 be arbitrary but fixed, and 0 < τ < 1 2(F KhT Lσ )L . We define a closed
+subset SZ of the Banach space C([0, τ ]; L∞(I; R1×F )), associated with τ, by
+SZ :=
+{
+X : X ∈ C([0, τ ]; L∞(I; R1×F )), X(·, 0) = Z } ,
+equipped with the norm induced from C([0, τ ]; L∞(I; R1×F )). Moreover, we define an integral
+operator K : SZ → SZ by
+[KX](u, t) := Z(u) +
+∫ t
+0
+WNN(X(u, s); W, H(s))ds. (24)
+30
+It follows that we can rewrite the initial value problem (9) as the fixed point equation X = KX.
+We show below that the operator K is a contraction. For any X, ~X ∈ SZ, according to the
+definition of norm in C([0, τ ]; L∞(I; R1×F )), we have
+∥KX − K ~X∥SZ = sup
+t∈[0,τ ]
+∥KX(·, t) − K ~X(·, t)∥L∞(I;R1×F )
+= sup
+t∈[0,τ ]
+‖‖‖‖ ∫ t 0 WNN(X(·, s); W, H(s)) − WNN( ~X(·, s); W, H(s)) ds ‖‖‖‖ L∞(I;R1×F )
+≤ τ sup
+t∈[0,τ ]
+‖‖‖WNN(X(·, t); W, H(t)) − WNN( ~X(·, t); W, H(t)) ‖‖‖
+L∞(I;R1×F ) . (25)
+It follows from Lemma 8 that
+‖‖‖WNN(X(·, t); W, H(t)) − WNN( ~X(·, t); W, H(t)) ‖‖‖
+L∞(I;R1×F ) ≤ (F KhT Lσ)L∥X(·, t)−~X(·, t)∥L∞(I;R1×F ).
+By substituting the above estimate into (25), we obtain that
+∥KX − K ~X∥SZ ≤ τ (F KhT Lσ)L sup
+t∈[0,τ ]
+∥X(·, t) − ~X(·, t)∥L∞(I;R1×F )
+= τ (F KhT Lσ)L∥X − ~X∥SZ ≤ 1 2 ∥X − ~X∥SZ
+where the last inequality follows from the definition of τ. Therefore, the operator K is a contrac-
+tion. By the Banach contraction mapping principle, there exists a unique local solution ˆX ∈ SZ
+defined on the time interval [0, τ ] for the initial value problem (9). Taking ˆX(τ ) as the initial
+condition, we repeat the argument to extend the solution to [0, 2τ ]. In such a way, we can keep
+doing until the solution extends to [0, T ], and get a unique solution X ∈ C([0, T ]; L∞(I; R1×F )).
+According to AS0 and AS1, it follows that WNN(X(u, ·); W, H(·)) is continuous, that is, the
+integrand in (24) is continuous. Therefore, by the fundamental theorem of calculus, we see that
+KX is continuously differentiable about the second variable t. As KX = X, we conclude that
+X ∈ C1([0, T ]; L∞(I; R1×F )). This completes the proof.
+B Stability Analysis of Graphon-NDEs
+To lay a foundation for the subsequent proofs of the convergence result (Theorem 4) and also
+the convergence rate results (Theorems 5 and 6), this section focuses on the stability analysis of
+Graphon-NDEs. We proceed with several technical lemmas.
+Lemma 9. Let T1 and T2 be two bounded linear operators on L2(I). Let k be a given positive
+integer. If ∥T1∥L2(I)→L2(I) ≤ 1 and ∥T2∥L2(I)→L2(I) ≤ 1, then
+‖‖T k 1 − T k 2 ‖‖ L2(I)→L2(I) ≤ k∥T1 −
+T2∥L2(I)→L2(I).
+Proof. The result immediately follows by noting that T k 1 − T k 2 = ∑k−1 j=0 T k−j−1 1 (T1 − T2)T j 2 .
+Lemma 10 (Stability of Graphon-NNs). Let T > 0, X, ~X ∈ C([0, T ]; L∞(I; R1×F )), and
+graphons W, ~W. If AS0 and AS1 hold, then for any t ∈ [0, T ], it holds that
+‖‖‖WNN ( ~X(·, t); ~W, H(t) ) − WNN (X(·, t); W, H(t)) ‖‖‖
+L2(I;R1×F )
+≤ (F KhT Lσ)L
+(‖‖‖~X(·, t) − X(·, t) ‖‖‖
+L2(I;R1×F ) + LK
+‖‖T~W − TW ‖‖ L2(I)→L2(I) ∥X∥C([0,T ];L2(I;R1×F )) ) .
+31
+Proof. Recall that for f ∈ [F ], ℓ ∈ [L], t ∈ [0, T ], the updating rule of Graphon-NN gives
+X(ℓ,t) f = σ
+
+
+F∑
+g=1
+K−1∑
+k=0
+h(ℓ,t) f gk T k WX(ℓ−1,t) g
+
+ , ~X (ℓ,t) f = σ
+
+
+F∑
+g=1
+K−1∑
+k=0
+h(ℓ,t) f gk T k ~W ~X (ℓ−1,t) g
+
+ .
+By triangle inequality, we have
+‖‖‖~X (ℓ,t) f − X(ℓ,t) f ‖‖‖ L2(I) ≤ ∆1 + ∆2, where
+∆1 :=
+‖‖‖‖‖‖ σ   F∑ g=1 K−1∑ k=0 h(ℓ,t) f gk T k ~W ~X (ℓ−1,t) g   − σ   F∑ g=1 K−1∑ k=0 h(ℓ,t) f gk T k ~WX(ℓ−1,t) g   ‖‖‖‖‖‖ L2(I) ,
+∆2 :=
+‖‖‖‖‖‖ σ   F∑ g=1 K−1∑ k=0 h(ℓ,t) f gk T k ~WX(ℓ−1,t) g   − σ   F∑ g=1 K−1∑ k=0 h(ℓ,t) f gk T k WX(ℓ−1,t) g   ‖‖‖‖‖‖ L2(I) .
+Then by similar argument as in the proof of Lemma 7, we get
+∆1 ≤
+√
+F KhT Lσ
+‖‖‖~X (ℓ−1,t) − X(ℓ−1,t) ‖‖‖
+L2(I;R1×F ) ,
+∆2 ≤
+√
+F hT Lσ
+(K−1∑
+k=0
+‖‖‖T k ~W − T k W ‖‖‖ L2(I)→L2(I) ) ‖‖‖X(ℓ−1,t) ‖‖‖ L2(I;R1×F ) .
+Hence, we obtain that
+‖‖‖~X (ℓ,t) f − X(ℓ,t) f ‖‖‖ L2(I) ≤ √ F KhT Lσ ‖‖‖~X (ℓ−1,t) − X(ℓ−1,t) ‖‖‖ L2(I;R1×F )
++
+√
+F hT Lσ
+(K−1∑
+k=0
+‖‖‖T k ~W − T k W ‖‖‖ L2(I)→L2(I) ) ‖‖‖X(ℓ−1,t) ‖‖‖ L2(I;R1×F ) .
+It follows from Lemma 9 that
+K−1∑
+k=0
+‖‖‖T k ~W − T k W ‖‖‖ L2(I)→L2(I) ≤ K2 ‖‖T~W − TW ‖‖ L2(I)→L2(I) .
+Therefore,
+‖‖‖~X (ℓ,t) − X(ℓ,t) ‖‖‖
+L2(I;R1×F ) ≤F KhT Lσ
+‖‖‖~X (ℓ−1,t) − X(ℓ−1,t) ‖‖‖
+L2(I;R1×F )
++ F K2hT Lσ ‖‖T~W − TW ‖‖ L2(I)→L2(I) ‖‖‖X(ℓ−1,t) ‖‖‖ L2(I;R1×F ) .
+Then a recursion argument gives
+‖‖‖~X (L,t) − X(L,t) ‖‖‖
+L2(I;R1×F ) ≤ (F KhT Lσ)L
+‖‖‖~X (0,t) − X(0,t) ‖‖‖
+L2(I;R1×F )
++F K2hT Lσ ‖‖T~W − TW ‖‖ L2(I)→L2(I) L−1∑
+ℓ=0
+(F KhT Lσ)L−1−ℓ
+‖‖‖X(ℓ,t) ‖‖‖
+L2(I;R1×F ) .
+Note that by Lemma 7, we have
+‖‖‖X(ℓ,t) ‖‖‖
+L2(I;R1×F ) ≤ (F KhT Lσ)ℓ
+‖‖‖X(0,t) ‖‖‖
+L2(I;R1×F ) . Hence,
+‖‖‖~X (L,t) − X(L,t) ‖‖‖
+L2(I;R1×F ) ≤ (F KhT Lσ)L
+‖‖‖~X (0,t) − X(0,t) ‖‖‖
+L2(I;R1×F )
++ LK (F KhT Lσ)L ‖‖T~W − TW ‖‖ L2(I)→L2(I) ‖‖‖X(0,t) ‖‖‖ L2(I;R1×F ) .
+32
+Note that X(0,t) = X(·, t), X(L,t) = WNN (X(·, t); W, H(t)) (similar for ~X) and norm of X in
+C([0, T ]; L2(R1×F )) is defined as the supremum of ∥X(·, t)∥L2(I;R1×F ) about t ∈ [0, T ]. Therefore,
+the above inequality implies the desired result.
+The following result is a special case of Perov (1959) (also see Theorem 21 in Dragomir
+(2003)).
+Lemma 11 (Generalized Grönwall’s inequality). Let a, b and c be non-negative constants. Let
+u(t) be a non-negative function that satisfies the integral inequality u(t) ≤ c+
+∫ t
+0
+(
+au(s) + bu
+1
+2 (s)
+)
+ds,
+then we have u(t) ≤
+(
+c
+1
+2 exp(at/2) + exp(at/2)−1 a b )2 .
+Now given a sequence of graphons {Wn}∞ n=1 and (bounded) input feature functions {Zn}∞ n=1,
+we consider the following Graphon-NDEs
+∂
+∂t Xn(u, t) = WNN(Xn(u, t); Wn, H(t)),
+Xn(u, 0) = Zn(u).
+(26)
+We note that Theorem 3 guarantees the existence and uniqueness of the solution Xn of (26). We
+establish in the following that the error between solutions of (9) and (26) is bounded above by
+a linear combination of the initial feature error and graphon error.
+Theorem 12 (Stability of Graphon-NDEs). Suppose that AS0 and AS1 hold. Let X and Xn
+denote the solutions of (9) and (26), respectively. Then it holds that
+∥Xn − X∥C([0,T ];L2(I;R1×F )) ≤ P ∥Zn − Z∥L2(I;R1×F ) + Q∥TWn − TW∥L2(I)→L2(I), (27)
+where
+P := exp
+(
+T (F KhT Lσ)L
+)
+, Q := (P − 1)LK ∥X∥C([0,T ];L2(I;R1×F )) . (28)
+Proof. Denote ∆ = Xn − X. Taking the difference between (26) and (9), we have
+∂
+∂t ∆(u, t) = WNN(Xn(u, t); Wn, H(t)) − WNN(X(u, t); W, H(t)),
+∆(u, 0) = Zn(u) − Z(u).
+It follows that
+1
+2
+d
+dt ∥∆(·, t)∥2 L2(I;R1×F ) =
+⏐⏐⏐⏐ ∫ I ∂∆(u, t) ∂t (∆(u, t))⊤ du ⏐⏐⏐⏐
+=
+⏐⏐⏐⏐ ∫ I (WNN (Xn(u, t); Wn, H(t)) − WNN (X(u, t); W, H(t))) (∆(u, t))⊤ du ⏐⏐⏐⏐
+≤ ∥WNN(Xn(·, t); Wn, H(t)) − WNN(X(·, t); W, H(t))∥L2(I;R1×F ) ∥∆(·, t)∥L2(I;R1×F ).
+According to Lemma 10, we have
+∥WNN(Xn(·, t); Wn, H(t)) − WNN(X(·, t); W, H(t))∥L2(I;R1×F )
+≤ (F KhT Lσ)L | {z }
+denoted by a/2
+∥∆(·, t)∥L2(I;R1×F ) + LK (F KhT Lσ)L ∥TWn − TW∥L2(I)→L2(I) ∥X∥C([0,T ];L2(I;R1×F ))
+| {z }
+denoted by b/2
+.
+33
+Let δ(t) := ∥∆(·, t)∥2 L2(I;R1×F ). Then the above estimates lead to
+d
+dt δ(t) ≤ aδ(t) + b
+√
+δ(t),
+δ(0) = ∥Zn − Z∥2 L2(I;R1×F ) .
+Let s ∈ [0, T ] be arbitrary but fixed. We integrate with respect to t over [0, s], and get
+δ(s) ≤ δ(0) +
+∫ s
+0
+(
+aδ(t) + b
+√
+δ(t)
+)
+dt.
+We then apply the generalized Grönwall’s inequality (Lemma 11), and get
+δ(s) ≤
+(√
+δ(0)exp(as/2) + exp(as/2) − 1 a b )2 .
+By noting s ≤ T and plugging definitions of a, b and δ into the above inequality, we obtain
+∥∆(·, s)∥L2(I;R1×F ) ≤ P ∥Zn − Z∥L2(I;R1×F ) + Q ∥TWn − TW∥L2(I)→L2(I) ,
+with P and Q defined in (28). Since s is arbitrary in [0, T ], we take the supremum about s
+over [0, T ] for the above inequality, and immediately get (27) by recalling the norm defined in
+C([0, T ]; L2(I; R1×F )).
+C Proof of Theorem 4
+Proof of Theorem 4. By the assumption of {(Gn, ZGn )}∞ n=1 converging to (W, Z) in the sense of
+Definition 2, there exists a sequence {πn}∞ n=1 of permutations such that
+lim
+n→∞
+∥Wπn(Gn) − W∥□ = 0, lim n→∞ ∥Zπn(Gn) − Z∥L2(I;R1×F ) = 0. (29)
+We denote Wn := Wπn(Gn) and Zn := Zπn(Gn). It is known (Lemma E.6. in Janson (2010)) that
+limn→∞ ∥Wn − W∥□ = 0 if and only if limn→∞ ∥TWn − TW∥L2(I)→L2(I) = 0. Therefore, (29)
+implies
+lim
+n→∞
+∥TWn − TW∥L2(I)→L2(I) = 0, lim n→∞ ∥Zn − Z∥L2(I;R1×F ) = 0. (30)
+Then the desired result immediately follows from Theorem 12.
+D Proof of Theorems 5 and 6
+Proof of Theorem 5. Recall that ui := (i − 1)/n, Ii := [ui, ui+1), for each i ∈ [n]. According to
+definition (4) of Wn with (11), we have
+∥W − Wn∥2 L2(I 2) = ∑
+i,j∈[n]
+∫
+Ii×Ij
+|W(u, v) − W(ui, uj )|2 dudv.
+According to AS2, we obtain that
+∥W − Wn∥2 L2(I 2) ≤ A2 1 ∑
+i,j∈[n]
+∫
+Ii×Ij
+(|u − ui| + |v − uj |)2α1 dudv. (31)
+34
+For each i, j ∈ [n], direct computation gives
+∫
+Ii×Ij
+(|u − ui| + |v − uj |)2α1 dudv = 22α1+2 − 2 (2α1 + 1)(2α1 + 2) 1 n2α1+2 ,
+which combining with (31) gives
+∥W − Wn∥2 L2(I 2) ≤ A2 1 22α1+2 − 2 (2α1 + 1)(2α1 + 2) 1 n2α1 . (32)
+Denote Z = [Zf : f ∈ [F ]] and Zn = [(Zn)f : f ∈ [F ]]. According to definition Zn of (6) with
+(12), we have
+∥Z − Zn∥2 L2(I;R1×F ) = ∑
+f ∈[F ]
+∥Zf − (Zn)f ∥2 L2(I) = ∑
+f ∈[F ]
+∑
+j∈[n]
+∫
+Ij
+|Zf (u) − Zf (uj )|2du. (33)
+It follows from AS3 that for each f ∈ [F ] and j ∈ [n],
+∫
+Ij
+|Zf (u) − Zf (uj )|2du ≤ A2 2
+∫
+Ij
+(u − uj )2α2 du = A2 2 2α2 + 1 1 n2α2+1 .
+Therefore, from (33), we get
+∥Z − Zn∥2 L2(I;R1×F ) ≤ A2 2F 2α2 + 1 1 n2α2 . (34)
+Recall we have established in Theorem 12 that
+∥Xn − X∥C([0,T ];L2(I;R1×F )) ≤ P ∥Zn − Z∥L2(I;R1×F ) + Q∥TWn − TW∥L2(I)→L2(I),
+which combining with estimates (32) and (34) and the fact of
+∥TWn − TW∥L2(I)→L2(I) ≤ ∥Wn − W∥L2(I 2) ,
+further implies
+∥Xn − X∥C([0,T ];L2(I;R1×F )) ≤ P A2
+√
+F
+2α2 + 1
+1
+nα2 + QA1
+√
+22α1+2 − 2
+(2α1 + 1)(2α1 + 2)
+1
+nα1 ≤ C nmin{α1,α2} ,
+where C is defined by
+C := exp
+(
+T (F KhT Lσ)L
+) (
+A2
+√
+F
+2α2 + 1 + LK ∥X∥C([0,T ];L2(I;R1×F )) A1
+√
+22α1+2 − 2
+(2α1 + 1)(2α1 + 2)
+)
+.
+(35)
+This completes the proof of (13). The estimate (14) can be immediately obtained from (13) and
+the triangle inequality.
+Lemma 13. Suppose that Ω ⊂ Rd and f ∈ L2(Ω). Let |Ω| be the volume of Ω. Then the
+constant h := 1 |Ω| ∫ Ω f (u)du, is the best constant approximation of f, i.e., inf{∥f − c∥L2(Ω) : c ∈
+R} = ∥f − h∥L2(Ω).
+35
+Proof. We define a function J (c) := ∥f − c∥2 L2(Ω), c ∈ R. Note that J is a convex quadratic
+function, and its minimum is attained at c = h.
+Proof of Theorem 6. We begin with estimating ∥W − Wn∥L2(I 2) using the box-counting dimen-
+sion argument from Theorem 4.1 of Medvedev (2014). Recall that Nδ (∂W+) denotes the number
+of δ-mesh cubes that intersect the boundary ∂W+. We set δ = 1/n. Recall that Wn is defined by
+(4) with the adjacency matrix generated by (15). Observe that if a mesh cube is fully contained
+within the support W+ (where W(u, v) = 1) or fully outside it (where W(u, v) = 0), then Wn
+and W are identical on that cube. Therefore, the function values of Wn and W can only differ
+over cubes that intersect ∂W+. The number of such cubes is N1/n(∂W+), and the area of each
+cube is 1/n2. This implies
+∥W − Wn∥2 L2(I 2) =
+∫
+I
+|W(u, v) − Wn(u, v)|2dudv ≤ N1/n(∂W+) 1 n2 . (36)
+According to definition (17) of upper box-counting dimension, for any ϵ ∈ (0, 2 − b), there exists
+Nϵ,W ∈ N such that when n > Nϵ,W,
+log N1/n(∂W+)
+− log(1/n) < b + ϵ. Therefore, N1/n(∂W+) ≤ nb+ϵ,
+which combining with (36) yields
+∥W − Wn∥L2(I 2) ≤ n−(1− b+ϵ 2 ). (37)
+We next estimate ∥Z − Zn∥L2(I;R1×F ). Recall that Zn is the induced graphon feature function
+associated with the graph feature matrix generated in the way of (16). Let Z′ n be the induced
+graphon feature function associated with the graph feature matrix generated in the way of (12).
+It has been shown in the proof of Theorem 5 that, with assumption AS3, ∥Z − Z′ n∥L2(I;R1×F ) ≤
+A2
+√
+F
+2α2+1
+1
+nα2 . According to Lemma 13, we know that ∥Z − Zn∥L2(I;R1×F ) ≤ ∥Z − Z′ n∥L2(I;R1×F ).
+Therefore,
+∥Z − Zn∥L2(I;R1×F ) ≤ A2
+√
+F
+2α2 + 1
+1
+nα2 . (38)
+With a similar argument in the proof of Theorem 5, by Theorem 12 and estimates (37) and (38),
+we have
+∥Xn − X∥C([0,T ];L2(I;R1×F )) ≤ P A2
+√
+F
+2α2 + 1
+1
+nα2 + Qn−(1− b+ϵ 2 ) ≤ ~C nmin{1− b+ϵ 2 ,α2} ,
+where ~C is defined by
+~C := exp
+(
+T (F KhT Lσ)L
+) (
+A2
+√
+F
+2α2 + 1 + LK ∥X∥C([0,T ];L2(I;R1×F ))
+)
+. (39)
+This proves (18). The estimate (19) can be obtained from (18) and the triangle inequality.
+E Details of Numerical Experiments
+E.1 Graphon Convergence Rates
+Graphons We include three graphon experiments to complement our study in Section 4.1
+and further verify our main results. We utilize one additional weighted graphon, an extremely
+oscillatory Lipschitz graphon defined by:
+W(u, v) = 1 2 (1 + sin(20πx) sin(20πy)) . (40)
+36
+We also experiment with two additional {0, 1}-valued graphons. We create a checkerboard
+graphon with box-counting dimension 1 but with extremely similar structure to the oscillatory
+Lipshitz graphon, and a Sierpiński carpet fractal (Sierpiński, 1916) with box-counting dimension
+about 1.89. We illustrate these graphons in Figure 7.
+Figure 7: Oscillatory Lipschitz (left), Checkerboard (center), and Sierpinski (right) graphons.
+Additional Experiment Details For each graphon considered, we conduct 100 trials with
+independent random initializations, including both random weight initialization of the GNDE
+model and random input features. Specifically, we sample {ak} and {bk} i.i.d. from the uniform
+distributionon [−1, 1]andgenerateinitialconditionsusingrandomFourierpolynomialsofdegree
+D = 10, defined by Z(u) := ∑D k=1 ak cos(2πku) + bk sin(2πku). We compute the slope of the
+log-log line of best fit to approximate rate of convergence for each individual configuration and
+report the mean and standard deviation in Figures 9 and 10. For the Hölder- 1 2 graphon case,
+we take the initial feature function as Z(u) = ∑D k=1 ak cos(2πbku) with ak = ak and bk = bk
+with a = 1/
+√
+b and a sampled i.i.d. from [3, 10]. This construction approximates an initial
+feature function that is Hölder- 1 2 . While the finite truncation is smooth, for sufficiently large D
+it exhibits the characteristic roughness of Hölder- 1 2 functions with fast-growing derivatives. This
+altered feature function allows empirical verification of Theorem 5 when the Hölder constants
+of both the graphon and the feature function are no longer 1.
+All experiments were carried out locally on 4 Nvidia A4000 GPUs. As there is no training
+step, experiment runtimes are fast.
+Figure 9: Hölder Tent (left), Tent (center-left), HSBM (center-right), and Hexaflake (right)
+graphon convergence with error bars displayed.
+37
+Figure 8: Convergence rates of GNDE solutions. Relative errors between GNDE and
+Graphon-NDE solutions on graphs sampled from the three additional graphons: (1) Oscillatory
+Lipschitz graphon, matching the expected O(1/n) rate, (2) checkerboard graphon (box counting
+dimension 1) with slower observed rate despite similarity to the Oscillatory Lipschitz graphon
+and (3) Sierpiński carpet graphon (fractal boundary with box counting dimension 1.89). The
+checkerboard graphon yields faster convergence than the Sierpiński carpet graphon, again con-
+sistent with the trend indicated in Theorem 6.
+Figure 10: Oscillatory Lipschitz (left), Checkerboard (center), and Sierpiński (right) graphon
+convergence with error bars displayed.
+Analysis Our Lipschitz graphon rate continues to consistently match O(1/n) regardless of
+the relative complexity of the graphon function used. For our {0, 1}-valued graphons, we see
+the checkerboard graphon, even though structurally similar to the Lipschitz graphon, converges
+slower with rate O(1/n0.87), empirically verifying the meaningful divergence between the two
+cases. There is relatively low variance from the mean for each of the Lipschitz graphons, but
+relatively high variance for each of the {0, 1}-valued graphons, mainly due to the hard problem
+of sampling from binary graphons whose support has a fractal boundary resulting in several
+outliers over the 100 trials. The observed high variance underscores the importance of our
+theoretical analysis, as theoretical worst-case guarantees are particularly useful in numerically
+unstable regimes.
+F Real Data Node Classification: Additional Details
+Dataset Statistics We experiment with a variety of the most popular graph node classifi-
+cation datasets, including homophilic and heterophilic datasets of various sizes. We adapt the
+literature standard split configurations for each dataset: for the heterophilic datasets, we adopt
+38
+the 60/20/20 random splits of Pei et al. (2020); for the citation networks, we use the Planetoid
+splits of Yang et al. (2016); and for the ogbn-arxiv dataset, we use the fixed splits of Hu et al.
+(2021). The comprehensive dataset statistics and split configurations are in Tables 6 and 7.
+Dataset Name Nodes Edges Features Classes Homophily
+Actor 7,600 30,019 932 5 0.2188
+Chameleon 2,277 36,101 2,325 5 0.2350
+Cornell 183 298 1,703 5 0.1309
+Citeseer 3,327 9,228 3,703 6 0.7391
+Cora 2,708 10,556 1,433 7 0.8100
+Pubmed 19,717 88,651 500 3 0.8024
+ogbn-arxiv 169,343 2,332,486 128 40 0.6551
+Squirrel 5,201 217,073 2,089 5 0.2239
+Texas 183 325 1,703 5 0.1077
+Wisconsin 251 515 1,703 5 0.1961
+Table 6: Dataset statistics.
+Dataset Name Training Validation Testing
+Actor 60% 20% 20%
+Chameleon 60% 20% 20%
+Cornell 60% 20% 20%
+Citeseer 120 500 1000
+Cora 140 500 1000
+Pubmed 60 500 1000
+ogbn-arxiv 90,941 29,799 48,603
+Squirrel 60% 20% 20%
+Texas 60% 20% 20%
+Wisconsin 60% 20% 20%
+Table 7: Dataset split configurations.
+Hyperparameter Selection and Model Architecture Model training hyperparameters
+were selected through a grid search, optimizing performance on the full Cora dataset as the
+evaluation metric. The same hyperparameters were consistently applied across all datasets and
+subgraph sizes to ensure fairness and comparability. We employed the Adam optimizer with
+default hyperparameters β1 = 0.9 and β2 = 0.999. To enhance regularization and convergence,
+we incorporated a dropout ratio (Srivastava et al., 2014) and a weight decay parameter (Krogh
+and Hertz, 1991), as detailed in Table 8. We utilized the classical fourth-order Runge-Kutta
+solver (Runge, 1895; Butcher, 2008) for all GNDE evaluations, as it provides a favorable balance
+between computational efficiency and accuracy.
+In all cases, training was performed over 3000 epochs, with light early stopping criteria in
+place to mitigate overfitting; training was terminated early in the rare cases where model valida-
+tion loss did not drop for 500 consecutive epochs. Early stopping triggered most frequently for
+smaller training subgraphs, where the validation loss tends to plateau before the model has fully
+converged; at the 10% subgraph level roughly half of runs terminated early, falling to under 5%
+by the 30% subgraph and under 1% beyond that. Runs that triggered early stopping produced
+39
+test accuracies a few percentage points below those that completed full training, consistent with
+the model not having fully converged on very small subgraphs. Because early stopping incidence
+is negligible for subgraphs at or above 30% of the full graph, it does not materially affect the
+reported results. After training, the model was transferred to the full graph and evaluated.
+Twenty random sequences of subgraphs were constructed for each dataset. On every such se-
+quence, twenty randomly initialized models were trained on each subgraph. Results reported
+are the mean and standard deviation over all trials and weight initializations. All experiments
+were performed locally on 4 Nvidia A4000 GPUs.
+Hyperparameter Name Grid Search Choices Final Choice
+Learning Rate {10−2, 10−3, 10−4, 10−5} 10−3
+Weight Decay {5 · 10−4, 10−4, 5 · 10−5} 5 · 10−4
+GNN Head Dropout {0.2, 0.4, 0.6} 0.4
+GNDE Hidden Features {16, 32, 64} 64
+Table 8: Hyperparameters used for model training, including grid search choices and final values.
+Model Part (Input, Hidden, Output) Features L K Activation Dropout
+GNN Head (Varied, 64, 64) 1 2 ReLU 0.4
+GNDE (64, 64, 64) 2 2 ReLU 0.9
+GNN Tail (64, 64, Varied) 1 1 None 0
+Table 9: Architecture details for the GNN Head, GNDE, and GNN Tail components of the
+model.
+40

@@ -1,0 +1,695 @@
+PINN-Cast: Exploring the Role of
+Continuous-Depth NODE in Transformers and
+Physics Informed Loss as Soft Physical
+Constraints in Short-term Weather Forecasting
+Hira Saleem1[0009−0000−9046−0446], Flora Salim1[0000−0002−1237−1664], and
+Cormac Purcell1[0000−0002−7491−7386]
+University of New South Wales, Sydney, NSW, Australia
+{h.saleem,flora.salim,cormac.purcell}@unsw.edu.au
+Abstract. Operational weather prediction has long relied on physics-
+based numerical weather prediction (NWP), whose accuracy comes at
+the cost of substantial compute and complex simulation workflows. Re-
+cent transformer-based forecasters offer efficient data-driven alternatives,
+however transformers are physics-agnostic models. Additionally, stan-
+dard transformer encoders evolve representations through discrete layer
+updates that may be less suited to modeling smooth latent dynamics.
+In this work, we propose a continuous-depth transformer encoder for
+weather forecasting that integrates Neural Ordinary Differential Equa-
+tion (Neural ODE) dynamics within each encoder block. Specifically, we
+replace discrete residual updates with ODE-based updates solved using
+adaptive numerical integration. We also introduce a two-branch atten-
+tion module that combines conventional patch-wise self-attention with
+an auxiliary branch that applies a derivative operator to attention log-
+its, providing an additional change-sensitive interaction signal. To fur-
+ther align forecasts with governing principles, we propose a customized
+physics-informed training objective that enforces physical consistency as
+a soft constraint. We evaluate the proposed method against a standard
+discrete transformer baseline and an existing continuous-time Neural
+ODE forecasting variant, demonstrating the importance of PINN-Cast
+in short term weather forecasting.
+Keywords: Hybrid Computational Methods · Physics-Informed Ma-
+chine Learning · Data-Driven Weather Forecasting.
+1 Introduction
+Weather forecasting can be viewed as a continuously evolving physical process
+governed by time-dependent partial differential equations (PDEs) that describe
+the spatiotemporal evolution of key atmospheric variables (e.g., temperature,
+pressure, humidity, and wind). In operational settings, these governing equations
+are solved numerically via large-scale simulation pipelines (numerical weather
+prediction, NWP), which require sophisticated discretizations, high-performance
+arXiv:2604.27313v1  [cs.LG]  30 Apr 2026
+2 H. Saleem et al.
+computing (HPC) resources, and careful management of computational cost [1,
+2,20].
+While such full-fidelity NWP systems remain the foundation of operational
+forecasting, they are also complex to develop, expensive to run at scale, and
+difficult to iterate on rapidly when exploring new modeling ideas. Motivated
+by the broader goal of advancing computationally efficient scientific modeling,
+this work is positioned as an exploratory study which investigates whether (i)
+continuous-depth Neural ODE (NODE) dynamics inside transformer blocks and
+(ii) physics-informed soft constraints can improve learning stability and physical
+plausibility in data-driven forecasting at moderate resolution.
+Recent advances in artificial intelligence (AI), particularly deep learning and
+transformer-based architectures particularly Vision Transformer (ViT) [9], have
+enabled data-driven weather forecasting models that achieve strong predictive
+accuracy and high throughput [3,18,19]. However, typical transformer encoders
+update hidden representations through a fixed number of discrete residual steps,
+which may be less suited to representing smoothly evolving dynamics. This
+motivates hybrid architectures that integrate continuous-depth dynamics into
+attention-based models.
+Toadvancephysics-awareforecastingwithinacomputationallyefficienttrans-
+former framework, we propose PINN-Cast, a continuous-depth transformer en-
+coder for weather forecasting by integrating Neural Ordinary Differential Equa-
+tion (NODE) [7] updates inside each transformer block. Specifically, we represent
+the hidden state evolution as an initial value problem, where dh(t) dt = fθ (h(t), t),
+and fθ is parameterized by a neural network. In our implementation, fθ is real-
+ized as a lightweight multilayer perceptron. These NODE [7] updates replace the
+conventional discrete residual transformations applied after attention and after
+the feed-forward network, yielding continuous-depth feature evolution within the
+encoder.
+In addition, we propose a two-branch attention mechanism that augments
+standard patch-wise self-attention with an auxiliary derivative-based branch.
+The derivative branch computes finite differences of attention logits providing a
+complementary change-sensitive interaction signal. Finally, we incorporate phys-
+ical constraints through soft penalties via a customized physics-informed loss
+derived from fundamental relationships associated with thermodynamics and
+kinetic energy. This objective discourages violations of established physical cou-
+plings between temperature and wind evolution, guiding learning toward fore-
+casts that are not only data-consistent but also physically plausible. In summary,
+our contributions are as follows:
+1. Two-branch attention with derivative-based interaction: We propose
+an attention module that fuses patch-wise self-attention with an auxiliary
+branchthatappliesafinite-differenceoperatortoattentionlogitsintroducing
+a change-sensitive interaction signal.
+2. Continuous-depth transformer encoder via NODEs: We introduce
+NODE layers within the transformer encoder to replace discrete residual
+PINN-Cast 3
+updates with continuous-depth latent dynamics, yielding smoother and more
+stable representation evolution.
+3. Physics-informed soft constraints: We design a customized physics-
+informed loss based on thermodynamic and kinetic-energy relationships to
+penalize physically inconsistent behavior during training.
+4. Evaluation: We evaluate PINN-Cast on WeatherBench at 5.625◦ resolution
+against (i) a discrete-depth transformer baseline and (ii) a continuous-time
+Neural ODE-based forecasting variant, demonstrating the impact of ODE-
+based encoder updates and physical consistency on forecast accuracy.
+2 Related Work
+Currently, operational weather forecasting systems (IFS) [10] approximate at-
+mospheric evolution by numerically discretizing and integrating the governing
+equations, while representing unresolved processes through physical parameteri-
+zations. While highly accurate, the forecast skill is bounded by initial-condition
+uncertainty, model error/parameterizations and high computational costs.
+Meanwhile, recent data-driven forecasting models learn forecast operators
+directly from data and deliver competitive skill with substantially lower infer-
+ence cost, motivating hybrid and physics-aware approaches alongside traditional
+NWP. FourCastNet [22,16] introduced operator-learning for global forecasting
+showing that Fourier based models can approximate atmospheric evolution with
+very fast inference. On the other hand, GraphCast [17] achieved state-of-the-art
+medium-range performance using multi-mesh graph neural networks. Utilizing
+transformer’s long range dependency, weather forecasting models such as Pangu-
+Weather [4] demonstrated strong medium-range skill with a 3D Earth-specific
+transformer. Building on the need for broader generalization across variables
+and tasks, ClimaX [18] reframed forecasting as a foundation-model problem
+enabling flexible multi-variable, multi-task transfer. Subsequently, FengWu [5]
+and FuXi [6] advanced long-lead forecasting via large-scale architectures and
+multi-stage/cascaded strategies to control error growth. Stormer [19] further
+showed scalable transformer forecasters with improved robustness across lead
+times through training objectives for variable dynamics. ArchesWeather [8] re-
+visited efficient attention and architectural priors to improve practicality without
+sacrificing accuracy.
+Complementing these discrete space–time predictors, ClimODE [24] intro-
+duced a continuous-time, Neural ODE-based formulation to better reflect at-
+mospheric transport dynamics (e.g., advection) and move forecasting toward
+smoother latent evolution, highlighting the promise of continuous-depth model-
+ing even when peak accuracy still lags the largest discrete forecasters. Beyond
+purely data-driven evolution, NeuralGCM [15] moved further toward physics-
+consistent learning by coupling neural parameterizations with a differentiable
+dynamical core without sacrificing skill.
+While the above models demonstrate impressive accuracy and scalability,
+a large subset of state-of-the-art neural forecasters still advance time through
+4 H. Saleem et al.
+discrete rollouts and evolve internal features via discrete layer-wise residual up-
+dates, and in many purely data-driven designs physical consistency is learned
+only implicitly from data rather than being explicitly encouraged. In contrast,
+continuous-time and physics-aware directions such as ClimODE [24] and Neu-
+ralGCM [15] highlight the value of incorporating smoother dynamics and phys-
+ical structure, but they also motivate the need for architectures that can retain
+transformer-level expressivity while integrating continuous-depth evolution and
+lightweight physics regularization. Addressing this gap, our work replaces dis-
+crete residual updates with Neural ODE dynamics solved via adaptive integra-
+tion, augments standard attention with a change-sensitive two-branch mecha-
+nism (including a derivative-operator signal on attention logits), and introduces
+a custom physics-informed training objective as a soft constraint, together aim-
+ing to improve short-term forecast fidelity while better aligning learned dynamics
+with governing principles.
+3 Methodology
+3.1 Notation
+Throughout this section, we use the following notation. B denotes the batch size,
+H and W denotes the Latitude-Longitude grid. V is the number of atmospheric
+variables. N the number of patch tokens, C the embedding dimension, Nh the
+number of attention heads, and dh = C/Nh the per-head dimension. Wqkv ∈
+RC×3C is a learned linear projection that produces queries, keys, and values
+jointly.
+3.2 Problem Formulation
+Given an input multivariate weather field Xt ∈ RV ×H×W at time t. The goal is
+to learn a forecaster fθ that predicts the future state at a lead time ∆ (e.g., ∆
+hours). All forecasts are produced via a single forward pass. The model directly
+predicts the state at each target lead time ∆.
+ˆXt+∆ = fθ (Xt, ∆) , ˆXt+∆ ∈ RV ×H×W . (1)
+3.3 Two-Branch Attention with Neural ODE Integration:
+We extend the ClimaX variable-tokenization framework [18] by introducing a
+Two-Branch Attention mechanism paired with Neural ODE [7] based residual
+updates inside each transformer block. The complete architecture diagram is
+shown in Figure 1. Our attention uses a single shared query-key-value projection,
+but applies it through two computational paths: (i) a patch-wise self-attention
+branch and (ii) a derivative-based attention branch. Although both branches are
+initialized from the same projected tensors (q, k, v), they achieve complementary
+roles because they apply different transformations and reshaping.
+Given tokenized patch embeddings x ∈ RB×N ×C , we compute a shared pro-
+jection [q, k, v] = Wqkvxandreshapeintomulti-headform q, k, v ∈ RB×Nh ×N ×dh ,
+where C = Nh · dh.
+PINN-Cast 5
+Patch Attention (PA): Thefirstbranchperformsstandardscaleddot-product
+attention over the patch tokens within each sample:
+Apa = Softmax
+( qk⊤
+√dh
+)
+, PA(x) = Apav, (2)
+yielding PA(x) ∈ RB×Nh ×N ×dh . This branch aggregates information across spa-
+tial patches, enabling each patch to attend to other regions of the same at-
+mospheric state. It primarily captures spatial similarity and long-range depen-
+dencies, supporting global context and multi-scale pattern representation (e.g.,
+coherent large-scale structures).
+Derivative-based attention (DA): The second branch uses the same (q, k, v)
+but reinterprets the computation by reshaping across the combined sample/head
+axis at each patch index:
+qs, ks, vs ∈ RN ×(BNh )×dh .
+Similarity logits are computed as
+S = qsk⊤ s√dh , (3)
+followed by a first-order finite difference of the logits along the re-indexed atten-
+tion axis obtained by merging the batch and head dimensions (i.e., the (B ·Nh)
+index), implemented by subtracting consecutive slices and padding:
+∆S = S:,2: − S:,:−1, ∆S ← Pad(∆S). (4)
+Attention weights and the branch output are then
+Ada = Softmax(∆S), DA(x) = Adavs. (5)
+The result is reshaped back to RB×Nh ×N ×dh . Rather than using raw similar-
+ity scores, this branch operates on changes in similarity induced by the finite-
+difference operator. Consequently, it emphasizes relative variation in interaction
+strengths (i.e., where attention logits change sharply), providing a complemen-
+tary change-sensitive signal to PA. This helps highlight transitions in patch rela-
+tionships (e.g., boundaries or rapidly varying interaction patterns), even though
+the branch starts from the same shared (q, k, v) projections.
+Fusion. The two branch outputs are concatenated and projected back to the
+embedding dimension:
+TA(x) = Wo[PA(x) ∥ DA(x)] ∈ RB×N ×C , (6)
+matching the implementation where concatenation occurs along the per-head
+feature dimension, followed by an output projection.
+6 H. Saleem et al.
+3.4 Neural ODE-Based Residual Updates:
+The fused attention output is updated via residual updates formulated as ini-
+tial value problems and approximated via adaptive numerical integration imple-
+mented as Neural ODEs. For a hidden state h ∈ RB×N ×C , we define the ODE
+dynamics as an initial value problem:
+dz(t)
+dt = fθ (z(t), t), z(0) = h, (7)
+The input hidden state h is passed as the initial condition z(0) to an ODE
+solver, which integrates the learned dynamics fθ which is parameterized as a
+two-layer MLP with ReLU activation and hidden dimension matching the input
+dimension C. The solution is computed from t ∈ [0, 1] using odeint with an
+adaptive solver (default dopri5) and specified tolerances. The output z(1) serves
+as the updated hidden state.
+ODESolve(h) = z(1). (8)
+One ODE-Transformer block then applies two ODE-governed residual updates:
+one to the normalized attention pathway and one to the normalized MLP path-
+way:
+h ← h + ODESolve(LN(TA(h))) , h ← h + ODESolve(LN(MLP(h))) . (9)
+These continuous-depth updates replace discrete residual transformations, pro-
+moting smoother feature evolution through the continuous ODE formulation
+while retaining the standard transformer decomposition into attention and feed-
+forward components.
+3.5 Latitude Weighted Physics Informed Loss Function
+We use latitude weighted mean squared error to compute loss for the predicted
+variables.
+Llat−weight = 1 V × H × W
+N∑
+n=1
+H∑
+i=1
+W∑
+j=1
+(Li)( ˆX n,i,j t+∆t − X n,i,j t+∆t)2 (10)
+where Li accounts for Latitude weights:
+L(i) = cos(lat(i))
+1
+H
+∑H
+i′ =1 cos(lat(i′))
+Additionally, we introduce two physics-motivated auxiliary penalty terms in-
+spired by kinetic energy and temperature advection. Kinetic energy in atmo-
+spheric science refers to the energy associated with the motion of air masses.
+Thermodynamic balance equation describes the evolution of temperature in an
+air parcel due to processes like heat addition and pressure changes.
+PINN-Cast 7
+Lkinetic =
+⏐⏐⏐⏐ 1 2 (u2 pred + v2 pred) − 1 2 (u2 true + v2 true) ⏐⏐⏐⏐ (11)
+where u is the eastward wind component (m/s) and v is the northward wind
+component (m/s).
+We compute a thermodynamic balance penalty by forming first-order finite-
+difference approximations of the temperature tendency and spatial gradients,
+and then minimizing the mean squared residual of an advection balance.
+Lthermo = E
+[( ∆T
+∆t + u ∆T ∆x + v ∆T ∆y )2] , (12)
+where ∆T ∆t , ∆T ∆x and ∆T ∆y are first-order finite-difference approximations of the
+temperature tendency and spatial gradients computed on the native grid. The
+terms ∆T ∆x and ∆T ∆y approximate horizontal advection using the predicted wind
+components (u, v).
+Lossphysics = Llat−weight + α × Lkinetic + β × Lthermo (13)
+where α and β are the weight factors for physics based loss. The resulting the
+loss function is inspired by physical principles, however it does not enforce strict
+physical laws but instead guides the model toward outputs that are consistent
+with physical expectations.
+We compute finite differences on the native grid without explicit metric scal-
+ing; the penalty therefore encourages directional consistency rather than enforc-
+ing a dimensionally exact advection residual. Incorporating latitude-dependent
+grid spacing is a straightforward extension for future work."
+We note that both kinetic energy and temperature evolve over time due to
+forcing, dissipation, and energy conversion. Our loss terms therefore do not en-
+force strict conservation laws. Rather, they act as physics-motivated auxiliary
+penalties on physically meaningful derived quantities, encouraging the model to
+produce forecasts whose wind-derived kinetic energy closely tracks the ground
+truth. Similarly, Lthermo penalizes the advection-equation residual evaluated on
+the predicted fields themselves, thereby promoting internal consistency between
+predicted winds and temperature gradients without requiring explicit modeling
+of diabatic source terms. Together, these terms provide a richer gradient sig-
+nal than per-variable MSE alone and guide learning toward physically coherent
+outputs.
+4 Experiments and Results
+We train our model on ERA5 [12,13] at the resolution of 5.625◦ (32 x 64 grid
+points) provided by WeatherBench [23]. We compare our approach with dis-
+crete transformer network (non-pretrained ClimaX [18]) and physics informed
+continuous model ClimODE [24]. We evaluate at 5.625◦ to enable controlled
+8 H. Saleem et al.
+Input Weather Data
+N x W x H
+Output Weather Data
+N x W x H
+Variable Tokenization 
+and  Aggregation
+Spatio-Temporal
+Attention
+Concatenate
+Layer Normalization
+Neural 
+ODE 
+Layer
+Layer Normalization
+Multi layer 
+Perceptron
+Neural 
+ODE 
+Layer
+Transformer BlockLinear 
+Embedding
+Derivative Calculation
+Latitude Weighted
+Physics Informed RMSE
+Kinetic
+Energy
+Loss
+Thermo-
+dynamic
+Balance
+Loss
+Minimize
+Loss
+Fig.1: Overall prediction pipeline. The model receives spatiotemporal weather
+fields as input, processes them through transformer encoder blocks containing
+two-branch attention and Neural ODE updates, and produces the forecast ˆXt+∆.
+During training (dashed box), the physics-informed loss supervises the entire
+forward pass by combining latitude-weighted MSE with kinetic energy and ad-
+vection consistency penalties
+comparison under limited compute, whether the observed gains persist at higher
+resolutions remains an open question for future work and is addressed in section
+5.
+4.1 Training Details.
+We consider weather forecasting as a continuous spatio temporal forecasting
+problem i.e a tensor of shape V × H × W at time t is fed to the model as input
+and it outputs a tensor of V ′ × H ′ × W ′ at future time step t + △t. The complete
+set of hyperparameters are given in Table 1.
+4.2 WeatherBench
+We train PINN-Cast on hourly data with following set of variables: Land Sea
+Mask (LSM), Orography, 10-meter U and V wind components (U10 and V10)
+and 2-meter temperature (T2m) in addition to 6 atmospheric variables: geopo-
+tential (Z), temperature (T), U and V wind components, specific humidity (Q)
+and relative humidity (R) at 7 pressure levels: 50 250 500 600 700 850 925.
+We use data from 1979-2015 for training, 2016 for validation and 2017-2018 for
+testing phase. We compare STC-ViT with ClimaX, and ClimODE on ERA5
+dataset at 5.625◦ resolution provided by WeatherBench [23]. To ensure fairness,
+we retrained ClimaX from scratch without any pre-training.
+PINN-Cast 9
+Table 1: Training Hyperparameters
+Hyperparameters Meaning Value
+p Patch size 2
+Heads Number of continuous attention heads 16
+Depth Number of Transformer layers 4
+Dimension Hidden dimensions 1024
+Dropout Dropout rate 0.1
+batch_size Batch Size 12
+epochs Training Epochs 50
+norm Normalization z-score
+lr Learning Rate 5e-5
+β1, β2 Decay Rate of AdamW optimizer 0.9, 0.999
+ES Early stopping True
+α Kinetic Loss weight factor 0.1-0.5
+β Thermodynamic Loss weight factor 0.8
+4.3 Evaluation Metrics.
+We used Root Mean Square Error (RMSE) and Anomaly Correlation Coefficient
+(ACC) to evaluate our model predictions. The formula used for RMSE is:
+RM SE = 1 N
+N∑
+k=1
+vuu√ 1
+H × W
+H∑
+i=1
+W∑
+j=1
+L(i)( ˆXk,i,j − Xk,i,j )2 (14)
+where H × W is the spatial resolution of the weather input and N is the number
+of total samples used for training or testing. L(i) is used to account for non-
+uniformity in grid cells.
+ACC =
+∑
+k,i,j ˆX ′k,i,j X ′ k,i,j√∑
+k,i,j L(i) ˆX ′2 k,i,j ∑ k,i,j L(i)X ′2 k,i,j (15)
+Where ˆX ′ = ˆX ′ − C and X ′ = X ′ − C and C is the temporal mean of the entire
+test set C = 1 N ∑ k X
+4.4 Results
+Our model outperforms both approaches at all lead times which shows that re-
+placing regular attention with two-branch attention in ViT architecture derives
+improved feature extraction by mapping the changes occurring between succes-
+sive time steps. Additionally, enforcing physical constraints in the model lead to
+improved prediction scores. The RMSE and ACC results are shown in Table 2.
+10 H. Saleem et al.
+Table 2: RMSE and ACC results trained on ERA5 at 5.625◦ resolution
+RMSE (Lower is better) ACC (Higher is better)
+Variable Lead Time (hrs.) Ours ClimODE ClimaX Ours ClimODE ClimaX
+T2m (K)
+6 0.87 1.20 2.02 0.98 0.97 0.92
+12 1.04 1.44 2.26 0.97 0.96 0.90
+18 1.13 1.42 2.45 0.97 0.96 0.88
+24 1.18 1.40 2.37 0.97 0.96 0.89
+36 1.42 1.70 2.85 0.96 0.94 0.84
+T850 (K)
+6 0.83 1.16 1.64 0.98 0.97 0.94
+12 0.99 1.32 1.77 0.97 0.96 0.93
+18 1.09 1.47 1.93 0.97 0.96 0.92
+24 1.19 1.55 2.17 0.97 0.95 0.90
+36 1.44 1.75 2.49 0.95 0.94 0.86
+u10 (m\s)
+6 0.92 1.44 1.58 0.97 0.91 0.92
+12 1.11 1.80 1.96 0.96 0.89 0.88
+18 1.28 1.97 2.24 0.95 0.88 0.84
+24 1.46 2.00 2.49 0.93 0.87 0.80
+36 1.89 2.25 2.95 0.89 0.83 0.70
+v10 (m\s)
+6 0.95 1.53 1.60 0.97 0.92 0.92
+12 1.15 1.81 1.97 0.96 0.89 0.88
+18 1.32 1.95 2.26 0.94 0.88 0.83
+24 1.50 2.02 2.48 0.93 0.86 0.80
+36 1.92 2.29 2.94 0.88 0.83 0.70
+4.5 Qualitative Results
+T850
+Ground Truth
+2
+1
+0
+1
+Prediction
+2
+1
+0
+1
+Bias
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+U10
+Ground Truth
+3
+2
+1
+0
+1
+2
+3
+Prediction
+2
+1
+0
+1
+2
+3
+Bias
+1.0
+0.5
+0.0
+0.5
+1.0
+V10
+Ground Truth
+2
+0
+2
+4
+Prediction
+2
+0
+2
+4
+Bias
+1.5
+1.0
+0.5
+0.0
+0.5
+1.0
+Fig.2: 12hr forecast results
+PINN-Cast 11
+T850
+Ground Truth
+2
+1
+0
+1
+Prediction
+2
+1
+0
+1
+Bias
+0.4
+0.2
+0.0
+0.2
+0.4
+U10
+Ground Truth
+2
+0
+2
+4
+Prediction
+2
+1
+0
+1
+2
+3
+Bias
+2
+1
+0
+1
+V10
+Ground Truth
+2
+0
+2
+4
+Prediction
+2
+0
+2
+Bias
+2
+1
+0
+1
+Fig.3: 1 day forecast results
+4.6 Ablation Studies
+We perform ablation studies to isolate the contribution of each proposed com-
+ponent to overall forecast accuracy. The full PINN-Cast model combines both
+architectural modifications with the physics-informed loss, allowing us to assess
+whether the improvements stem from richer attention interactions, smoother
+continuous-depth dynamics, or physics-motivated supervision, and how these
+components interact when combined.
+Vanilla ViT. We train a standard Vision Transformer with single-branch self-
+attention, discrete residual updates, and latitude-weighted MSE loss, serving as
+our base architecture.
+Two-Branch Attention. We replace single-branch attention with our pro-
+posed two-branch attention module (PA + DA) to isolate the effect of the
+derivative-based interaction signal, while keeping discrete residual updates and
+MSE-only training.
+Neural ODE. We replace discrete residual updates with ODE-governed up-
+dates in the encoder blocks to evaluate the contribution of continuous-depth
+dynamics, while retaining single-branch attention and MSE-only loss.
+PINN-Cast (Full). Finally, we combine all three components: two-branch at-
+tention, ODE-governed residual updates, and physics-informed loss representing
+the complete proposed method. The addition of kinetic energy and advection
+consistency penalties on top of the architectural modifications further improves
+forecast quality, confirming that physics-motivated supervision provides com-
+plementary benefits beyond what the architectural changes alone achieve. The
+ablation results are shown in Figure4.
+12 H. Saleem et al.
+6 12 18 24 36
+1.00
+1.25
+1.50
+1.75
+2.00
+2.25
+2.50
+2.75
+T2m (k)
+6 12 18 24 36
+1.00
+1.25
+1.50
+1.75
+2.00
+2.25
+2.50
+2.75
+3.00
+u10 (m/s)
+Lead Time (hrs)
+RMSE
+Vanilla ViT Two-Branch Attention Neural ODE PINN-Cast
+Fig.4: Ablation studies highlight the results for different components of PINN-
+Cast individually. Each row isolates a component of PINN-Cast. Each compo-
+nent yields improvement over the base ViT, while combining all three compo-
+nents (two-branch attention, ODE-governed updates, and physics-informed loss)
+achieves the best overall performance.
+4.7 Software and Hardware Requirements
+We use PyTorch [21], Pytorch Lightning [11], torchdiffeq [7], and xarray [14] to
+implement our model. We use 4 NVIDIA Tesla Volta V100-SXM2-32GB for the
+training at resolution of 5.625◦ with complete training time just under 2 days.
+5 Conclusion, Limitations, Future Work and Impact
+Conclusion. We presented PINN-Cast, a transformer forecaster that integrates
+ODE-governedresidualupdates,atwo-branchattentionmodulewithaderivative-
+based interaction signal, and physics-motivated auxiliary losses as soft con-
+straints. Evaluation on WeatherBench at 5.625◦ resolution against ClimaX and
+ClimODE demonstrates that each component contributes to improved short-
+term forecast accuracy, with the full model achieving the best performance across
+all variables and lead times.
+Limitations and Future Work. Our evaluation is limited to a single coarse resolu-
+tion (5.625◦) and a restricted set of baselines, whether the observed gains persist
+at higher resolutions and against pretrained or larger-scale forecasters remains
+an open question. The physics-informed penalties rely on unscaled finite differ-
+ences and simplified advection proxies rather than dimensionally exact governing
+equations. Future work will extend to higher resolutions and additional variables,
+incorporate latitude-dependent grid scaling into the physics losses, broaden com-
+parisons to recent forecasting models, and investigate how ODE dynamics and
+physics penalties shape learned representations.
+PINN-Cast 13
+Impact. This work provides a modular framework for integrating continuous-
+depth dynamics and physics-based regularization into transformer forecasters
+without hard-wiring constraints into the architecture. The approach offers a
+practical pathway toward data-driven weather models that balance predictive
+accuracy, physical plausibility, and computational efficiency across varying re-
+source budgets.
+Acknowledgments. This work was supported by SmartSAT Cooperative Research
+Center(project number P3-31s). We would like to acknowledge National Computational
+Infrastructure (NCI) (DOI: 10.26190/PMN5-7J50), a high performance computing cen-
+terforprovidinguswiththeGPUresourcesandweatherdatacollection(WeatherBench
+and ERA5) which enabled us to perform this research.
+Disclosure of Interests. The authors have no competing interests to declare that
+are relevant to the content of this article.
+References
+1. Andersson, E.: Medium-range forecasts (2022)
+2. Bauer, P., Quintino, T., Wedi, N., Bonanni, A., Chrust, M., Deconinck, W., Dia-
+mantakis, M., Düben, P., English, S., Flemming, J., et al.: The ECMWF scalabil-
+ity programme: Progress and plans. European Centre for Medium Range Weather
+Forecasts (2020)
+3. Bi, K., Xie, L., Zhang, H., Chen, X., Gu, X., Tian, Q.: Pangu-weather: A 3d
+high-resolution model for fast and accurate global weather forecast. arXiv preprint
+arXiv:2211.02556 (2022)
+4. Bi, K., Xie, L., Zhang, H., Chen, X., Gu, X., Tian, Q.: Accurate medium-range
+global weather forecasting with 3d neural networks. Nature pp. 1–6 (2023)
+5. Chen, K., Han, T., Gong, J., Bai, L., Ling, F., Luo, J.J., Chen, X., Ma, L., Zhang,
+T., Su, R., et al.: Fengwu: Pushing the skillful global medium-range weather fore-
+cast beyond 10 days lead. arXiv preprint arXiv:2304.02948 (2023)
+6. Chen, L., Zhong, X., Zhang, F., Cheng, Y., Xu, Y., Qi, Y., Li, H.: Fuxi: a cascade
+machinelearningforecastingsystemfor15-dayglobalweatherforecast.npjClimate
+and Atmospheric Science 6(1), 190 (2023)
+7. Chen, R.T., Rubanova, Y., Bettencourt, J., Duvenaud, D.K.: Neural ordinary dif-
+ferential equations. Advances in neural information processing systems 31 (2018)
+8. Couairon, G., Lessig, C., Charantonis, A., Monteleoni, C.: Archesweather: An
+efficient ai weather forecasting model at 1.5 {\deg} resolution. arXiv preprint
+arXiv:2405.14527 (2024)
+9. Dosovitskiy, A., Beyer, L., Kolesnikov, A., Weissenborn, D., Zhai, X., Unterthiner,
+T., Dehghani, M., Minderer, M., Heigold, G., Gelly, S., et al.: An image is
+worth 16x16 words: Transformers for image recognition at scale. arXiv preprint
+arXiv:2010.11929 (2020)
+10. ECMWF: Ifs documentation cy48r1. ecmwf (2023)
+11. Falcon, W.A.: Pytorch lightning. GitHub 3 (2019)
+12. Hersbach, H., Bell, B., Berrisford, P., Biavati, G., Horányi, A., Muñoz Sabater, J.,
+Nicolas,J.,Peubey,C.,Radu,R.,Rozum,I.,etal.:Era5hourlydataonsinglelevels
+from 1959 to present [dataset]. copernicus climate change service (c3s) climate data
+store (cds) (2018)
+14 H. Saleem et al.
+13. Hersbach, H., Bell, B., Berrisford, P., Hirahara, S., Horányi, A., Muñoz-Sabater, J.,
+Nicolas, J., Peubey, C., Radu, R., Schepers, D., et al.: The era5 global reanalysis.
+Quarterly Journal of the Royal Meteorological Society 146(730), 1999–2049 (2020)
+14. Hoyer, S., Hamman, J.: xarray: Nd labeled arrays and datasets in python. Journal
+of Open Research Software 5(1), 10–10 (2017)
+15. Kochkov, D., Yuval, J., Langmore, I., Norgaard, P., Smith, J., Mooers, G., Lottes,
+J., Rasp, S., Düben, P., Klöwer, M., et al.: Neural general circulation models. arXiv
+preprint arXiv:2311.07222 (2023)
+16. Kurth, T., Subramanian, S., Harrington, P., Pathak, J., Mardani, M., Hall, D.,
+Miele, A., Kashinath, K., Anandkumar, A.: Fourcastnet: Accelerating global high-
+resolution weather forecasting using adaptive fourier neural operators. In: Pro-
+ceedings of the Platform for Advanced Scientific Computing Conference. pp. 1–11
+(2023)
+17. Lam, R., Sanchez-Gonzalez, A., Willson, M., Wirnsberger, P., Fortunato, M., Alet,
+F., Ravuri, S., Ewalds, T., Eaton-Rosen, Z., Hu, W., et al.: Learning skillful
+medium-range global weather forecasting. Science p. eadi2336 (2023)
+18. Nguyen, T., Brandstetter, J., Kapoor, A., Gupta, J.K., Grover, A.: Climax: A
+foundation model for weather and climate. arXiv preprint arXiv:2301.10343 (2023)
+19. Nguyen, T., Shah, R., Bansal, H., Arcomano, T., Madireddy, S., Maulik, R., Kota-
+marthi, V., Foster, I., Grover, A.: Scaling transformer neural networks for skillful
+and reliable medium-range weather forecasting. arXiv preprint arXiv:2312.03876
+(2023)
+20. Palmer, T., Shutts, G., Hagedorn, R., Doblas-Reyes, F., Jung, T., Leutbecher, M.:
+Representing model uncertainty in weather and climate prediction. Annu. Rev.
+Earth Planet. Sci. 33, 163–193 (2005)
+21. Paszke, A., Gross, S., Massa, F., Lerer, A., Bradbury, J., Chanan, G., Killeen,
+T., Lin, Z., Gimelshein, N., Antiga, L., et al.: Pytorch: An imperative style, high-
+performance deep learning library. Advances in neural information processing sys-
+tems 32 (2019)
+22. Pathak, J., Subramanian, S., Harrington, P., Raja, S., Chattopadhyay, A., Mar-
+dani, M., Kurth, T., Hall, D., Li, Z., Azizzadenesheli, K., et al.: Fourcastnet: A
+global data-driven high-resolution weather model using adaptive fourier neural op-
+erators. arXiv preprint arXiv:2202.11214 (2022)
+23. Rasp, S., Dueben, P.D., Scher, S., Weyn, J.A., Mouatadid, S., Thuerey, N.: Weath-
+erbench: a benchmark data set for data-driven weather forecasting. Journal of Ad-
+vances in Modeling Earth Systems 12(11), e2020MS002203 (2020)
+24. Verma, Y., Heinonen, M., Garg, V.: Climode: Climate forecasting with physics-
+informed neural odes. In: The Twelfth International Conference on Learning Rep-
+resentations (2023)
