@@ -2066,6 +2066,7 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（只需一次前�
 <!-- daily-lnn-index:start -->
 ## 4. 自动化追踪与待研读队列
 
+- **2026-12-08**：[[docs/daily/2026-12-08_LNN_research_digest.md|每日追踪]]，候选论文 99 篇，仓库 45 个，模型 20 个。
 - **2026-12-05**：[[docs/daily/2026-12-05_LNN_research_digest.md|每日追踪]]，候选论文 99 篇，仓库 45 个，模型 17 个。
 - **2026-12-04**：[[docs/daily/2026-12-04_LNN_research_digest.md|每日追踪]]，候选论文 99 篇，仓库 47 个，模型 17 个。
 - **2026-12-03**：[[docs/daily/2026-12-03_LNN_research_digest.md|每日追踪]]，候选论文 99 篇，仓库 47 个，模型 16 个。
@@ -2231,5 +2232,4 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（一次前向 + `
 - **2026-11-02**：[[docs/daily/2026-11-02_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 17 个。
 - **2026-11-01**：[[docs/daily/2026-11-01_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 17 个。
 - **2026-10-31**：[[docs/daily/2026-10-31_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 17 个。
-- **2026-10-30**：[[docs/daily/2026-10-30_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 42 个，模型 17 个。
 <!-- daily-lnn-index:end -->

@@ -1,0 +1,997 @@
+Physics-Constrained Neural ODEs for Learning Traffic Dynamics and
+Trajectories from Road Entry/Exit Times*
+Dennis Bogatov Wilkman1, Karl Henrik Johansson1, and Matthieu Barreau1
+Abstract— We consider the problem of learning microscopic
+traffic dynamics and reconstructing vehicle trajectories from
+section entry/exit timestamps (EET) recorded by cameras and
+from the positions of a probe vehicle leading the platoon. The
+dynamics are difficult to recover as each vehicle’s position
+is measured only at two points, and its trajectory between
+them is unknown. By combining Neural ODEs with a local
+density approximation, we learn a follow-the-leader model
+whose speed–density relation is a neural network. With such
+sparse data, an unconstrained network may learn physically
+unrealistic relations, such as negative speeds or non-zero
+speeds on a fully congested road. We therefore introduce a
+normalization that, applied to a monotone neural network with
+a learned regime change, enforces the endpoint conditions, guar-
+anteeing an admissible speed–density relation while provably
+retaining the ability to approximate any admissible one. We
+validate the method on first- and second-order simulations,
+recovering the speed–density relation of the first-order model
+and reconstructing the trajectories of both models, with mean
+maximum position errors of 2.50 m and 2.51 m, respectively,
+on a 125 m road segment. On real-world ring-road data, the
+proposed model still yields an admissible relation, whereas both
+baselines violate the constraints; the large spread in the data,
+however, highlights the limitations of a first-order model with
+homogeneous driver behaviors.
+I. INTRODUCTION
+Traffic congestion increases emissions and energy con-
+sumption and wastes travel time. Most of these losses occur
+in the congested regime, where traffic slows down, and
+perturbations are amplified [1]. Control strategies, such as
+the use of automated vehicles, can dampen these perturba-
+tions [2], [3], but they require accurate estimates of the traffic
+state and its dynamics. Recent technological developments,
+such as probe vehicles and new infrastructure sensors, can
+be leveraged for this purpose.
+From a methodological perspective, traffic dynamics and
+trajectories have been estimated through fundamental dia-
+gram (FD) reconstruction [4], discrete- or continuous-time
+recurrent neural networks [5], [6], and physics-informed
+machine learning, which combines model- and data-based
+formulations [7], [8]. The physics-informed strategies are
+particularly flexible and can fuse measurements from many
+different sources [9].
+These algorithms rely on sensor data. Inflow and out-
+flow measurements from loop detectors have been used for
+*This work is supported by the Wallenberg AI, Autonomous Systems
+and Software Program (WASP) funded by the Knut and Alice Wallenberg
+Foundation.
+1Authors are with the Department of Decision and Control Systems,
+School of Electrical Engineering and Computer Science, Digital Futures,
+KTH Royal Institute of Technology, 100-44, Sweden {dwilkman,
+kalle, barreau}@kth.se
+decades to reconstruct highway traffic density [1]. More
+recently, probe and connected or automated vehicles have
+been investigated to provide vehicle-level measurements
+from within the traffic stream for more accurate reconstruc-
+tions [3], [10].
+The rapid adoption of probe vehicles in the research
+community is partly motivated by their lower installation
+costs compared with standard sensors. However, collecting
+and processing their data in real time requires a complex
+communication architecture [11]. Here, we propose using a
+single probe vehicle, whose position is known over time,
+together with sensors already installed for speed enforce-
+ment, to reconstruct traffic conditions and dynamics along
+road segments. These segments are delimited by automatic
+number-plate recognition (ANPR) cameras, which record
+entry/exit timestamps (EET) for each vehicle [12], [13].
+These timestamps contain travel-time information, which we
+leverage to infer the traffic dynamics.
+In this paper, we use Neural Ordinary Differential Equa-
+tions (Neural ODEs) [14] to learn the speed–density relation
+of a follow-the-leader model and to reconstruct each vehicle’s
+trajectory from EET data and the trajectory of a single probe
+vehicle. Our contributions are threefold: (i) we adapt Neural
+ODE training to EET measurements, where each vehicle is
+only observed when it enters and exits the road segment;
+(ii) we propose a speed–density network that satisfies the
+physical constraints by construction, combining a normalized
+monotone network with a learned regime change, while
+retaining the ability to approximate any admissible relation;
+and (iii) we validate the method on first- and second-order
+traffic simulations and on real-world ring-road data [2]. After
+introducing the preliminaries and the problem in Sections II
+and III, we present (i) and (ii) in Section IV and (iii) in
+Section V, and conclude in Section VI.
+II. PRELIMINARIES
+Before stating the problem, we cover fundamentals of
+microscopic traffic flow modeling, Neural ODEs, and con-
+strained neural networks to clearly introduce our contribu-
+tion.
+A. Microscopic Traffic Flow Modeling
+The most granular approach to modeling traffic flow is
+microscopic: each vehicle has its own trajectory, computed
+as the solution to an ordinary differential equation [1, Sec-
+tion 5.2]. Under the first-order assumption, the speed of
+vehicle i ∈ {1, . . . , N } depends directly on the local density
+ρi(t) around it, which leads to the follow-the-leader model
+arXiv:2611.30577v2  [cs.LG]  25 Nov 2026
+
+˙xi(t) = v(ρi(t)), xi(0) = x0 i , where xi is the position of
+vehicle i and x0 i its initial position. The global density is the
+number of vehicles on the road divided by the road’s length,
+and is proportional to the occupancy ratio; the local density
+is its limit as the length of the road segment approaches 0.
+If x0 0 > x0 1 > · · · > x0 N , the local density around vehicle i
+is approximated by:
+ρi(t) ≃ Lcar xi−1(t) − xi(t) , (1)
+where Lcar is the length of a vehicle plus the minimum spac-
+ing between vehicles [15]. The density is thereby normalized:
+ρi → 0 as xi−1 −xi → ∞, and ρi → 1 as xi−1 −xi → Lcar ,
+i.e., when vehicles are bumper-to-bumper. The follow-the-
+leader model then becomes:
+{
+˙xi(t) = v
+(
+Lcar
+xi−1 (t)−xi (t)
+)
+, xi(0) = x0 i ,
+x0 ∈ C(R+, R+),
+(2)
+where x0 is the known trajectory of the leader vehicle.
+The speed–density relation v derives from the fundamental
+diagram [1, Section 2.1.3] and is usually partially unknown
+and stochastic [16]. However, some fundamental properties
+can be inferred. First, when the road is almost empty, i.e.,
+ρ ≈ 0, vehicles move at the free-flow speed vf ree, indepen-
+dently of their neighbors, as in the free-flow regime [17].
+Second, when vehicles are bumper-to-bumper, i.e., ρ ≈ 1,
+they cannot move without colliding. Above a critical density,
+vehicles are slowed down by those ahead; this congested
+regime is much more complex to model. Furthermore, on
+average, the speed of a vehicle decreases with the local
+density [7]: the less congested the road, the higher the speed.
+We summarize these properties of v as:
+v(0) = vf ree, (3a)
+v(1) = 0, (3b)
+v(ρ1) ≥ v(ρ2), 0 ≤ ρ1 ≤ ρ2 ≤ 1. (3c)
+These observations have led to various models of the steady-
+state homogeneous behavior. Greenshields [18] proposed the
+linear model v(ρ) = vf ree(1 − ρ), which has convenient an-
+alytical properties but does not capture the regime transition.
+Newell and Daganzo [19], [20] later proposed a model that
+accounts for the regime transition through a triangular flow–
+density relation q(ρ) = ρv(ρ), corresponding to the speed–
+density relation
+vN D (ρ) = vf ree min
+(
+1, w
+(
+1
+ρ − 1
+))
+, (4)
+with w > 0, which has a kink at the critical density ρc =
+w/(1 + w) separating the free-flow and congested regimes.
+Regardless of the model, the congested regime is difficult
+to capture because factors such as reaction times can cause
+different speeds to correspond to the same density, suggesting
+that a first-order model, where speed adapts instantaneously
+to density, is too crude an approximation of real-world
+traffic [21].
+Second-order models avoid instantaneous velocity changes
+by modeling the acceleration instead of the speed, based on
+the vehicle’s own speed, the spacing si(t) = xi−1(t) − xi(t),
+and the relative speed ∆vi(t) = vi−1(t) − vi(t) to the
+preceding vehicle:
+
+
+
+˙xi(t) = vi(t), xi(0) = x0 i ,
+˙vi(t) = a (vi(t), si(t), ∆vi(t)) , vi(0) = v0 i ,
+x0, v0 ∈ C(R+, R+),
+(5)
+where x0, v0 are the known trajectory and velocity of the
+leader vehicle, and the acceleration function a is continuous.
+Although they do not capture the inherent stochasticity
+of real-world traffic, second-order models reproduce more
+realistic behavior, since the speed can deviate from the funda-
+mental diagram while staying close to it on average [1, Sec-
+tion 5.2.1]. The downside is that without careful modeling,
+collisions may occur because the speed can remain nonzero
+as the gap approaches 0. Among the available second-order
+models, the Intelligent Driver Model (IDM) [22] combines
+a free-road term, which drives the vehicle toward its desired
+speed, with an interaction term that maintains a safe gap to
+the leader and anticipates its speed changes, thereby avoiding
+collisions.
+B. Learning Dynamics with Neural ODEs
+We define a multi-layer perceptron (MLP) [23] with lϕ ≥
+1 hidden layers of nϕ neurons each as
+ϕ(ρ; θ) := Wlϕ +1
+(
+Hlϕ ◦ · · · ◦ H1
+)
+(ρ) + blϕ +1, (6)
+where Hi(z) := σ(Wiz + bi) is the i-th hidden layer with
+an element-wise non-linear activation function σ, and θ =
+{(Wi, bi)}lϕ +1 i=1 collects the weights W1 ∈ Rnϕ ×1, Wlϕ +1 ∈
+R1×nϕ , and Wi ∈ Rnϕ ×nϕ otherwise, and the biases blϕ +1 ∈
+R and bi ∈ Rnϕ otherwise. With enough neurons, an MLP
+can approximate any continuous function on a compact set
+arbitrarily well [24].
+Consider a dynamical system with state x(t) ∈ RD ,
+˙x(t) = f
+(
+t, x(t)
+)
+, x(0) = x0, (7)
+whose dynamics f are partially unknown, such as the speed–
+density relation in (2) or the acceleration in (5). A Neural
+ODE [14] replaces f with trainable dynamics ˆf (·, ·; θ),
+typically built from an MLP with parameters θ, and predicts
+the state by integrating them from the same initial condition:
+ˆx(t; θ) = x0 +
+∫ t
+0
+ˆf ( τ, ˆx(τ ; θ); θ ) dτ, (8)
+where the integral is computed with a numerical solver
+such as the fourth-order Runge–Kutta method (RK4). The
+parameters θ are found by minimizing a loss that compares
+ˆx with measurements of x, which may be available only at
+a few time instants, e.g., the terminal cost Φ(ˆx(T ; θ)) =
+∥ˆx(T ; θ) − x(T )∥2. Learning the dynamics rather than the
+trajectory generalizes beyond the sampled points, since the
+model captures the mechanism that generates the data. It
+also allows known physics to be built into ˆf by adding a
+learned correction to a known physical model [25] or, as in
+this paper, by constraining its structure.
+
+Computing the gradient of the loss by backpropagating
+through the solver requires storing every intermediate state,
+so memory grows with the number of solver steps, limiting
+the time window of the problem. The adjoint sensitivity
+method [26], [14] avoids this by solving a second ODE
+backward in time, and extends to losses that also contain
+a running cost ℓ [27]:
+L(θ) = Φ
+(
+ˆx(T ; θ)
+)
++
+∫ T
+0
+ℓ
+(
+t, ˆx(t; θ)
+)
+dt. (9)
+The gradient is
+∇θ L(θ) =
+∫ T
+0
+(
+∂ ˆf
+∂θ
+)⊤
+λ(t) dt, (10)
+where the adjoint λ is obtained by solving, backward in time,
+˙ˆx(t) = ˆf ( t, ˆx(t); θ ) , ˆx(T ) given by (8),
+˙λ(t) = −
+(
+∂ ˆf
+∂ ˆx
+)⊤
+λ(t) −
+( ∂ℓ
+∂ ˆx
+)⊤
+,
+λ(T ) =
+( ∂Φ
+∂ ˆx
+(
+ˆx(T )
+))⊤
+.
+(11)
+All partial derivatives are evaluated at (t, ˆx(t; θ); θ), and
+the dependence of ˆx on θ is omitted for brevity. The
+gradient (10) is then passed to a gradient-based optimizer,
+such as Adam [28], to update θ.
+C. Constrained Neural Networks
+One way to incorporate prior knowledge into an MLP is to
+impose constraints through a tailored architecture, ensuring
+they hold for all parameter values. Boundary and endpoint
+conditions are commonly enforced this way [29], [30]. For
+the endpoint conditions in (3), [8] multiplies the MLP (6) by
+a factor that vanishes at ρ = 0 and ρ = 1, and adds a term
+that equals vf ree at ρ = 0 and 0 at ρ = 1:
+˜ϕ(ρ; θ) := ρ(1 − ρ) ϕ(ρ; θ) + (1 − ρ) vf ree, (12)
+which we refer to as the fixed-endpoint model. Then
+˜ϕ(0; θ) = vf ree and ˜ϕ(1; θ) = 0 for any θ. The main benefit
+of such hard constraints is reliability: the learned relation
+satisfies the physical properties regardless of whether the
+data contains information about the endpoints or whether
+the training is perturbed by noise. However, (12) does not
+enforce monotonicity, so ˜ϕ may exceed vf ree or become
+negative inside (0, 1).
+Monotonicity can also be enforced by construction: if all
+weights Wi in (6) are positive and σ is strictly increasing,
+such as tanh, then ϕ is strictly increasing, and a decreasing
+network is obtained by negating its output. Such networks
+can approximate any continuous non-decreasing function on
+[0, 1] arbitrarily well [31]. However, ˜ϕ cannot simply be com-
+bined with a monotonicity construction. First, a monotone ϕ
+does not make ˜ϕ monotone: a constant ϕ ≡ c > vf ree, for
+instance, makes ˜ϕ increase near ρ = 0. Second, a monotone
+ϕ cannot represent every admissible relation: the ϕ for
+which ˜ϕ equals the Newell–Daganzo relation increases below
+the critical density and decreases just above it. Section IV
+proposes a construction that enforces both properties while
+retaining universal approximation.
+III. PROBLEM STATEMENT
+We consider a single-lane road segment [xe, xf ] which is
+traversed by a leading probe vehicle with trajectory t ↦→
+x0(t) and N trailing vehicles xi, i ∈ {1, . . . , N }, with the
+ordered positions xi(t) > xi+1(t) for all t ≥ 0 (vehicles do
+not overtake each other).
+We assume that the road segment is delimited by entry
+and exit cameras which record the time when each vehicle
+enters and exits the segment [12]. This leads to the dataset
+D = {(te,i, tf,i)}N i=1 (13)
+where xi(te,i) = xe and xi(tf,i) = xf . We also assume
+knowledge of the probe vehicle, which continuously com-
+municates its position x0(t) to the infrastructure. Fig. 1
+illustrates the setting. Leveraging this data, we have two
+objectives: (i) to identify the speed–density relation and (ii)
+to reconstruct the vehicles’ trajectories.
+To achieve these goals, we model the vehicles with the
+follow-the-leader model (2), where the speed–density re-
+lation is a neural network ρ ↦→ ˆv(ρ; θ) with parameters
+θ, and the reconstructed trajectories ˆxi(t; θ) are obtained
+by integrating ˆv. The two objectives amount to finding
+parameters θ that minimize the trajectory error
+Lx(θ) := 1 N
+N∑
+i=1
+∫ tf,i
+te,i
+|ˆxi(t; θ) − xi(t)|2 dt, (14)
+and the speed–density error along the true trajectories,
+Lv (θ) := 1 N
+N∑
+i=1
+∫ tf,i
+te,i
+|ˆv(ρi(t); θ) − ˙xi(t)|2 dt, (15)
+where ρi(t) is the local density (1) of the true trajectories.
+Since (14) averages over time and vehicles, we also consider
+the worst-case trajectory error, i.e., the maximum deviation
+Lmax(θ) := max i∈{1,...,N } max t∈[te,i ,tf,i ] |ˆxi(t; θ) − xi(t)|. (16)
+However, all three errors depend on the trajectories inside the
+road segment, which are not observed; instead, we minimize
+the exit error, which only requires D and x0:
+L(θ) = 1 N
+N∑
+i=1
+(ˆxi(tf,i; θ) − xf )2. (17)
+This problem is a Neural ODE as described in Section II-B.
+As we have Lx(θ) = 0 ⇒ L(θ) = 0, but not the converse, we
+want to incorporate as much physical knowledge as possible
+by enforcing the traffic flow theory constraints (3), which
+narrows the set of possible solutions to be consistent with the
+data. The next section proposes an adapted training algorithm
+to effectively minimize (17) and enforce the constraints
+natively in ˆv.
+
+Fig. 1. Problem setting with N = 4 followers. The probe vehicle trajectory
+x0(t) (solid) is known, while the follower trajectories xi(t) (dashed) are
+unknown; only their entry times te,i at xe and exit times tf,i at xf (dots)
+are measured.
+IV. METHOD
+This section first adapts Neural ODE training to EET
+measurements, and then constructs a speed–density network
+that satisfies the constraints (3) by design and captures the
+regime change at the critical density.
+A. Neural ODE for EET Measurements
+Compared with the setting of Section II-B, the followers
+are coupled through their densities, and vehicle i is only
+observed at its entry and exit times te,i and tf,i, with no
+information about its position before te,i. We therefore keep
+each follower at the entry position until it enters the section,
+then let it follow the learned dynamics afterward. Denot-
+ing the estimated positions of the followers by ˆx(t; θ) =
+(ˆx1(t; θ), . . . , ˆxN (t; θ))⊤ and setting ˆx0(t; θ) := x0(t), the
+known probe vehicle trajectory, the estimated dynamics of
+follower i ∈ {1, . . . , N } are
+dˆxi(t; θ)
+dt = ˆfi(t, ˆx; θ) :=
+{
+ˆv
+(
+ˆρi(t); θ
+)
+, t ≥ te,i,
+0, otherwise, (18)
+with ˆxi(0; θ) = xe, where ˆρi(t) := Lcar /(ˆxi−1(t; θ) −
+ˆxi(t; θ)) is the local density (1) evaluated along the estimated
+trajectories. Since vehicles do not overtake, vehicle i − 1
+enters before vehicle i, so ˆρi only needs to be defined for
+t ≥ te,i. The stacked right-hand side ˆf := ( ˆf1, . . . , ˆfN )⊤
+is the trainable dynamics of the Neural ODE (8). Since a
+vehicle that has exited still affects the vehicles behind it, all
+trajectories are integrated up to the last exit time T := tf,N .
+The exit error (17) evaluates each follower at its own exit
+time rather than at a single terminal time. It therefore takes
+the form (9) with
+Φ(ˆx(T ; θ)) := 1 N ( ˆxN (T ; θ) − xf )2 , (19)
+ℓ(t, ˆx(t; θ)) := 1 N
+N −1∑
+i=1
+(
+ˆxi(t; θ) − xf
+)2
+δ(t − tf,i), (20)
+where δ is the Dirac delta, i.e.,
+∫ T
+0 φ(t) δ(t−τ ) dt = φ(τ ) for
+τ ∈ (0, T ) and any φ continuous at τ. Inserting (19) and (20)
+into (11), the adjoint starts from λN (T ) = 2 N (ˆxN (T ; θ)−xf )
+and λi(T ) = 0 for i < N, follows the homogeneous adjoint
+dynamics between exit times, and jumps at each exit time:
+λi(t− f,i) = λi(t+ f,i) + 2 N ( ˆxi(tf,i; θ) − xf ) (21)
+for i ∈ {1, . . . , N − 1}, while the other components are
+continuous. The gradient then follows from Section II-B;
+since the dynamics of follower i vanish before te,i, it only
+contributes to the gradient after it has entered. Since ˆρi+1
+depends on ˆxi, vehicle i still influences its follower after
+exiting. This is why the trajectories are integrated up to time
+T , and why the probe trajectory must be known until the last
+exit.
+B. Enforcing Traffic Dynamics with Hard Constraints
+As noted in Section III, a vanishing exit error does not
+imply a vanishing trajectory error: there may be several
+speed–density relations that reproduce the entry and exit
+times equally well, and the available data alone cannot
+distinguish between the solutions. To help learning and
+prevent unrealistic learned models, we restrict ˆv to physi-
+cally admissible relations, i.e., relations satisfying (3) [7]. A
+continuous v satisfies (3) if and only if v/vf ree belongs to
+the set of normalized admissible speed–density relations:
+A :=
+{
+g ∈ C([0, 1]) : g non-increasing, g(0) = 1, g(1) = 0
+}
+, (22)
+where C([0, 1]) denotes the continuous real functions on
+[0, 1], equipped with the norm ∥ · ∥∞. We construct ˆv such
+that ˆv/vf ree ∈ A for every θ from three components: a
+monotone network (Section IV-B.1), a normalization that
+fixes the endpoints (Section IV-B.2), and a regime change
+at a critical density (Section IV-B.3), which are combined in
+Section IV-B.4.
+1) Enforcing Monotonicity: As noted in Section II-C, an
+MLP with positive weights and strictly increasing activation
+functions is strictly increasing. Parameterizing the weights
+by their absolute value enforces positivity but is not differ-
+entiable at 0, which may cause issues during training; we
+instead use the smooth reparameterization
+(Pϵϕ)(ρ; θ) := ϕ(ρ; θϵ), θϵ :=
+{(√
+W 2 i + ϵ, bi
+)}lϕ +1
+i=1
+,
+(23)
+where the square and the square root are applied elementwise
+and ϵ > 0. The weights of Pϵϕ are bounded below by √ϵ,
+so with σ = tanh, Pϵϕ is strictly increasing for every θ.
+Conversely, any MLP whose weights ˜Wi are all at least √ϵ
+equals Pϵϕ with Wi =
+√
+˜W 2 i − ϵ elementwise. Hence, as
+ϵ → 0, Pϵϕ can represent any MLP with positive weights,
+and thereby approximate any continuous non-decreasing
+function on [0, 1] arbitrarily well (Section II-C). However,
+Pϵϕ is increasing rather than decreasing and does not satisfy
+the endpoint conditions; the normalization introduced next
+corrects both issues.
+
+2) Fixed Endpoints: Since (12) cannot be combined with
+a monotone network (Section II-C), we instead normalize the
+network output by its own endpoint values. For ϕ ∈ C([0, 1])
+with ϕ(0) ̸= ϕ(1), we define the operator:
+(T ϕ)(ρ) := ϕ(ρ) − ϕ(1) ϕ(0) − ϕ(1) , ρ ∈ [0, 1]. (24)
+By construction, T ϕ is continuous with (T ϕ)(0) = 1 and
+(T ϕ)(1) = 0, and since g(0) − g(1) = 1 and g(1) = 0
+for g ∈ A, T leaves admissible relations unchanged, i.e.,
+T g = g. Moreover, T is invariant to affine transformations of
+its argument: for any scalars a ̸= 0 and b, T (aϕ + b) = T ϕ,
+since b cancels and a factors out of both the numerator and
+the denominator of (24).
+Theorem 1. Let ϕ ∈ C([0, 1]) with ϕ(0) ̸= ϕ(1). Then:
+(i) if ϕ is non-decreasing or non-increasing, then T ϕ ∈
+A;
+(ii) if η := ∥ϕ − g∥∞ < 1 2 for some g ∈ A, then ∥T ϕ −
+g∥∞ ≤ 2η 1−2η −−−→ η→0 0.
+Proof. (i) For ρ1 ≤ ρ2, (T ϕ)(ρ1) − (T ϕ)(ρ2) =
+(
+ϕ(ρ1) −
+ϕ(ρ2)
+)
+/
+(
+ϕ(0) − ϕ(1)
+)
+. If ϕ is non-increasing, the numerator
+is non-negative and the denominator positive; if ϕ is non-
+decreasing, the numerator is non-positive and the denomina-
+tor negative. In both cases, T ϕ is non-increasing, and since it
+is continuous with (T ϕ)(0) = 1 and (T ϕ)(1) = 0, T ϕ ∈ A.
+(ii) Let e := ϕ − g, so that |e(ρ)| ≤ η for all ρ. Since
+g(0) = 1 and g(1) = 0, the denominator of (24) is d :=
+ϕ(0) − ϕ(1) = 1 + e(0) − e(1), so |d| ≥ 1 − 2η > 0. Using
+ϕ = g + e,
+(
+(T ϕ)(ρ) − g(ρ)
+)
+d = e(ρ) −
+(
+1 − g(ρ)
+)
+e(1) − g(ρ) e(0).
+Since 0 ≤ g(ρ) ≤ 1, the right-hand side is bounded in
+absolute value by η
+(
+1+(1−g(ρ))+g(ρ)
+)
+= 2η, and dividing
+by |d| ≥ 1 − 2η gives the bound.
+By Theorem 1(i), T maps any strictly monotone function
+to an admissible relation, and by Theorem 1(ii), it preserves
+approximation accuracy up to a factor of about two; Sec-
+tion IV-B.4 combines both properties in the proposed model.
+3) Regime Change: Empirical speed–density data show
+a free-flow and a congested regime separated by a critical
+density, at which the slope of the relation changes abruptly, as
+in the Newell–Daganzo relation (4). With smooth activation
+functions such as tanh, T Pϵϕ needs many neurons to
+approximate such a kink. Instead, we build the kink into
+the model by rectifying the increasing network ψ := Pϵϕ
+before normalizing it. If ψ(0) ≤ 0 < ψ(1),
+(
+T max(0, ψ)
+)
+(ρ) = 1 − max
+(
+0, ψ(ρ)
+)
+ψ(1) , (25)
+which equals 1 up to the critical density ˆρc at which ψ(ˆρc) =
+0 and strictly decreases after it, giving a free-flow plateau
+followed by a congested branch. The critical density is
+thus set by the network itself and learned with it, without
+additional parameters.
+However, with max(0, ·), (25) is exactly 1 below ˆρc,
+so its gradient with respect to θ vanishes there, such that
+vehicles in the free-flow regime do not contribute to training,
+and training stalls if all estimated densities are below ˆρc.
+Moreover, T max(0, ψ) is undefined if ψ(1) ≤ 0, as then
+max(0, ψ(0)) = max(0, ψ(1)) = 0. We therefore replace
+max(0, ·) by the softplus function
+Sβ (z) := 1 β log ( 1 + eβz ) , (26)
+a smooth, positive and strictly increasing approximation of
+max(0, z) with sharpness β > 0, satisfying 0 < Sβ (z) −
+max(0, z) ≤ log(2)/β for all z, so the error vanishes as β →
+∞. Applied pointwise, Sβ ψ is positive and strictly increasing
+for every θ, so T Sβ ψ is always well defined, and its gradient
+no longer vanishes below ˆρc. Moreover, Sβ (cz) = c Scβ (z)
+for c > 0, so by the affine invariance of T ,
+T Sβ (cψ) = T
+(
+c Scβ ψ
+)
+= T Scβ ψ. (27)
+Scaling the network output by c is thus equivalent to sharp-
+ening the softplus by the same factor, so the network can
+sharpen the kink itself, the sharpness is effectively learned,
+and β mainly sets its value at initialization. In practice,
+Sβ Pϵϕ is simply a monotone network with a softplus output
+activation. Finally, the rectification does not reduce expres-
+siveness: for any g ∈ A, the increasing function 1 − g is
+non-negative and hence unchanged by max(0, ·), and since
+T removes the output scaling in (27), the softplus error can
+be made arbitrarily small for any fixed β (Proposition 1).
+4) Proposed Model: Combining the monotone network,
+the regime change, and the normalization, the proposed
+model is
+ˆv(ρ; θ) := vf ree
+(
+T Sβ Pϵϕ
+)
+(ρ; θ). (28)
+Since Sβ Pϵϕ is strictly increasing, Theorem 1(i) gives
+ˆv/vf ree ∈ A, i.e., ˆv satisfies (3) for every θ, ϵ > 0, and
+β > 0, and since T is applied last, the endpoint conditions
+hold exactly. Further, Proposition 1 shows that the proposed
+model can approximate any admissible relation arbitrarily
+well for every fixed β.
+Proposition 1. Let g ∈ A and β > 0. For every δ > 0 and
+every sufficiently small ϵ > 0, there exists an MLP ϕ such
+that ∥T Sβ Pϵϕ − g∥∞ ≤ δ.
+Proof. Let h := 1 − g, which is continuous, non-decreasing,
+and non-negative, and let γ > 0 and c > 0. Since ch is
+continuous and non-decreasing, for a sufficiently wide ϕ
+and sufficiently small ϵ, there exists θ such that ψ := Pϵϕ
+satisfies ∥ψ − ch∥∞ ≤ cγ (Section IV-B.1), and by (27),
+T Sβ ψ = T Scβ (ψ/c). Since Scβ is 1-Lipschitz and h =
+max(0, h), so that 0 < Scβ (h) − h ≤ log(2)/(cβ), the
+triangle inequality gives
+∥Scβ (ψ/c) − h∥∞ ≤ γ + log(2)/(cβ) =: η.
+By the affine invariance of T , T Scβ (ψ/c) = T
+(
+1 −
+Scβ (ψ/c)
+)
+, where ∥1 − Scβ (ψ/c) − g∥∞ = ∥Scβ (ψ/c) −
+
+h∥∞ ≤ η. Hence, if η < 1/2, Theorem 1(ii) gives
+∥T Sβ Pϵϕ − g∥∞ ≤ 2η 1 − 2η ,
+which is at most δ if η ≤ δ/(2+2δ), e.g., for γ ≤ δ/(4+4δ)
+and c ≥ (4 + 4δ) log(2)/(βδ).
+V. NUMERICAL RESULTS
+We evaluate the method on three scenarios of increasing
+model mismatch. First, data simulated with the first-order
+Newell–Daganzo (ND) model, whose true speed–density
+relation is known and can be represented closely by the
+proposed model, so that the learned relation can be compared
+with it directly. Second, data simulated with the second-order
+IDM, in which vehicles respond to relative speed and cannot
+change speed instantaneously, so that no first-order model
+reproduces the trajectories exactly. Third, the real ring-road
+data from [2], where drivers behave differently from one
+another, and vehicle lengths are unknown.
+In all scenarios, N = 9 followers traverse the section
+[xe, xf ] = [0, 125] m behind a probe vehicle whose velocity
+is the leader’s measured velocity from the ring-road data.
+Both simulations use a free-flow speed vf ree = 50 km/h
+(≈ 13.9 m/s) and a vehicle length l = 4.6 m, and their
+remaining parameters are chosen to match the ring-road data
+in behavior. ND [19] uses a minimum gap s0 = 0.6 m, and
+IDM [22] uses a minimum gap s0 = 1.0 m, time headway
+Th = 1.0 s, maximum acceleration amax = 2.5 m/s2,
+comfortable deceleration bcomf = 2.0 m/s2, and acceleration
+exponent 4. In the density (1), we set Lcar = l + s0, i.e.,
+5.2 m for ND and 5.6 m for IDM: since drivers keep at least
+the spacing s0, it acts as an effective vehicle length, with ρ =
+1 corresponding to full congestion. ND follows the triangular
+relation v(ρ) = vf ree min (1, w(1/ρ − 1)) with w = 0.36,
+corresponding to a critical density ρc = w/(1 + w) ≈ 0.26.
+For the ring road, the leader is the autonomous vehicle
+in Experiment A of [2], followed by the 9 vehicles directly
+behind it, from time t = 104 s of the experiment until the last
+follower exits the section at t ≈ 140 s. We use the smoothed
+displacements and velocities provided with the data. We shift
+time and space such that the leader starts at x0(0) = 0.
+The entry and exit times are the instants when each follower
+crosses xe and xf , respectively. Since vehicle lengths and
+gaps are unknown, we use the same Lcar = 5.6 m for the
+ring road as in the IDM simulation.
+We compare three models that share the same MLP (6)
+backbone ϕ, with lϕ = 3 hidden layers of nϕ = 16
+neurons and using tanh as the activation function. The
+proposed model in Section IV reparameterizes the weights
+via (23) with ϵ = 10−8 to enforce monotonicity, and uses
+the softplus regime change (26) with sharpness β = 30.
+Since initializations without a kink in (0, 1) performed worse
+in preliminary experiments, we initialize the weights and
+biases with the default initialization of PyTorch and redraw
+them until ψ(0) < 0 < ψ(1), so that the initial critical
+density ˆρc lies in (0, 1). Over the five training runs, the
+initial ˆρc ranges from 0.08 to 0.82. The fixed-endpoint model
+is defined in (12), and the unconstrained model is simply
+ˆv = vf ree ϕ, so that all three models use the free-flow speed
+vf ree = 13.9 m/s.
+We integrate with RK4 with step ∆t = 0.1 s, evaluating
+each exit position ˆxi(tf,i; θ) at the exact exit time with a
+final partial step from the last time step before tf,i. Since
+the speed–density relation is only defined on [0, 1], we clamp
+the estimated densities ˆρi to [0, 1] during integration, as the
+estimated spacings may fall below Lcar during training. We
+train for 1000 iterations with Adam [28], using a learning
+rate of 10−3 and decay rates 0.9 and 0.99 for the first- and
+second-moment estimates. The learning rate is constant for
+the first 900 iterations and then decays to zero following a
+cosine schedule over the last 100. Each model is trained five
+times from different random initializations.
+Besides the exit error (17), which is the training loss, we
+report the trajectory error (14), the velocity error (15), and
+the maximum deviation (16). Since these metrics require the
+true trajectories, which are not used in training, they act as
+validation metrics. Once learned, the speed–density relation
+can also be reused to reconstruct trajectories from new entry
+and exit times on the same segment, as long as these cover
+a similar density range.
+A. Learned Speed–Density Relations
+Fig. 2 shows the learned speed–density relations. For
+ND, the proposed model closely follows the true relation,
+including the plateau and the kink near the critical density
+ρc ≈ 0.26, although the data only cover densities above
+ρ ≈ 0.3; the plateau and the kink are thus provided by
+the model structure rather than by the data. For IDM, the
+speed–density trajectories form narrow loops because vehi-
+cles cannot change speed instantaneously, and the proposed
+model passes through their centers.
+The fixed-endpoint model fits the observed density range
+reasonably well, although it smooths out the kink in (a),
+and since (12) does not enforce monotonicity, it becomes
+negative at high densities in all three cases and exceeds
+vf ree at low densities for the ring road. At high densities,
+the true speed is close to zero, and few data points are
+available, so a small deviation suffices to produce negative
+speeds. The unconstrained model converges to an almost
+constant speed of about 6.5 m/s across all cases, close to
+the section’s average speed. Such a relation already matches
+the exit positions within a few meters (Table I), and without
+prior knowledge, the unconstrained model does not escape
+this poor local minimum.
+B. Trajectory Reconstruction
+Fig. 3 shows the trajectories reconstructed with the pro-
+posed model. For ND and IDM, the reconstructed trajectories
+almost coincide with the true ones, with mean maximum
+deviations of 2.50 m and 2.51 m, respectively (Table I).
+For the ring road, reconstruction accuracy is high for the
+first followers but degrades further down the platoon, with
+a mean maximum deviation of 17.1 m. Since each vehicle
+follows the reconstructed trajectory of its predecessor, errors
+
+0.0 0.2 0.4 0.6 0.8 1.0
+Density (ρ)
+0.0
+2.5
+5.0
+7.5
+10.0
+12.5
+15.0
+17.5
+Speed (m/s)
+Newell–Daganzo(a)
+(ρi, vi)
+true v(ρ)
+ˆv(ρ; θ) (Proposed)
+ˆv(ρ; θ) (Fixed-endpoint)
+ˆv(ρ; θ) (Unconstrained)
+0.0 0.2 0.4 0.6 0.8 1.0
+Density (ρ)
+IDM(b)
+0.0 0.2 0.4 0.6 0.8 1.0
+Density (ρ)
+Ring road(c)
+Fig. 2. Learned speed–density relations ˆv(ρ; θ) from one of the five training runs in Table I for (a) Newell–Daganzo first-order model, (b) IDM, and (c)
+ring-road data for three models: proposed model (blue, solid), fixed-endpoint model (12) (green, dash-dotted), and unconstrained model (orange, dashed).
+The dotted black line in (a) is the true relation. Red: speed–density trajectories (ρi(t), vi(t)) of the true followers inside the section, shown for reference
+only and not used in training; they cover ρ ∈ [0.3, 0.95] in (a) and (b), and ρ ∈ [0.23, 0.95] in (c). Within this range, the proposed model closely follows
+the true relation in (a) and the data in (b) and (c), except at the lowest densities in (c), where its plateau at vf ree lies above the observed speeds; the
+unconstrained model settles on an almost constant speed. Outside this range, the learned relation is set by the model structure alone: the unconstrained
+model violates all three constraints, the fixed-endpoint model becomes negative near ρ = 1 in all cases and exceeds vf ree by about 3 m/s in (c), whereas
+the proposed model satisfies (3) by construction.
+0 5 10 15 20 25 30 35
+Time (s)
+0
+25
+50
+75
+100
+125
+150Position (m)
+(a)
+probe vehicle x0(t)
+true trajectories xi(t)
+reconstructed ˆxi(t; θ)
+entry position xe
+exit position xf
+0 5 10 15 20 25 30 35 40
+Time (s)
+(b)
+0 5 10 15 20 25 30 35 40
+Time (s)
+(c)
+Fig. 3. True (orange) and reconstructed (black, dashed) trajectories with the proposed model, from the same training run as Fig. 2, for (a) Newell–Daganzo,
+(b) IDM, and (c) ring-road data. Each reconstruction starts at xe at the follower’s entry time. The only data available are the probe vehicle’s trajectory
+(black, solid) and the times at which the followers cross the entry and exit positions xe (green) and xf (red); the true trajectories are shown for reference
+only.
+TABLE I
+ERRORS OF THE LEARNED MODELS. THE EXIT ERROR (17), WHICH IS THE TRAINING LOSS, IS EVALUATED AT THE EXIT TIMES; THE TRAJECTORY
+ERROR (14) AND THE VELOCITY ERROR (15) ARE AVERAGED OVER THE N = 9 FOLLOWERS, AND THE MAXIMUM DEVIATION (16) IS TAKEN OVER ALL
+OF THEM, EACH BETWEEN THE FOLLOWER’S ENTRY AND EXIT TIMES. ALL BUT THE EXIT ERROR USE THE TRUE TRAJECTORIES, WHICH ARE NOT
+AVAILABLE DURING TRAINING. MEAN ± SAMPLE STANDARD DEVIATION OVER 5 TRAINING RUNS, EACH FROM A DIFFERENT RANDOM
+INITIALIZATION AND TRAINED FOR 1000 ITERATIONS. THE LOWEST MEAN FOR EACH SCENARIO IS IN BOLD.
+Data Model Exit error Trajectory error Velocity error Max. deviation
+L (m2) Lx (m2 s) Lv (m2/s) Lmax (m)
+Newell–Daganzo
+Proposed 0.0378 ± 0.0056 12.6 ± 1.6 0.783 ± 0.105 2.50 ± 0.15
+Fixed-endpoint 0.192 ± 0.055 54.4 ± 12.7 4.46 ± 1.46 4.70 ± 0.44
+Unconstrained 2.12 ± 0.08 1685 ± 5 155 ± 1 21.9 ± 0.2
+IDM
+Proposed 0.0744 ± 0.0031 21.9 ± 0.3 1.55 ± 0.02 2.51 ± 0.00
+Fixed-endpoint 0.0674 ± 0.0013 45.5 ± 2.8 3.60 ± 0.25 2.99 ± 0.10
+Unconstrained 2.79 ± 0.55 1543 ± 57 128 ± 12 19.9 ± 1.8
+Ring road
+Proposed 4.54 ± 0.05 381 ± 1 238 ± 2 17.1 ± 0.1
+Fixed-endpoint 4.50 ± 0.54 385 ± 14 433 ± 130 16.9 ± 0.3
+Unconstrained 17.3 ± 2.0 3176 ± 53 307 ± 3 27.9 ± 0.3
+accumulate along the platoon. Moreover, unlike in the simu-
+lations, the true trajectories in Fig. 3(c) are unevenly spaced
+even before entering the section, showing that drivers keep
+different gaps at similar speeds. This heterogeneity, together
+with the unknown vehicle lengths, violates the assumption
+of a single speed–density relation with a common Lcar , and
+leads to errors in the local densities (1) from which the
+dynamics are learned. It also explains the large spread of
+
+the speed–density trajectories in Fig. 2(c).
+Table I confirms these observations. For ND, the proposed
+model reduces the trajectory error by a factor of about 4
+compared with the fixed-endpoint model and by two orders
+of magnitude compared with the unconstrained model, as it
+captures the regime change of the true relation. For IDM,
+the fixed-endpoint model attains the lowest exit error, yet
+its trajectory error is twice that of the proposed model,
+illustrating that a low exit error does not imply accurate
+trajectories. For the ring road, the fixed-endpoint model
+attains a slightly lower exit error and maximum deviation
+than the proposed model, by less than 2%, and a similar
+trajectory error, but almost twice its velocity error, which
+even exceeds that of the unconstrained model: it reproduces
+the exit times with an incorrect speed–density relation.
+Otherwise, the unconstrained model has the largest errors
+across all metrics. Both constrained models are thus limited
+by the model mismatch rather than by the constraints.
+Overall, enforcing the endpoint conditions already im-
+proves learning substantially compared with the uncon-
+strained model, as it rules out the trivial constant solution.
+Monotonicity does not necessarily improve the fit within the
+observed density range, but it guarantees that the learned
+relation remains admissible outside it, which the fixed-
+endpoint model fails to do in all three panels of Fig. 2.
+Moreover, by restricting the relations that can reproduce
+the exit times, monotonicity makes a low exit error more
+indicative of accurate dynamics: for IDM and the ring road,
+the fixed-endpoint model attains lower exit errors than the
+proposed model, but around twice its velocity error. The
+accuracy gain for ND, in turn, likely stems from the regime
+change.
+C. Discussion
+Learning the dynamics requires the data to excite them.
+In our scenarios, the variations in the leader’s velocity arise
+from naturally occurring stop-and-go waves in the ring-road
+experiment, which cause the followers to encounter a wide
+range of densities, from about 0.23 to 0.95. Without such
+variations, all vehicles would travel at a nearly constant speed
+and density, and the entry and exit times would only inform
+about a single point of the speed–density relation. In the
+spirit of a persistent excitation condition, the system is then
+not identifiable. Conversely, the relation outside the visited
+densities does not affect the trajectories and therefore cannot
+be learned from the data. There, it is determined by the model
+structure alone, which is why hard constraints are essential to
+obtain an admissible relation over the whole density range.
+The ring-road results also highlight the limitations of
+a first-order model with homogeneous drivers: the same
+density can correspond to widely different speeds, and re-
+construction errors grow along the platoon.
+VI. CONCLUSION
+We considered the problem of learning microscopic traffic
+dynamics and reconstructing vehicle trajectories from the en-
+try and exit times on a road segment, as well as the trajectory
+of a probe vehicle leading the platoon. We adapted Neural
+ODE training to these EET measurements and introduced a
+normalization that, combined with a monotone network and
+a learned regime change, guarantees an admissible speed–
+density relation for every parameter value while retaining the
+ability to approximate any admissible relation. For simulated
+first- and second-order traffic, the proposed model recov-
+ered the speed–density relation of the first-order model and
+successfully reconstructed the trajectories of both, whereas
+the unconstrained model failed to reconstruct the FD and
+the trajectories. On real-world ring-road data, the proposed
+model still yields an admissible relation, but heterogeneous
+driver behaviors limit the reconstruction accuracy.
+Future work includes learning individual driver behaviors
+and multiple vehicle classes, such as cars and trucks, while
+preserving the coupling between vehicles, extending the ap-
+proach to second-order and stochastic models to capture the
+spread observed in real-world data, and deriving conditions
+on the excitation of the leader under which the speed–density
+relation is identifiable from entry and exit times.
+ACKNOWLEDGMENT
+The authors used Claude (Anthropic) to revise the text in
+all sections based on the authors’ draft, to improve language
+and presentation, and to check and polish the statements
+and proofs of Theorem 1 (Section IV-B.2) and Proposition 1
+(Section IV-B.4).
+REFERENCES
+[1] A. Ferrara, S. Sacone, and S. Siri, Freeway traffic modelling and
+control. Springer, 2018.
+[2] R. E. Stern et al., “Dissipation of stop-and-go waves via control of
+autonomous vehicles: Field experiments,” Transp. Res. Part C: Emerg.
+Technol., vol. 89, pp. 205–221, 2018.
+[3] J. W. Lee et al., “Traffic control via connected and automated vehicles
+(CAVs): An open-road field experiment with 100 CAVs,” IEEE Control
+Syst. Mag., vol. 45, pp. 28–60, 2025.
+[4] R. Shi, Z. Mo, K. Huang, X. Di, and Q. Du, “A physics-informed
+deep learning paradigm for traffic state and fundamental diagram
+estimation,” IEEE Trans. Intell. Transp. Syst., vol. 23, pp. 11688–
+11698, 2021.
+[5] X. Ma, Z. Tao, Y. Wang, H. Yu, and Y. Wang, “Long short-term
+memory neural network for traffic speed prediction using remote
+microwave sensor data,” Transp. Res. Part C: Emerg. Technol., vol. 54,
+pp. 187–197, 2015.
+[6] Y. Liang, K. Ouyang, H. Yan, Y. Wang, Z. Tong, and R. Zimmermann,
+“Modeling trajectories with neural ordinary differential equations,” in
+Proc. IJCAI, pp. 1498–1504, 2021.
+[7] M. Barreau, M. Aguiar, J. Liu, and K. H. Johansson, “Physics-
+informed learning for identification and state reconstruction of traffic
+density,” in Proc. IEEE Conf. Decis. Control (CDC), pp. 2653–2658,
+2021.
+[8] D. Wilkman, K. Morozovska, K. H. Johansson, and M. Barreau,
+“Online traffic density estimation using physics-informed neural net-
+works,” in Proc. IEEE Conf. Decis. Control (CDC), pp. 236–242,
+2025.
+[9] X. Di, R. Shi, Z. Mo, and Y. Fu, “Physics-informed deep learning for
+traffic state estimation: A survey and the outlook,” Algorithms, vol. 16,
+p. 305, 2023.
+[10] N. Baloul, A. Hayat, T. Liard, and P. Lissy, “Traffic flow reconstruction
+from limited collected data,” in Proc. IEEE Conf. Decis. Control
+(CDC), pp. 7981–7986, 2025.
+[11] J. C. Herrera, D. B. Work, R. Herring, X. J. Ban, Q. Jacobson, and
+A. M. Bayen, “Evaluation of traffic data obtained via GPS-enabled
+mobile phones: The Mobile Century field experiment,” Transp. Res.
+Part C: Emerg. Technol., vol. 18, pp. 568–583, 2010.
+
+[12] F. M. Oliveira-Neto, L. D. Han, and M. K. Jeong, “Online license plate
+matching procedures using license-plate recognition machines and new
+weighted edit distance,” Transp. Res. Part C: Emerg. Technol., vol. 21,
+pp. 306–320, 2012.
+[13] S´ecurit´e routi`ere, “Radars de contrˆole de la vitesse fixes.”
+https://www.securite-routiere.gouv.fr/radars/
+differents-types-de-radars/radars-fixes/
+radars-de-controle-de-la-vitesse-fixes. Accessed:
+Nov. 2026.
+[14] R. T. Chen, Y. Rubanova, J. Bettencourt, and D. K. Duvenaud, “Neural
+ordinary differential equations,” Adv. Neural Inf. Process. Syst., vol. 31,
+2018.
+[15] M. Di Francesco, S. Fagioli, M. D. Rosini, and G. Russo, “Follow-
+the-leader approximations of macroscopic models for vehicular and
+pedestrian flows,” in Active Particles, Vol. 1, pp. 333–378, Springer,
+2017.
+[16] X. Qu, J. Zhang, and S. Wang, “On the stochastic fundamental
+diagram for freeway traffic: Model development, analytical properties,
+validation, and extensive applications,” Transp. Res. Part B: Methodol.,
+vol. 104, pp. 256–271, 2017.
+[17] B. S. Kerner, Introduction to modern traffic flow theory and control.
+Springer, 2009.
+[18] B. D. Greenshields, J. R. Bibbins, W. S. Channing, and H. H. Miller,
+“A study of traffic capacity,” in Proc. Highway Res. Board, vol. 14,
+1935.
+[19] G. F. Newell, “A simplified theory of kinematic waves in highway
+traffic, part I: General theory,” Transp. Res. Part B: Methodol., vol. 27,
+pp. 281–287, 1993.
+[20] C. F. Daganzo, “The cell transmission model: A dynamic represen-
+tation of highway traffic consistent with the hydrodynamic theory,”
+Transp. Res. Part B: Methodol., vol. 28, pp. 269–287, 1994.
+[21] M. L. Delle Monache et al., “A three-phase fundamental diagram from
+three-dimensional traffic data,” Axioms, vol. 10, p. 17, 2021.
+[22] M. Treiber, A. Hennecke, and D. Helbing, “Congested traffic states
+in empirical observations and microscopic simulations,” Phys. Rev. E,
+vol. 62, p. 1805, 2000.
+[23] I. Goodfellow, Y. Bengio, and A. Courville, Deep Learning. MIT
+Press, 2016.
+[24] K. Hornik, “Approximation capabilities of multilayer feedforward
+networks,” Neural Netw., vol. 4, pp. 251–257, 1991.
+[25] C. Rackauckas et al., “Universal differential equations for scientific
+machine learning,” arXiv:2001.04385, 2020.
+[26] L. S. Pontryagin, Mathematical theory of optimal processes. Rout-
+ledge, 2018.
+[27] K. Miao, L. Zhao, H. Wang, K. Gatsis, and A. Papachristodoulou,
+“Opt-ODENet: Neural ODE controller design with differentiable opti-
+mization layers for safety and stability,” in Proc. Learn. Dyn. Control
+Conf. (L4DC), pp. 1217–1229, 2025.
+[28] D. P. Kingma and J. Ba, “Adam: A method for stochastic optimiza-
+tion,” arXiv:1412.6980, 2014.
+[29] I. E. Lagaris, A. Likas, and D. I. Fotiadis, “Artificial neural networks
+for solving ordinary and partial differential equations,” IEEE Trans.
+Neural Netw., vol. 9, pp. 987–1000, 1998.
+[30] S. Chen, Z. Liu, W. Zhang, and J. Yang, “A hard-constraint wide-body
+physics-informed neural network model for solving multiple cases in
+forward problems for partial differential equations,” Appl. Sci., vol. 14,
+p. 189, 2023.
+[31] H. Daniels and M. Velikova, “Monotone and partially monotone neural
+networks,” IEEE Trans. Neural Netw., vol. 21, pp. 906–917, 2010.
