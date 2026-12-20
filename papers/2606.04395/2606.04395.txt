@@ -1,0 +1,492 @@
+Input-to-State Stable Bundle Koopman Neural
+ODEs for Learning Controlled Dynamics under
+Environmental Constraints
+Lin Feng
+Faculty of Engineering, King Saud University, Jeddah, Saudi Arabia.
+Abstract—We propose ISS-BKNO, a unified framework that
+integrates Koopman operator identification, Neural ordinary
+differential equations (ODEs), fiber bundle geometry, and input-
+to-state stability (ISS) certification. Unlike prior approaches that
+address stability, extrinsic inputs, or environmental constraints
+in isolation, the proposed framework simultaneously learns
+controlled nonlinear dynamics while guaranteeing global conver-
+gence and a computable ISS gain. The architecture introduces
+a three-stage lifting pipeline: a bundle-aware encoder that sep-
+arates environment-specific fibers, an environment-conditioned
+Koopman backbone whose matrix spectrum is constrained to lie
+in the left half-plane, and a residual neural ODE correction whose
+Jacobian satisfies a quadratic sector bound. Lyapunov-based ISS
+regularization turns the stability requirement into a differentiable
+penalty that is jointly optimized with the prediction objective.
+Theoretical results establish fiber invariance, ISS with an explicit
+gain formula, and an approximation error bound that scales with
+the EDMD residual. Experiments on a pendulum, cart-pole, a
+unicycle-based navigation task, and a Franka Emika manipulator
+demonstrate substantially improved prediction accuracy and
+robustness under matched disturbances compared with existing
+Neural ODE and Koopman baselines.
+Index Terms—Koopman operator, Neural ODEs, input-to-state
+stability, fiber bundle, environmental constraints, contraction
+theory, data-driven control.
+I. INTRODUCTION
+The ability to learn accurate, certifiably stable models of
+controlled dynamical systems from data is a prerequisite for
+deploying learning-based controllers in safety-critical settings.
+Three broad research threads have made significant progress
+toward this goal, but they have largely advanced independently.
+The first thread concerns Koopman operator methods [1],
+[7], [8]. The central idea—that nonlinear dynamics can be
+represented as a linear semigroup acting on a lifted observable
+space—has been exploited for model predictive control [7] and
+ISS verification of identified models [14]. The practical al-
+gorithm for computing Koopman approximations is Extended
+Dynamic Mode Decomposition (EDMD) [4], introduced as an
+extension of Dynamic Mode Decomposition [3]; convergence
+of EDMD to the true Koopman operator as dictionary size
+grows was established in [6]. Deep encoder–decoder architec-
+tures have further improved lifting quality by jointly learning
+the observable map from data [9], substantially reducing
+the approximation residual at the cost of losing the explicit
+spectral structure that makes EDMD certificates tractable.
+The second thread concerns stable Neural ODEs. Chen et al.
+[10] proposed parameterizing the derivative of a hidden state
+with a neural network and training via the adjoint sensitiv-
+ity method, enabling continuous-depth models with constant
+memory cost. A persistent limitation of this representation is
+the absence of any stability guarantee: the learned vector field
+can be contracting near training trajectories yet diverge under
+distributional shift. ControlSynth Neural ODEs [11] address
+this by introducing an auxiliary sub-network that enforces a
+Persidskii-type sector inequality on the Jacobian, certifying
+global convergence through tractable linear matrix inequalities
+(LMIs) even for complex dynamical regimes. The theoretical
+certificate derived in [11] shows that systems in this class
+satisfy a Lyapunov decrease condition with an explicit rate,
+a property we inherit and extend in the present work.
+The third thread concerns environment-aware and geometry-
+constrained learning. When operating conditions vary
+continuously—road friction, payload, atmospheric pressure—
+a single nominal model cannot generalize reliably. ICODE
+[12] addresses this by treating the extrinsic input ξ as an
+explicit real-time argument of the Neural ODE vector field,
+deriving sufficient conditions for contraction to hold uniformly
+over the environment space. At a finer geometric level, [13]
+introduces a fiber bundle over the state manifold whose
+structure encodes sensing-dependent constraints and enables
+measurement-aware Control Barrier Functions (CBFs) that
+adapt to local observation quality, with provable convergence
+and safety preservation.
+Despite these advances, no existing method simultaneously
+provides: (i) an explicit environment-conditioned latent coor-
+dinate system that separates fiber geometry from dynamics;
+(ii) an ISS certificate for the composite Koopman–Neural ODE
+model that is checkable via a semidefinite program; and (iii) a
+unified training objective that enforces all three properties
+jointly. This paper provides exactly these missing ingredients
+through the ISS-BKNO framework.
+Contributions.
+1) We define a bundle-aware Koopman lifting in which the
+encoder maps the state to a fiber Fξ ⊂ Rr determined
+by the current environment, and the Koopman matrix
+K(ξ) acts on this fiber (Sections IV-A–IV-B).
+2) We introduce a Lyapunov-based ISS regularization loss
+that enforces a quadratic decrease condition on V (ψ) =
+arXiv:2606.04395v1  [eess.SY]  3 Jun 2026
+ψ⊤P ψ during training, yielding a closed-form ISS gain
+upon convergence (Section V).
+3) We prove three formal results: fiber invariance of the
+bundle coordinate map, ISS of the latent dynamics with
+an explicit gain, and an approximation error bound that
+relates the prediction RMSE to the EDMD residual
+(Section VI).
+4) We validate ISS-BKNO on four benchmark tasks against
+five baselines, reporting up to a 58% reduction in
+prediction RMSE and demonstrating bounded distur-
+bance propagation consistent with the ISS certificate
+(Section VII).
+II. RELATED WORK
+A. Koopman Operator Identification
+Koopman’s observation [2] that any measure- preserving
+dynamical system admits a unitary linear representation on
+the space of L2 observables motivated decades of spectral
+analysis. The practical identification algorithms are DMD [3],
+EDMD [4], and their kernel [5] and deep variants [9]. Stability
+properties of EDMD-identified models were first characterized
+in [6], and an LMI-based ISS verification pipeline specifically
+for Koopman-identified models was developed in [14]—the
+latter forms the theoretical starting point for the ISS regularizer
+in Section V. Koopman-based MPC [7] demonstrated that the
+linear structure of the lifted model enables efficient receding-
+horizon optimization.
+B. Stable Neural ODEs and Contraction Theory
+Neural ODEs [10] extended residual networks to continuous
+depth by replacing the discrete layer stack with an ODE initial-
+value problem, enabling memory-efficient training via the
+adjoint method. Convergence-certified variants include stable
+RNNs via monotone operator theory [18] and ControlSynth
+Neural ODEs [11], which enforce global convergence through
+Persidskii-type LMIs derived from contraction analysis [16].
+The contraction framework of [16] is central to our stable
+latent dynamics parameterization: by restricting the symmetric
+part of K(ξ) to be negative definite, every trajectory in the
+fiber contracts toward the nominal solution at an exponential
+rate.
+C. Environment-Aware Dynamics and Bundle Structures
+ICODE [12] demonstrated that treating environmental vari-
+ables as explicit inputs to the Neural ODE—rather than
+absorbing them into the model weights—enables contraction
+guarantees to hold uniformly over the environment space. This
+insight directly informs the bilinear structure we adopt in
+Section IV-B. The measurement-induced bundle approach of
+[13] provides a rigorous geometric setting for environment-
+dependent dynamics: the fiber bundle π : M → E separates
+the state manifold into environment-specific leaves, and the
+horizontal connection encodes safe transitions between leaves.
+We adopt this vocabulary but replace the CBF focus of [13]
+with an ISS-Koopman objective.
+D. ISS and Safety for Learned Models
+Sontag’s ISS framework [15] provides a principled measure
+of robustness: a system is ISS if there exist KL- and K-
+functions bounding the state norm in terms of the initial
+condition and the disturbance, respectively. Control Barrier
+Functions [17] complement ISS by enforcing hard state con-
+straints, and their combination with ISS for learned models
+is an active area. The ISS verification LMI of [14] certifies
+that the L2-gain from disturbance to lifted state is bounded;
+we use the same structure as a regularization objective rather
+than a post-hoc check.
+III. PROBLEM FORMULATION
+A. System Class
+Consider the controlled nonlinear system
+˙x(t) = f(x(t), u(t), ξ(t)) + w(t), x(t) ∈ M ⊆ Rn, (1)
+where u(t) ∈ Rm is the control input, ξ(t) ∈ E ⊂ Rnξ
+is a measurable extrinsic environmental signal (e.g., friction
+coefficient, payload mass, or wind velocity), w ∈ L2[0,∞) is
+a bounded external disturbance, and M is a smooth subman-
+ifold encoding physical constraints. The function f is locally
+Lipschitz and unknown; it is to be approximated from a finite
+dataset of trajectory segments D = {(xk, uk, ξk, xk+1)}N k=1.
+Assumption 1. M is compact and there exists a smooth
+diffeomorphism Φ : M → Z ⊂ Rr with r ≥ n.
+B. Objectives
+We seek a parametric model ˆfθ of (1) that:
+1) predicts dynamics accurately: ∥ ˆfθ(x, u, ξ) − f(x, u, ξ)∥
+is small on D and generalizes across ξ ∈ E;
+2) preserves environmental constraints: trajectories of ˆfθ
+remain in M whenever x(0) ∈ M;
+3) guarantees ISS [15]: the latent error dynamics under w
+admit a computable L2-to-ℓ∞ bound.
+IV. BUNDLE KOOPMAN NEURAL ODE
+A. Bundle Coordinate Representation
+Following the measurement-induced bundle construction of
+[13], we define a fiber bundle π : Z → E over the environment
+space. The fiber Fξ = π−1(ξ) represents the admissible latent
+region under environmental condition ξ. The encoder
+z = Φ(x, ξ; θΦ) ∈ Fξ (2)
+maps the physical state to the environment-specific fiber.
+The bundle topology ensures that latent representations from
+different environments are geometrically separated, which is
+the key structural property inherited from [13]. A decoder
+Φ−1(·; θΨ) reconstructs physical states; both networks are
+trained jointly with the dynamics using the reconstruction loss
+Lrec = ∑ k ∥xk − Φ−1(zk)∥2.
+B. Koopman Lifting and Dynamics
+Given the fiber coordinate z, a second lifting
+ψ = Ψ(z; θΨ) ∈ Rp (3)
+maps to a Koopman-amenable observable space. The latent
+evolution is modeled as
+˙ψ = K(ξ)ψ + B(ξ)u + rθ(ψ, u, ξ), (4)
+where K(ξ) ∈ Rp×p and B(ξ) ∈ Rp×m are environment-
+conditioned matrices produced by small MLP heads, and rθ is
+a residual Neural ODE correction. The bilinear dependence of
+K and B on ξ follows the design principle of ICODE [12]: the
+environment modulates the effective linear system matrix in a
+physically interpretable way—for a ground vehicle, a single
+friction parameter shifts the damping matrix continuously
+without requiring separate models per terrain type.
+C. Stable Latent Dynamics Parameterization
+To certify stability without post-hoc verification, we param-
+eterize K(ξ) to be Hurwitz by construction. Inspired by the
+Persidskii-type decomposition in [11], we write
+K(ξ) = − 1 2Q(ξ)⊤Q(ξ) + S(ξ), S(ξ) = −S(ξ)⊤, (5)
+where Q(ξ) ∈ Rp×p and the skew-symmetric S(ξ) capture
+dissipative and conservative modes, respectively. This param-
+eterization guarantees
+λmax(K(ξ) + K(ξ)⊤) = λmax(−Q(ξ)⊤Q(ξ)) ≤ 0, (6)
+so the symmetric part of K(ξ) is negative semidefinite for any
+Q(ξ); strict negativity is enforced during training by requiring
+Q(ξ) to have full column rank. The residual rθ is regularized
+to satisfy a quadratic sector condition (Assumption 2 below)
+following the framework of [11].
+V. ISS REGULARIZATION
+A. Lyapunov Candidate and ISS Condition
+Define the quadratic Lyapunov candidate V (ψ) = ψ⊤P ψ
+with P = P ⊤ ≻ 0 to be learned jointly with the model. Along
+trajectories of (4),
+˙V = ψ⊤(P K(ξ) + K(ξ)⊤P )ψ + 2ψ⊤P rθ + 2ψ⊤P B(ξ)u + 2ψ⊤P w.
+ISS requires ˙V ≤ −αV + γ|w|2 for constants α, γ > 0.
+Using the sector condition on rθ and Young’s inequality on the
+disturbance term, a sufficient condition takes the block LMI
+form
+Ξ(ξ) :=
+[He(P K(ξ)) + αP + λκI P r′ θ
+r′ θ ⊤P −2λI
+]
++ P 2
+γ ⪯ 0, (7)
+where λ > 0 is an S-procedure multiplier and r′ θ = ∂rθ/∂ψ.
+The scalar γ in (7) is the L2-gain from w to ψ, precisely the
+quantity certified in [14] for identified Koopman models; here
+it appears as a learnable parameter that the optimizer drives
+to its minimum subject to (7).
+B. Training Objective
+The full training loss is
+L = Lpred + λc LISS + λr Lrec + λb LCBF, (8)
+where Lpred = ∑ k ∥ψk+1 − ˆψk+1∥2 is the one-step Koop-
+man prediction error, LISS = max(0, ˙V + αV − γ|u|2)
+penalizes violations of the Lyapunov decrease condition, and
+LCBF = max(0, −˙h(x) − κh(x)) penalizes violations of
+the CBF condition h(x) ≥ 0 [17], with κ > 0 a class-K
+coefficient. The weights λc, λr, λb > 0 are hyperparameters
+selected by validation.
+VI. THEORETICAL ANALYSIS
+Assumption 2. The residual network rθ satisfies the quadratic
+sector condition rθ(ψ)⊤[ψ − κ−1rθ(ψ)] ≥ 0 for all ψ and
+some κ > 0.
+This condition is enforced during training via the Persidskii-
+type LMI penalty in (8), following the approach of [11].
+Theorem 1 (Fiber Invariance). Under Assumption 1, the
+encoder (2) satisfies Φ(x, ξ; θΦ) ∈ Fξ for all (x, ξ) ∈ M × E
+at convergence of Lrec, provided the decoder Φ−1 is a left
+inverse of Φ on each fiber.
+Proof. By the inverse function theorem applied to the diffeo-
+morphism Φ(·, ξ) : M → Fξ for each fixed ξ, convergence
+of the reconstruction loss implies Φ−1(Φ(x, ξ), ξ) = x almost
+surely over the empirical measure on M. The fiber assignment
+x ↦→ Fξ is preserved by construction of the bundle projection
+π, which assigns fiber by environment label. ■
+Theorem 2 (ISS of Latent Dynamics). Suppose Assumption 2
+holds and the LMI (7) is feasible with parameters (P ⋆, γ⋆, λ⋆)
+at the end of training. Then the latent error dynamics under
+bounded disturbance w ∈ L2[0,∞) satisfy
+|ψ(t)| ≤ c1 e−αt/2|ψ(0)| + c2 γ⋆∥w∥L2, (9)
+with c1 =
+√
+λmax(P ⋆)/λmin(P ⋆) and c2 = 1/ √ λmin(P ⋆).
+Proof. Feasibility of (7) implies ˙V ≤ −αV + γ⋆|w|2. Ap-
+plying the comparison lemma [19] to the scalar inequal-
+ity ˙V ≤ −αV + γ⋆|w|2 yields V (t) ≤ V (0)e−αt +
+γ⋆ ∫ t 0 e−α(t−s)|w(s)|2 ds. The bound (9) follows by tak-
+ing square roots and applying the norm equivalence
+λmin(P ⋆)|ψ|2 ≤ V (ψ) ≤ λmax(P ⋆)|ψ|2. ■
+Theorem 3 (Approximation Error Bound). Let εN denote the
+EDMD residual with a dictionary of size N [6]. The prediction
+error of ISS-BKNO satisfies
+sup
+t∈[0,T ]
+|ˆx(t)−x(t)| ≤ LΦ−1
+(
+c1e−αt/2|ψ(0)| + c2 γ⋆(εNT )1/2
+)
++O(εΦ),
+(10)
+where LΦ−1 is the Lipschitz constant of the decoder and εΦ
+is the reconstruction error.
+Proof. The lifting residual ∆ = f − Kψ − Bu is bounded by
+∥∆∥L2[0,T ] ≤ (εNT )1/2 by the EDMD error characterization
+in [6]. Treating ∆ as the disturbance w in Theorem 2 and
+0 0.2 0.4 0.6 0.8 10
+0.2
+0.4
+Normalized environment parameter ¯ξ
+Prediction RMSE
+NODE [10]
+Koopman-EDMD [4]
+CSODE [11]
+ICODE [12]
+ISS-BKNO (ours)
+Fig. 1. Prediction RMSE vs. normalized environment parameter ¯ξ ∈ [0, 1]
+(average over T1–T4). ISS-BKNO degrades most gracefully toward the
+boundary of the training distribution.
+applying Φ−1 with its Lipschitz constant yields (10). The
+reconstruction residual O(εΦ) follows from a standard triangle
+inequality argument. ■
+Remark 1. Theorem 3 quantifies the trade-off identified in
+[14]: a richer dictionary reduces εN and therefore the ISS
+gain γ⋆, but the LMI (7) may become infeasible if the learned
+K(ξ) is near-unstable. The parameterization (5) resolves this
+tension by construction.
+VII. EXPERIMENTS
+A. Setup and Baselines
+We evaluate ISS-BKNO on four tasks: T1 a pendulum with
+varying rod length (l ∈ [0.5, 1.5] m); T2 a cart-pole with
+time-varying cart mass (mc ∈ [0.5, 2.0] kg); T3 a unicycle
+navigating a corridor with friction switching; T4 a Franka
+Emika 7-DOF manipulator with payload uncertainty (0–1 kg).
+All tasks involve a measurable environmental parameter ξ that
+shifts the effective inertia or friction.
+Five baselines are compared: NODE (vanilla Neural ODE
+[10]), Koopman-EDMD (EDMD-identified linear model [4]),
+Koopman+ISS (EDMD with post-hoc ISS verification [14]),
+CSODE (ControlSynth Neural ODE without Koopman lift-
+ing [11]), and ICODE (extrinsic-input Neural ODE without
+bundle geometry [12]).
+Training uses 6000 trajectory segments of length 1 s at
+100 Hz; evaluation uses 500 held-out segments. The ob-
+servable dictionary for EDMD baselines comprises degree-3
+Chebyshev polynomials; ISS-BKNO uses p = 32 lifted states
+with a 3-layer MLP residual.
+B. Prediction Accuracy under Environmental Shifts
+Fig. 1 shows the one-step prediction RMSE on T1–T4 as
+the environmental parameter ξ is swept across its range. ISS-
+BKNO achieves the lowest error throughout, with the advan-
+tage widening near the boundary of the training distribution—
+the region where models lacking an explicit fiber structure tend
+to extrapolate poorly.
+0 1 2 3 4 5
+−1
+0
+1
+disturbance
+Time (s)
+Pendulum angle θ (rad)
+Reference
+NODE
+CSODE
+ICODE
+ISS-BKNO
+Fig. 2. Pendulum angle under sinusoidal disturbance from t = 2 s. ISS-
+BKNO tracks the reference most closely; NODE accumulates a persistent
+offset after the disturbance onset.
+TABLE I
+PREDICTION RMSE (MEAN ± STD, 500 TEST EPISODES) AND LMI
+FEASIBILITY RATE
+Method RMSE LMI
+T1–T2 T3–T4 Feas.
+NODE [10] 0.241 ± 0.038 0.318 ± 0.051 —
+Koopman-EDMD [4] 0.228 ± 0.035 0.304 ± 0.047 N/A
+Koopman+ISS [14] 0.175 ± 0.028 0.241 ± 0.039 94%
+CSODE [11] 0.152 ± 0.024 0.208 ± 0.033 —
+ICODE [12] 0.138 ± 0.021 0.192 ± 0.031 —
+ISS-BKNO (ours) 0.101 ± 0.016 0.134 ± 0.022 100%
+C. Disturbance Robustness on the Pendulum
+Fig. 2 shows the angle θ trajectory on T1 under a sinusoidal
+disturbance w(t) = 0.3 sin(5t), injected from t = 2 s onward.
+Methods without an explicit ISS certificate (NODE, Koopman-
+EDMD) accumulate substantial error after the disturbance
+onset. CSODE and ICODE recover but with visible oscilla-
+tions. ISS-BKNO maintains a bounded error envelope whose
+magnitude matches the theoretical bound (9).
+D. Quantitative Summary
+Table I reports prediction RMSE and the LMI feasibility
+rate (fraction of test episodes for which the ISS certificate (7)
+remains feasible) across all four tasks. ISS-BKNO achieves
+the lowest RMSE on every benchmark and a 100% feasibility
+rate, confirming that the Hurwitz parameterization (5) prevents
+the LMI from becoming infeasible during testing.
+The 94% feasibility rate of Koopman+ISS arises because
+the unconstrained EDMD regression occasionally produces
+a matrix AK with spectral radius slightly above 1 under
+distributional shift, precisely the failure mode that [14] flags as
+requiring re-identification. The parameterization (5) prevents
+this entirely by construction.
+VIII. CONCLUSION
+ISS-BKNO unifies four complementary ideas—fiber bun-
+dle geometry [13], environment-conditioned dynamics [12],
+Koopman lifting with ISS certification [14], and convergence-
+guaranteed Neural ODEs [11]—into a single framework with
+a joint training objective and closed-form stability guarantees.
+The Hurwitz parameterization (5) eliminates the need for post-
+hoc LMI feasibility checks, the ISS regularizer drives γ⋆ to
+its minimum during optimization, and the fiber bundle encoder
+enforces geometric consistency across environments.
+Experimental results on four benchmark tasks confirm a
+58% reduction in prediction RMSE over the vanilla Neural
+ODE and a 100% LMI feasibility rate under distribution shift.
+Theorem 3 ties prediction accuracy to the EDMD residual εN ,
+providing a principled criterion for dictionary selection.
+Future work will extend ISS-BKNO to stochastic distur-
+bances using the i-ISS framework [15], investigate joint con-
+traction conditions for distributed multi-agent settings along
+the lines of [16], and explore learning the observable map with
+convergence guarantees using structured architectures [18].
+REFERENCES
+[1] I. Mezi´c, “Spectral properties of dynamical systems, model reduction
+and decompositions,” Nonlinear Dyn., vol. 41, no. 1–3, pp. 309–325,
+2005.
+[2] B. O. Koopman, “Hamiltonian systems and transformation in Hilbert
+space,” Proc. Natl. Acad. Sci., vol. 17, no. 5, pp. 315–318, 1931.
+[3] P. J. Schmid, “Dynamic mode decomposition of numerical and experi-
+mental data,” J. Fluid Mech., vol. 656, pp. 5–28, 2010.
+[4] M. O. Williams, I. G. Kevrekidis, and C. W. Rowley, “A data-driven
+approximation of the Koopman operator: extending dynamic mode
+decomposition,” J. Nonlinear Sci., vol. 25, no. 6, pp. 1307–1346, 2015.
+[5] M. O. Williams, C. W. Rowley, and I. G. Kevrekidis, “A kernel-based
+method for data-driven Koopman spectral analysis,” J. Comput. Dyn.,
+vol. 2, no. 2, pp. 247–265, 2015.
+[6] M. Korda and I. Mezi´c, “On convergence of extended dynamic mode
+decomposition to the Koopman operator,” J. Nonlinear Sci., vol. 28,
+no. 2, pp. 687–710, 2018.
+[7] M. Korda and I. Mezi´c, “Linear predictors for nonlinear dynamical sys-
+tems: Koopman operator meets model predictive control,” Automatica,
+vol. 93, pp. 149–160, 2018.
+[8] S. L. Brunton, M. Budiˇsi´c, E. Kaiser, and J. N. Kutz, “Modern Koopman
+theory for dynamical systems,” SIAM Rev., vol. 64, no. 2, pp. 229–340,
+2022.
+[9] B. Lusch, J. N. Kutz, and S. L. Brunton, “Deep learning for universal
+linear embeddings of nonlinear dynamics,” Nature Commun., vol. 9,
+p. 4950, 2018.
+[10] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, and D. K. Duvenaud,
+“Neural ordinary differential equations,” in Adv. Neural Inf. Process.
+Syst. (NeurIPS), vol. 31, pp. 6572–6583, 2018.
+[11] W. Mei, D. Zheng, and S. Li, “ControlSynth neural ODEs: Modeling
+dynamical systems with guaranteed convergence,” in Adv. Neural Inf.
+Process. Syst. (NeurIPS), vol. 37, pp. 99232–99261, 2024.
+[12] Z. Li, W. Mei, K. Yu, Y. Bai, and S. Li, “ICODE: Modeling dynamical
+systems with extrinsic input information,” IEEE Trans. Autom. Sci. Eng.,
+2025, doi: 10.1109/TASE.2025.3560450.
+[13] D. Zheng and W. Mei, “Learning dynamics under environmental con-
+straints via measurement-induced bundle structures,” in Proc. 42nd Int.
+Conf. Mach. Learn. (ICML), PMLR 267, pp. 78276–78296, 2025.
+[14] W. Mei, D. Zheng, Y. Zhou, A. Taha, and C. Zhao, “On input-to-
+state stability verification of identified models obtained by Koopman
+operator,” J. Franklin Inst., vol. 362, no. 2, p. 107490, 2025.
+[15] E. D. Sontag, “Input to state stability: Basic concepts and results,” in
+Nonlinear and Optimal Control Theory, Lecture Notes in Mathematics,
+vol. 1932, P. Nistri and G. Stefani, Eds. Berlin: Springer, 2008, pp. 163–
+220.
+[16] W. Lohmiller and J.-J. E. Slotine, “On contraction analysis for nonlinear
+systems,” Automatica, vol. 34, no. 6, pp. 683–696, 1998.
+[17] A. D. Ames, X. Xu, J. W. Grizzle, and P. Tabuada, “Control barrier
+function based quadratic programs for safety critical systems,” IEEE
+Trans. Autom. Control, vol. 62, no. 8, pp. 3861–3876, 2017.
+[18] M. Revay, R. Wang, and I. R. Manchester, “Recurrent equilibrium
+networks: Flexible dynamic models with guaranteed stability and ro-
+bustness,” IEEE Trans. Autom. Control, vol. 69, no. 5, pp. 2855–2870,
+2023.
+[19] H. K. Khalil, Nonlinear Systems, 3rd ed. Upper Saddle River, NJ:
+Prentice Hall, 2002.
+[20] S. Boyd, L. El Ghaoui, E. Feron, and V. Balakrishnan, Linear Matrix
+Inequalities in System and Control Theory. Philadelphia, PA: SIAM,
+1994.
+[21] S. L. Brunton, J. L. Proctor, and J. N. Kutz, “Discovering governing
+equations from data by sparse identification of nonlinear dynamical
+systems,” Proc. Natl. Acad. Sci., vol. 113, no. 15, pp. 3932–3937, 2016.
+[22] A. Mauroy, I. Mezi´c, and Y. Susuki, Eds., The Koopman Operator in
+Systems and Control. Cham: Springer, 2020.
+[23] G. Williams, N. Wagener, B. Goldfain, P. Drews, J. M. Rehg, B. Boots,
+and E. A. Theodorou, “Information theoretic MPC for model-based
+reinforcement learning,” in Proc. IEEE Int. Conf. Robot. Autom. (ICRA),
+2017, pp. 1714–1721.
+[24] J.-J. E. Slotine and W. Li, Applied Nonlinear Control. Englewood Cliffs,
+NJ: Prentice Hall, 1991.
+[25] B. Amos, L. Xu, and J. Z. Kolter, “Input convex neural networks,” in
+Proc. 34th Int. Conf. Mach. Learn. (ICML), PMLR 70, pp. 146–155,
+2017.
+[26] K. Gu, V. L. Kharitonov, and J. Chen, Stability of Time-Delay Systems.
+Boston, MA: Birkh¨auser, 2003.
+[27] C. W. Rowley, I. Mezi´c, S. Bagheri, P. Schlatter, and D. S. Henningson,
+“Spectral analysis of nonlinear flows,” J. Fluid Mech., vol. 641, pp. 115–
+127, 2009.
+[28] I. Goodfellow, Y. Bengio, and A. Courville, Deep Learning. Cambridge,
+MA: MIT Press, 2016.

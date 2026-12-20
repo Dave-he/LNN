@@ -1,0 +1,1018 @@
+Activation Saturation and Floquet Spectrum Collapse
+in Neural ODEs
+Nikolaos M. Matzakos∗
+Abstract
+We prove that activation saturation imposes a structural dynamical limitation on au-
+tonomous Neural ODEs ˙h = fθ(h) with saturating activations (tanh, sigmoid, etc.): if q
+hidden layers of the MLP fθ satisfy |σ′| ≤ δ on a region U, the input Jacobian is attenuated
+as ∥Dfθ(x)∥ ≤ C(U) (for activations with supx |σ′(x)| ≤ 1, e.g. tanh and sigmoid, this
+reduces to CW δq), forcing every Floquet (Lyapunov) exponent along any T -periodic orbit
+γ ⊂ U into the interval [−C(U), C(U)]. This is a collapse of the Floquet spectrum: as
+saturation deepens (δ → 0), all exponents are driven to zero, limiting both strong contrac-
+tion and chaotic sensitivity. The obstruction is structural — it constrains the learned vector
+field at inference time, independent of training quality. As a secondary contribution, for
+activations with σ′ > 0, a saturation-weighted spectral factorisation yields a refined bound
+~C(U) ≤ C(U) whose improvement is amplified exponentially in T at the flow level. All
+results are numerically illustrated on the Stuart–Landau oscillator; the bounds provide a
+theoretical explanation for the empirically observed failure of tanh-NODEs on the Morris–
+Lecar neuron model.
+Keywords. Neural ODEs; activation saturation; Floquet spectrum collapse; Jacobian atten-
+uation; Liouville identity; monodromy matrix; Floquet multipliers; limit cycles; expressivity
+limitations
+MSC 2020: 37C27, 68T07, 34A34, 37C75, 47A30.
+1 Introduction
+Background. Neural ODEs [3] model continuous-time dynamics via ˙h = fθ(h), h(t0) = h0 ∈
+Rd, where fθ is an MLP; extensions to input-driven settings include Neural CDEs [22]. A
+fundamental question is: what dynamical behaviours can such a system reproduce?
+The problem. For saturating activations (|σ′(x)| → 0 as |x| → ∞), the MLP Jacobian factors
+as Dfθ(x) = WL DL−1(x) WL−1 ··· D1(x) W1 with Dk = diag(σ′(ak,1), . . .) (Proposition 2.1), so
+saturation in q layers gives ∥Dfθ(x)∥ ≤ CW δq → 0. Unlike the vanishing-gradient problem [2,
+12], which affects ∇θL during training and can be mitigated by batch normalisation [21], the
+attenuation of Dfθ(x) is a property of the learned vector field at inference time. This is a
+structural limitation on the learned dynamics, governed by the saturation depth q and the
+threshold δ.
+∗School of Pedagogical & Technological Education (ASPETE), 141 21 Athens, Greece. Currently visiting
+the Department of Mathematics, Chair of Dynamics, Control, Machine Learning and Numerics, Friedrich-
+Alexander-Universit¨at Erlangen–N¨urnberg (FAU), 91058 Erlangen, Germany. E-mail: nikmatz@aspete.gr,
+nikolaos.matzakos@fau.de. ORCID: 0000-0001-8647-6082.
+1
+arXiv:2604.00543v1  [math.DS]  1 Apr 2026
+Central thesis. The main message of this paper is:
+Principle 1.1 (Floquet spectrum collapse, informal). Activation saturation attenuates the
+Jacobian of the learned vector field. Via the Liouville–Abel–Jacobi identity, this forces all
+Floquet exponents of any periodic orbit within the saturated region toward zero, collapsing
+the dynamical spectrum. The achievable contraction and expansion rates are bounded by a
+quantity that vanishes as δ → 0. This is made rigorous in Theorems 3.3, 4.4, and 4.5.
+Motivating observation. The starting point for the present work is a concrete empirical
+puzzle: in companion experiments with the Morris–Lecar neuron model [27], a tanh-NODE
+systematically failed to reproduce limit-cycle oscillations across all three bifurcation regimes
+(Hopf, saddle-node on limit cycle, and homoclinic), while replacing tanh with SiLU resolved the
+failure in every case. This activation-dependent dichotomy suggested that saturation imposes
+a structural limitation on the vector field’s Jacobian — one that persists at inference time,
+independent of training quality. The theorems below make this hypothesis precise.
+Main contributions. We present our results in a clear hierarchy:
+(1) Mechanism: Jacobian attenuation (Theorem 3.3). If q hidden layers are δ-saturated on a
+convex region U, then ∥Dfθ(x)∥ ≤ C(U) = CW δq ∏ k/∈K Mk(U) for all x ∈ U. This is the
+underlying mechanism that drives all subsequent dynamical consequences.
+(2) Main result: Floquet spectrum collapse (Theorems 4.4 and 4.5). The Liouville–Abel–Jacobi
+identity converts Jacobian attenuation into a dynamical obstruction: every Floquet mul-
+tiplier of a T -periodic orbit γ ⊂ U satisfies e−C(U)T ≤ |µi| ≤ eC(U)T , and every Floquet
+(Lyapunov) exponent satisfies |λi| ≤ C(U). Since C(U) → 0 as δ → 0, the entire Flo-
+quet spectrum collapses to zero. This is a quantitative expressivity limitation: it does not
+exclude periodic orbits, but bounds the achievable contraction and expansion rates.
+(3) Refinement: saturation-weighted bounds (Section 6). For activations with σ′ > 0, redis-
+tributing D1/2 k to adjacent weight matrices yields a refined bound ~C(U) ≤ C(U), sharp
+(Proposition 6.2), with improvement amplified exponentially in T at the flow level (Corol-
+lary A.10).
+Related work. Neural ODE expressivity: [7, 26]; activation effects on training: [11]
+(complementary—we treat inference). The trace Tr(Dfθ) drives density estimation in
+FFJORD [14]; our bounds show saturation forces this trace to zero. Finlay et al. [9] reg-
+ularise ∥Dfθ∥ during training; saturation imposes analogous attenuation structurally. Li et
+al. [25] prove universal approximation for semi-autonomous Neural ODEs at rate O(1/
+√
+P )
+with ReLU, confirming that our obstruction is specific to the combination of autonomy and
+saturation.
+Classical dynamical systems theory. The theoretical tools employed in this paper —the
+Liouville–Abel–Jacobi identity, Floquet multipliers, and Gr¨onwall estimates for the variational
+equation —belong to the classical qualitative theory of ordinary differential equations, originat-
+ing with Floquet [10] and developed in Coddington–Levinson [5], Hartman [18], Chicone [4],
+and Guckenheimer–Holmes [15]. What distinguishes the present work from this literature is not
+the analytical machinery, which is entirely standard, but the application context: rather than
+analysing a given ODE, we analyse the entire parametrised class of vector fields learnable by a
+neural network under saturation, and establish that a single architectural property — activation
+saturation — imposes a uniform Floquet spectral constraint on all orbits of all networks in this
+class.
+2
+Expressivity of neural networks. Universal approximation theorems [6, 20] establish that
+sufficiently wide or deep networks can approximate any continuous function to arbitrary ac-
+curacy on a compact set. Capacity bounds [1] quantify the approximation error as a function
+of network width, while depth separation results [28] identify function classes for which depth
+confers an exponential representational advantage. However, all of these results concern static
+function approximation; they make no claim about the dynamical properties of the flow gener-
+ated by an autonomous ODE with a learned right-hand side. The present paper introduces a
+complementary notion, which we term dynamical expressivity: whether the flow of ˙h = fθ(h)
+can reproduce specified stability properties of periodic orbits. This is a fundamentally different
+question, and the obstruction we identify has no analogue in classical approximation theory —
+a network that universally approximates the vector field pointwise may still fail to reproduce
+the Floquet structure of its orbits when activation saturation is present.
+Physics-informed and structure-preserving learning. A complementary line of research
+embeds structural constraints directly into learned models. Physics-informed neural net-
+works (PINNs) [30] penalise residuals of governing equations during training; Matzakos and
+Sfyrakis [27] demonstrate that such structural bias substantially improves accuracy on the
+Morris–Lecar model across bifurcation regimes. The approach of the present paper is distinct:
+rather than incorporating known equations into the loss, we characterise the structural limita-
+tions that activation saturation imposes on the learned model class, independent of any specific
+training objective. This characterisation naturally suggests embedding dynamical structure as
+an inductive bias into the training procedure, a direction we identify as an open problem for
+future work.
+Proof strategy. Theorem 3.3: submultiplicativity applied to Dfθ = WLDL−1 ··· D1W1. The-
+orems 4.4–4.5: the Liouville–Abel–Jacobi identity ln det Mγ =
+∫ T
+0 Tr(Dfθ(γ(t))) dt combined
+with |Tr(A)| ≤ d∥A∥, plus a Gr¨onwall argument for individual multipliers. Section 6: replace
+Dk by D1/2 k D1/2 k and redistribute to adjacent weight matrices before applying submultiplicativ-
+ity.
+Organisation. §2: notation. §3: Jacobian bound (mechanism). §4: Floquet–Liouville ob-
+struction (main result). §5: numerical verification. §6: refined bounds (secondary contribution).
+§7: discussion. Appendix A: auxiliary results. Appendix B: additional numerical experiments.
+2 Setting and Notation
+Notation.
+We write ∥A∥ for the operator (spectral) norm of a matrix A ∈ Rm×n, i.e. ∥A∥ := sup{∥Av∥2 :
+∥v∥2 = 1}. For a diagonal matrix D = diag(d1, . . . , dn), ∥D∥ = maxi |di|. All norms on Rd are
+the Euclidean norm.
+Key distinction.
+Throughout, θ ∈ Rp denotes the fixed weight vector after training. We study the input Jacobian
+Dfθ(x) := ∂fθ ∂x ∈ Rd×d, x ∈ Rd, θ fixed,
+which measures how the vector field responds to changes in the state. This is distinct from
+the parameter gradient ∇θL = ∂L/∂θ, which measures how the loss responds to changes in the
+3
+weights (the training-time vanishing gradient phenomenon studied by [2] concerns the latter,
+not the former). For a vector field fθ : Rd → Rd, the divergence satisfies
+div(fθ)(x) =
+d∑
+i=1
+∂(fθ)i
+∂xi
+(x) = Tr
+(
+Dfθ(x)
+)
+. (1)
+Neural ODE.
+˙h(t) = fθ(h(t)), h(t0) = h0 ∈ Rd, (2)
+where fθ : Rd → Rd is the L-layer fully connected network
+fθ(x) = WL σ
+(
+WL−1 σ(··· σ(W1x + b1)··· ) + bL−1
+)
++ bL, (3)
+with Wℓ ∈ Rdℓ×dℓ−1, bℓ ∈ Rdℓ, d0 = dL = d, and σ ∈ C1(R) applied componentwise. We write
+z0(x) := x, ak(x) := Wkzk−1(x) + bk, zk(x) := σ(ak(x)), k = 1, . . . , L − 1,
+for the pre-activation and post-activation vectors at layer k, and fθ(x) = WLzL−1(x) + bL. We
+denote the flow Φθ t , so h(t) = Φθ t (h0).
+Notational convention. We use x as a generic argument of the MLP fθ when stating static
+bounds (Jacobian factorisation, operator-norm estimates), and h(t) or γ(t) when the argument
+is a point on a trajectory or periodic orbit. Since the ODE ˙h = fθ(h) evaluates the same map
+fθ, any bound proved “for all x ∈ U” applies in particular to h(t) ∈ U along the flow.
+MLP Jacobian.
+Proposition 2.1 (Jacobian factorization; standard, see e.g. [13]). For every x ∈ Rd,
+Dfθ(x) = WL DL−1(x) WL−1 ··· D1(x) W1, (4)
+where Dk(x) := diag
+(
+σ′(ak,1(x)), . . . , σ′(ak,dk(x)) ) ∈ Rdk×dk.
+The proof is a direct induction on the chain rule; see e.g. [13].
+Since Dk(x) is diagonal, its operator norm satisfies
+∥Dk(x)∥ = max 1≤i≤dk |σ′(ak,i(x))|. (5)
+Applying submultiplicativity of the operator norm to (4):
+∥Dfθ(x)∥ ≤
+L∏
+ℓ=1
+∥Wℓ∥
+| {z }
+=: CW
+·
+L−1∏
+k=1
+max
+i
+|σ′(ak,i(x))|. (6)
+Saturation.
+Definition 2.2. Let U ⊂ Rd be convex and K ⊆ {1, . . . , L − 1} with |K| = q. We call q the
+saturation depth: the number of hidden layers whose activation derivatives are uniformly small
+on U. q layers are δ-saturated on U if
+max
+1≤i≤dk
+|σ′(ak,i(x))| ≤ δ, ∀ x ∈ U, ∀ k ∈ K. (7)
+For k /∈ K, define
+Mk(U) := sup
+x∈U
+max
+1≤i≤dk
+|σ′(ak,i(x))| (8)
+and set
+C(U) := CW · δq · ∏
+k/∈K
+Mk(U). (9)
+4
+Remark 2.3 (Choice of U). For a periodic orbit γ, take U = conv(γ). For a bounded trajectory
+h(·) ⊂ B, any convex U ⊇ B suffices.
+Standing assumption. All bounds in Sections 3–6 apply to trajectories (or periodic orbits)
+that remain in U for the entire time interval under consideration. For a T -periodic orbit γ the
+requirement is simply γ([0, T ]) ⊂ U; see Remark 2.3.
+Remark 2.4 (When does saturation occur?). For σ = tanh, layer k is δ-saturated on U when-
+ever minx∈U, i |ak,i(x)| ≥ r with δ = sech2(r). This holds when oscillation amplitude satisfies
+σmin(W1)A ≫ r, or when a pre-activation scale s ≫ 1 is applied (Section 5), provided the orbit
+avoids zero pre-activations.
+3 Jacobian Attenuation under Activation Saturation
+This section establishes the mechanism underlying all subsequent dynamical results: saturation
+of activation derivatives attenuates the input Jacobian Dfθ(x).
+Lemma 3.1 (Gr¨onwall [4, 18]). Let y : [t0, T ] → [0,∞) be absolutely continuous and α :
+[t0, T ] → [0,∞) locally integrable. If y′(t) ≤ α(t)y(t) a.e., then
+y(t) ≤ y(t0) exp
+(∫ t
+t0
+α(τ) dτ
+)
+, t ∈ [t0, T ]. (10)
+Lemma 3.2 (Trajectory sensitivity; standard, see e.g. [18]). Let h, ˜h solve (2) with both trajec-
+tories in a convex set U on [t0, t]. Then
+∥h(t) − ˜h(t)∥ ≤ exp
+(∫ t
+t0
+sup
+ξ∈U
+∥Dfθ(ξ)∥ dτ
+)
+∥h0 − ˜h0∥. (11)
+Theorem 3.3 (Saturation-induced Jacobian attenuation). Let U ⊂ Rd be convex with q layers
+δ-saturated on U (Definition 2.2).
+(i) For every x ∈ U,
+∥Dfθ(x)∥ ≤ C(U) = CW · δq · ∏
+k/∈K
+Mk(U). (12)
+(ii) If h(·), ˜h(·) remain in U on [t0, t],
+∥h(t) − ˜h(t)∥ ≤ eC(U)(t−t0)∥h0 − ˜h0∥. (13)
+(iii) If Λσ := supx∈R |σ′(x)| ≤ 1 (e.g. σ = tanh), then C(U) ≤ CW δq.
+Proof. (i) From (6) and (5):
+∥Dfθ(x)∥ ≤ CW
+L−1∏
+k=1
+∥Dk(x)∥.
+We bound each factor separately for x ∈ U:
+• If k ∈ K: by (7), ∥Dk(x)∥ = maxi |σ′(ak,i(x))| ≤ δ. There are |K| = q such factors,
+contributing δq.
+• If k /∈ K: by definition (8), ∥Dk(x)∥ ≤ Mk(U).
+5
+Therefore
+∥Dfθ(x)∥ ≤ CW ·
+∏
+k∈K
+δ ·
+∏
+k/∈K
+Mk(U) = CW · δq · ∏
+k/∈K
+Mk(U) = C(U).
+(ii) Since both trajectories stay in U on [t0, t], part (i) gives supξ∈U∥Dfθ(ξ)∥ ≤ C(U).
+Substituting into Lemma 3.2:
+∥h(t) − ˜h(t)∥ ≤ exp
+(∫ t
+t0
+C(U) dτ
+)
+∥h0 − ˜h0∥ = eC(U)(t−t0)∥h0 − ˜h0∥.
+(iii) For each k /∈ K and x ∈ U: maxi |σ′(ak,i(x))| ≤ supz∈R |σ′(z)| = Λσ ≤ 1, so Mk(U) ≤ 1
+and ∏ k/∈K Mk(U) ≤ 1. Thus C(U) = CW δq ∏ k/∈K Mk(U) ≤ CW δq.
+Remark 3.4. For σ = tanh and |ak,i(x)| ≥ r on U: δ ≤ sech2(r) ≤ 4e−2r, so δq ≤ 4qe−2rq.
+Remark 3.5 (Tightness). Bound (12) is sharp in δ; the factor CW is refined in Section 6.
+Corollary 3.6 (Activation comparison principle). Let f (1) θ and f (2) θ share weights {Wℓ, bℓ} but
+use activations σ1, σ2. Let h(1)(·) be a trajectory of the σ1-system. If
+max
+i
+|σ′ 1(a(1) k,i(τ))| ≤ max i |σ′ 2(a(1) k,i(τ))|, ∀ τ ∈ [t0, t], k = 1, . . . , L − 1, (14)
+then ∫ t
+t0
+∥Df (1) θ (h(1)(τ))∥ dτ ≤ CW
+∫ t
+t0
+L−1∏
+k=1
+max
+i
+|σ′ 2(a(1) k,i(τ))| dτ. (15)
+In particular, for σ1 = tanh, σ2 = SiLU, since SiLU′(x) → 1 as x → +∞, the obstruction does
+not apply to non-saturating activations [8, 25, 31].
+Proof. Apply (6) to f (1) θ at h(1)(τ):
+∥Df (1) θ (h(1)(τ))∥ ≤ CW
+L−1∏
+k=1
+max
+i
+|σ′ 1(a(1) k,i(τ))|.
+By hypothesis (14), replacing each factor maxi |σ′ 1(a(1) k,i(τ))| by the larger maxi |σ′ 2(a(1) k,i(τ))|:
+∥Df (1) θ (h(1)(τ))∥ ≤ CW
+L−1∏
+k=1
+max
+i
+|σ′ 2(a(1) k,i(τ))|.
+Integrating over [t0, t] gives (15).
+4 The Floquet–Liouville Obstruction
+This section contains the main results of the paper: the collapse of the Floquet spectrum under
+activation saturation.
+4.1 Liouville formula
+Lemma 4.1 (Liouville–Abel–Jacobi [4, 5, 15, 18]). Let fθ ∈ C1(Rd; Rd) and let h(t) = Φθ t (h0).
+Set Ψ(t) := DΦθ t (h0) ∈ Rd×d. Then Ψ satisfies the variational equation
+˙Ψ(t) = Dfθ(h(t)) Ψ(t), Ψ(t0) = I, (16)
+and d
+dt det Ψ(t) = Tr
+(
+Dfθ(h(t))
+)
+· det Ψ(t), det Ψ(t0) = 1. (17)
+For any T -periodic orbit γ with monodromy matrix Mγ := DΦθ T (h0) = Ψ(T ),
+det Mγ = exp
+(∫ T
+0
+Tr
+(
+Dfθ(γ(t))
+)
+dt
+)
+. (18)
+6
+4.2 Trace bound
+Lemma 4.2 ([19]). For any A ∈ Rd×d, where ∥·∥ = ∥·∥2 denotes the operator (spectral) norm,
+|Tr(A)| ≤ d∥A∥. (19)
+Proof. For each i = 1, . . . , d, let ei denote the i-th standard basis vector. Since ∥ei∥2 = 1,
+|aii| = |e⊤ i A ei| ≤ ∥A∥2 ∥ei∥2 2 = ∥A∥2.
+Therefore |Tr(A)| = |∑d i=1 aii| ≤ ∑d i=1 |aii| ≤ d∥A∥2.
+Lemma 4.3 (Rank–trace bound). For any A ∈ Rd×d with rank(A) ≤ r,
+|Tr(A)| ≤ r ∥A∥. (20)
+Proof. Since dim ker(A) ≥ d−r, the eigenvalue 0 has algebraic multiplicity at least d−r, so A has
+at most r nonzero eigenvalues λ1, . . . , λr (counted with algebraic multiplicity). For each λi, let
+vi ∈ Cd be a corresponding unit eigenvector (Avi = λivi, ∥vi∥2 = 1). Since the spectral norm of a
+real matrix coincides with its operator norm over Cd, we have |λi| = ∥Avi∥2 ≤ ∥A∥∥vi∥2 = ∥A∥.
+Therefore
+|Tr(A)| =
+⏐⏐⏐⏐⏐ r∑ i=1 λi ⏐⏐⏐⏐⏐ ≤ r∑ i=1 |λi| ≤ r ∥A∥.
+4.3 Main theorems
+Theorem 4.4 (Floquet–Liouville conservativity obstruction). Let γ be a T -periodic orbit of (2)
+contained in a convex set U where q layers are δ-saturated, and let Mγ := DΦθ T (h0) be the
+monodromy matrix.
+(i)
+|ln det Mγ| ≤ d C(U) T. (21)
+(ii) Let µ0 = 1 denote the trivial Floquet multiplier (proved below) and µ1, . . . , µd−1 the re-
+maining eigenvalues of Mγ counted with algebraic multiplicity. Then det Mγ = ∏d−1 i=0 µi =∏d−1
+i=1 µi. By Lemma 4.1, det Mγ = exp(··· ) > 0, so the real logarithm ln det Mγ is well
+defined. Therefore ⏐⏐⏐⏐⏐ d−1∑ i=1 ln|µi| ⏐⏐⏐⏐⏐ = |ln det Mγ| ≤ d C(U) T. (22)
+(iii) If additionally Λσ ≤ 1 and d CW δqT < η for some η > 0, no T -periodic orbit γ ⊂ U can
+achieve | det Mγ| ≤ e−η.
+Proof. (i) By Lemma 4.1 and the triangle inequality:
+| ln det Mγ| =
+⏐⏐⏐⏐ ∫ T 0 Tr(Dfθ(γ(t))) dt ⏐⏐⏐⏐ ≤ ∫ T 0 |Tr(Dfθ(γ(t)))| dt.
+Applying Lemma 4.2 pointwise: |Tr(Dfθ(γ(t)))| ≤ d∥Dfθ(γ(t))∥. Since γ(t) ∈ U, Theo-
+rem 3.3(i) gives ∥Dfθ(γ(t))∥ ≤ C(U). Integrating:
+| ln det Mγ| ≤
+∫ T
+0
+d C(U) dt = d C(U) T.
+(ii) Set v(t) := Ψ(t) fθ(h0) and w(t) := fθ(h(t)). Both solve (16) with the same initial
+condition v(0) = w(0) = fθ(h0), so v ≡ w by uniqueness. At t = T : Mγfθ(h0) = v(T ) =
+7
+w(T ) = fθ(h0) ̸= 0 (since γ is not an equilibrium), giving the trivial multiplier µ0 = 1. The
+remaining µ1, . . . , µd−1 live on the complementary subspace, so det Mγ = ∏d−1 i=1 µi. Bound (22)
+follows from (21).
+(iii) Suppose | det Mγ| ≤ e−η. By (18), det Mγ > 0, so ln det Mγ ≤ −η < 0 and | ln det Mγ| ≥
+η. Bound (21) forces d C(U) T ≥ η. Since C(U) ≤ CW δq when Mk(U) ≤ 1, the condition
+d CW δqT < η implies d C(U) T < η, a contradiction.
+Theorem 4.5 (Individual Floquet multiplier bounds). Let γ ⊂ U be a T -periodic orbit of (2)
+with monodromy matrix Mγ and Floquet multipliers µ0 = 1, µ1, . . . , µd−1. Under the saturation
+condition of Definition 2.2,
+e−C(U) T ≤ |µi| ≤ eC(U) T , i = 0, . . . , d − 1. (23)
+Equivalently, | ln|µi|| ≤ C(U) T for each i. In particular, if Λσ ≤ 1 and CW δqT < η, no
+individual multiplier satisfies |µi| ≤ e−η.
+Proof. (Upper bound.) The fundamental matrix Ψ(t) = DΦθ t (h0) satisfies the variational equa-
+tion (16). Since γ(t) ∈ U and ∥Dfθ(γ(t))∥ ≤ C(U) by Theorem 3.3(i), the function v(t) = Ψ(t)w
+satisfies the linear equation ˙v = Dfθ(γ(t))v, so d dt∥v∥ ≤ ∥Dfθ(γ(t))∥∥v∥ ≤ C(U)∥v∥. Lemma 3.1
+then gives ∥Ψ(t)w∥ ≤ eC(U)t∥w∥ (∥w∥ = 1), hence ∥Ψ(T )∥ ≤ eC(U)T . For any eigenvalue µi
+with unit eigenvector vi: |µi| = ∥Mγvi∥ = ∥Ψ(T )vi∥ ≤ ∥Ψ(T )∥ ≤ eC(U)T .
+(Lower bound.) Since γ is T -periodic and γ ⊂ U, the backward orbit γ(−t) = γ(T − t) also
+lies entirely in U. Consider the time-reversed system ˙u = −fθ(u) with u(0) = h0; its solution is
+u(t) = Φθ −t(h0) = γ(−t). The variational equation for this system reads
+˙Ψ−(t) = −Dfθ(γ(−t)) Ψ−(t), Ψ−(0) = I, (24)
+so Ψ−(T ) = DΦθ −T (h0). Since Φθ T (h0) = h0 (T -periodicity), the chain rule applied to Φθ −T ◦Φθ T =
+id gives DΦθ −T (Φθ T (h0)| {z }
+= h0
+) · DΦθ T (h0) = I, hence Ψ−(T ) = Ψ(T )−1 = M −1 γ . Since γ(−t) ∈ U
+and ∥−Dfθ(γ(−t))∥ = ∥Dfθ(γ(−t))∥ ≤ C(U), the same Gronwall argument gives ∥Ψ−(T )∥ ≤
+eC(U)T , i.e. ∥M −1 γ ∥ ≤ eC(U)T . Since det Mγ > 0 by Lemma 4.1, all eigenvalues of Mγ are
+nonzero, so M −1 γ exists and M −1 γ vi = (1/µi)vi. Therefore 1/|µi| ≤ ∥M −1 γ ∥ ≤ eC(U)T , giving
+|µi| ≥ e−C(U)T .
+(Last claim.) Suppose |µi| ≤ e−η. Then − ln|µi| ≥ η, so | ln|µi|| ≥ η. Bound (23)
+forces C(U)T ≥ η. Since C(U) ≤ CW δq (Theorem 3.3(iii)), the condition CW δqT < η implies
+C(U)T < η, a contradiction.
+Remark 4.6 (Connection to Floquet (Lyapunov) exponents). For a periodic orbit γ with pe-
+riod T , the Floquet exponents λi := 1 T ln|µi| coincide with the Lyapunov exponents of γ.
+Theorem 4.5 therefore implies |λi| ≤ C(U) for each i, and when Λσ ≤ 1 this sharpens to
+|λi| ≤ CW δq. Deep saturation drives all exponents to zero, limiting or suppressing chaotic
+sensitivity (λi > 0) and limiting the achievable contraction rate (λi < 0 but |λi| → 0). In
+short, saturation collapses the dynamical spectrum of periodic orbits within U: neither strong
+contraction nor strong instability can persist.
+Corollary 4.7 (Contraction threshold). Let Λσ ≤ 1. A periodic orbit γ ⊂ U with period T can
+exhibit net contraction | det Mγ| ≤ e−η only if the saturation level satisfies
+δ ≥
+( η
+d CW T
+)1/q
+. (25)
+Moreover, every individual Floquet (Lyapunov) exponent satisfies |λi| ≤ C(U) (Remark 4.6).
+8
+Proof. By Theorem 4.4(i) and (iii), d CW δqT < η implies | ln det Mγ| < η, hence e−η < det Mγ <
+eη. Rearranging: δ < (η/(d CW T ))1/q.
+Corollary 4.8 (Bottleneck Floquet–Liouville bound). Let the hypotheses of Theorem 4.4 hold,
+and set r := min1≤k≤L−1 dk to be the minimum hidden-layer width (the bottleneck width).
+Then rank(Dfθ(x)) ≤ r for all x ∈ Rd, and
+|ln det Mγ| ≤ r C(U) T. (26)
+When r < d, this improves Theorem 4.4(i) by a factor d/r.
+Proof. The Jacobian Dfθ(x) = WLDL−1WL−1 ··· D1W1 is a product containing the factor Wk ∈
+Rdk×dk−1 for each k. Submultiplicativity of rank gives rank(Dfθ(x)) ≤ mink dk = r. Replacing
+Lemma 4.2 by Lemma 4.3 in the proof of Theorem 4.4(i) yields |Tr(Dfθ(γ(t)))| ≤ r C(U), and
+integrating over [0, T ] gives (26).
+Remark 4.9 (Comparison of the two main theorems). Theorem 4.4(i) bounds the logarithm of
+the monodromy determinant (| ln det Mγ| ≤ d C(U)T ), controlling the product of all multipliers.
+Theorem 4.5 bounds each multiplier individually (| ln|µi|| ≤ C(U)T ). Since | ∑ i ln|µi|| ≤
+(d − 1) C(U)T , Theorem 4.5 also implies | ln det Mγ| ≤ (d − 1) C(U)T , recovering (and slightly
+sharpening) Theorem 4.4(i). Theorem 4.4 retains independent value: its proof via the Liouville–
+Abel–Jacobi identity and the trace bound generalises to the bottleneck setting (Corollary 4.8),
+where the factor d sharpens to the bottleneck width r. The individual bound is qualitatively
+stronger in a different sense: for an asymptotically stable orbit every non-trivial multiplier
+must lie in the interval (e−C(U)T , 1), so the “stability window” per multiplier shrinks to zero as
+C(U)T → 0.
+5 Numerical Verification
+We illustrate the mechanism and bounds predicted by the main theorems on the Stuart–Landau
+oscillator [23, 32], chosen for its exact closed-form monodromy. Additional numerical experi-
+ments are given in Appendix B.
+Setup. The Stuart–Landau system is
+˙x = x − y − x(x2 + y2), ˙y = x + y − y(x2 + y2), (27)
+which possesses an asymptotically stable limit cycle γ on the unit circle with period T = 2π.
+Along γ the Jacobian trace is identically Tr(DfSL(γ(t))) = −2, giving ln det Mγ = −4π, i.e.
+det Mγ = e−4π ≈ 3.487 × 10−6.
+We fit a two-layer tanh-MLP Neural ODE ˙h = fθ(h; s), with architecture f(h; s) =
+W2 tanh(s(W1h + b1)) + b2, to the Stuart–Landau vector field by minimising the mean-squared
+residual on sample points in the annulus 0.1 ≤ ∥h∥ ≤ 2. The pre-activation scale s > 0 controls
+saturation depth: large s drives the hidden units into the flat region of tanh. Illustrations A
+and C use 32 and 256 hidden units respectively; all runs are seeded for reproducibility (see Code
+availability at the end of the paper).
+Illustration A: Jacobian attenuation (Theorem 3.3). For each value of s we compute
+the spectral norm ∥Dfθ(h0; s)∥2 at a fixed evaluation point h0 = (0.8, 0.4) and compare against
+the theoretical bound CW (s) · δ(h0, s) = s∥W1∥2 ∥W2∥2 · maxi sech2(s ai) (Theorem 3.3, single
+hidden layer, q = 1).
+Figure 1 confirms that both the Jacobian norm and the bound decay to zero as s → ∞.
+9
+0 10 20 30 40 50 60
+Pre-activation scale s
+100
+101
+102
+Df 2  (log scale)
+(a)  Df CW   (Thm.\ main)
+Df (h0; s) 2
+CW(s) (s)  (upper bound)
+gap
+0 10 20 30 40 50 60
+Pre-activation scale s
+10 2
+10 1
+100
+101
+102
+103
+Value  (log scale)
+(b)  Bound decomposition:  decays, CW grows
+(s)  (saturation)
+CW(s) = s W1 W2
+CW
+Illustration A  Jacobian Attenuation
+Figure 1: Jacobian attenuation (Theorem 3.3). (a) Spectral norm ∥Dfθ∥2 (solid blue)
+and upper bound CW (s) · δ(s) (dashed red) as functions of the pre-activation scale s. The
+shaded region is the gap between the bound and the true norm; the bound is satisfied for all s.
+(b) Decomposition of the bound: the weight factor CW (s) = s∥W1∥2 ∥W2∥2 grows linearly in s,
+but the saturation factor δ(s) decays exponentially, so their product still vanishes.
+Illustration C: Phase portraits and Floquet spectrum collapse (diagnostic evaluation
+of the bounds underlying Theorems 4.4–4.5). We illustrate the dynamical consequence
+of Jacobian attenuation in a controlled setting where the saturation hypothesis holds by con-
+struction. We impose a non-trainable bias offset c = 2.5 on every pre-activation during training
+and constrain ∥W1,j·∥2 ≤ c − 0.5 = 2.0, ensuring all pre-activations remain strictly positive on
+the orbit (see Appendix B for the complete protocol). For each value of s we also evaluate the
+Floquet–Liouville integral ln det Mγ(s) =
+∫ T
+0 Tr
+(
+Dfθ(γ(t); s)
+)
+dt numerically along the orbit.
+2
+ 1
+ 0 1 2
+h1
+2
+1
+0
+1
+2
+h2
+ln det M = 12.57
+det M = 3.5e 06
+Stuart Landau (exact)
+SL limit cycle
+2
+ 1
+ 0 1 2
+h1
+2
+1
+0
+1
+2
+h2
+= 0.5264
+ln det M = 10.52
+det M = 2.71e 05
+Neural ODE,  s = 1  (mild)
+SL limit cycle
+2
+ 1
+ 0 1 2
+h1
+2
+1
+0
+1
+2
+h2
+= 0.0046
+ln det M = 0.09
+det M = 9.15e 01
+Neural ODE,  s = 4  (moderate)
+SL limit cycle
+2
+ 1
+ 0 1 2
+h1
+2
+1
+0
+1
+2
+h2
+= 0.0000
+ln det M = 0.00
+det M = 1.00e + 00
+Neural ODE,  s = 15  (strong)
+SL limit cycle
+Illustration C  Phase portraits:  increasing s drives 0, det M 1  (Floquet Liouville obstruction)
+Figure 2: Phase portraits: exact Stuart–Landau vs. Neural ODE at increasing sat-
+uration. Left: exact Stuart–Landau flow (ln det M = −4π, strongly attracting limit cycle).
+Panels 2–4: bias-shifted 256-unit MLP at s = 1, 4, 15. Dashed circle: Stuart–Landau limit cycle
+(r = 1). Annotations show δ, ln det M, and det M. At s = 1 (δ ≈ 0.53, det M ≈ 10−5) the
+MLP reproduces dissipative spirals; at s = 4 (δ ≈ 0.005, det M ≈ 0.92) convergence weakens
+visibly; at s = 15 (δ ≈ 0, det M = 1) trajectories are nearly rectilinear and the limit cycle no
+longer attracts.
+As δ → 0 (Figure 2), the obstruction forces det M → 1: no volume-contracting periodic
+orbit survives in the saturated regime.
+10
+6 Refined Jacobian Bounds via Saturation-Weighted Spectral
+Factorisation
+For activations with σ′(a) > 0 (e.g. tanh, sigmoid, softplus), each Dk(x) is positive definite and
+admits a square root D1/2 k . Redistributing D1/2 k to adjacent weight matrices before applying
+submultiplicativity yields a tighter bound ~C(U) ≤ C(U).
+Theorem 6.1 (Refined bound — general depth). Let fθ be an L-layer MLP (3) with σ′ > 0,
+and assume q layers are δ-saturated on U (Definition 2.2).
+(i) Pointwise refined bound. For every x ∈ U,
+∥Dfθ(x)∥ ≤ ∥WL D1/2 L−1∥ ·
+L−1∏
+k=2
+∥D1/2 k Wk D1/2 k−1∥ · ∥D1/2 1 W1∥, (28)
+where all Dk = Dk(x).
+(ii) Uniform refined bound. Define
+~C(U) := sup
+x∈U
+∥WL DL−1(x)1/2∥ ·
+L−1∏
+k=2
+∥Dk(x)1/2 Wk Dk−1(x)1/2∥ · ∥D1(x)1/2 W1∥. (29)
+Then
+∥Dfθ(x)∥ ≤ ~C(U) ≤ C(U). (30)
+The improvement ratio ρ := C(U)/ ~C(U) ≥ 1 is governed entirely by the q saturated layers.
+Proof. (i) Factor each Dk = D1/2 k D1/2 k in (4) and regroup adjacent terms:
+Dfθ(x) = WL DL−1 WL−1 ··· D1 W1
+= WL D1/2 L−1| {z }
+left edge
+· D1/2 L−1 WL−1 D1/2 L−2| {z }
+interior
+· ··· · D1/2 2 W2 D1/2 1| {z }
+interior
+· D1/2 1 W1| {z }
+right edge
+.
+Apply submultiplicativity to obtain (28).
+(ii) The first inequality in (30) follows from (i). For the second, apply submultiplica-
+tivity to each grouped factor to separate weights and activations: each ∥Dk∥ contributes
+∥Dk∥1/2 from two adjacent factors, yielding ∥Dk∥. Taking the supremum over U gives
+~C(U) ≤ CW ∏L−1 k=1 Mk(U). Separating the q saturated layers: ∏ k∈K Mk(U) ≤ δq, hence
+~C(U) ≤ C(U).
+Proposition 6.2 (Attainability). For any positive diagonal D ∈ Rn×n there exist W1 ∈ Rn×d,
+W2 ∈ Rd×n such that equality holds in the single-layer version of (28): ∥W2 D W1∥ =
+∥W2 D1/2∥ · ∥D1/2 W1∥. Thus the refined bound is sharp.
+Proof. Given any unit vector v ∈ Rn, choose W1 = D−1/2 v e⊤ 1 and W2 = e1 v⊤ D−1/2. Then
+B = D1/2W1 = v e⊤ 1 and A = W2D1/2 = e1 v⊤, so ∥AB∥ = 1 = ∥A∥∥B∥.
+The improvement ratio ρ := C(U)/ ~C(U) is amplified to e(ρ−1) ~C(U)T at the flow level via
+Gr¨onwall’s inequality (Corollary A.10 in Appendix A), and leads to a refined Floquet obstruction
+e−d ~C(U)T ≤ det Mγ ≤ ed ~C(U)T (Corollary A.11).
+11
+7 Discussion
+The training–inference gap
+The obstruction is invisible to training diagnostics: L(θ) can be small while the network cannot
+sustain the target dynamics under saturation (Illustration C: MSE ≈ 0.001 at s = 1, det Mγ = 1
+at s = 15). Batch normalisation [21] does not resolve this gap: BN keeps normalised pre-
+activations near zero during training, mitigating vanishing gradients in ∇θL, but at inference
+the relevant quantity is |σ′(ak,i(h(t)))| along the target trajectory — a different evaluation point
+that BN does not control.
+Application to the Morris–Lecar model
+The Morris–Lecar (ML) model [29] exhibits Hopf, SNLC, and homoclinic bifurcation
+regimes [15]. Empirically, a tanh-NODE fails in all three while SiLU succeeds [27]. Our
+bounds provide a theoretical explanation: ML voltage amplitudes (30–40 mV) can drive pre-
+activations into the flat region of tanh, yielding deep saturation (δ ≪ 1). Theorem 3.3(i) then
+gives ∥Dfθ∥ ≤ CW δq ≪ λ0, too small to sustain the required instability for homoclinic orbits
+or strong enough contraction for asymptotically stable limit cycles. SiLU avoids positive-side
+saturation (SiLU′(x) → 1 as x → +∞), so the obstruction disappears.
+Remark 7.1 (Homoclinic orbits). For a homoclinic orbit with saddle x∗, T → ∞ makes the
+Floquet bound vacuous. A weaker necessary condition is ∥Dfθ(x∗)∥ ≥ λ0, where λ0 :=
+mini |Re(λi)| > 0 for the target saddle linearisation. Theorem 3.3(i) gives CW δq < λ0 under
+strong saturation, contradicting this condition. A full homoclinic theory remains open.
+Limitations, scope, and extensions
+The bound is sharp in δ (Remark 3.5); the refined bound of Section 6 closes the CW gap to ∼5%
+under strong saturation (Appendix B). Key limitations: (i) T < ∞ excludes homoclinic orbits
+(Remark 7.1); (ii) zero crossings of pre-activations yield δ = 1; (iii) the refined factorisation
+requires σ′ > 0. The obstruction requires both autonomy and saturation: non-saturating acti-
+vations (SiLU, ReLU, ELU) avoid it (Corollary 3.6), SA-NODEs [25] admit universal approxi-
+mation results that bypass the autonomous saturation obstruction studied here, and augmented
+NODEs [7] loosen but do not eliminate the bound. The Jacobian attenuation mechanism (Theo-
+rem 3.3) extends beyond ODEs: discrete residual networks heuristically have one-step Jacobian
+≈ I under saturation, and in FFJORD [14] saturation drives Tr(Dfθ) → 0.
+Relation to structure-preserving numerical methods. The obstruction identified in this
+paper is conceptually distinct from the limitations studied in the theory of geometric and sym-
+plectic integrators [17, 24]. Structure-preserving discretisations are designed to maintain geo-
+metric invariants or qualitative properties of a given, known dynamical system under numerical
+time-stepping. The present obstruction, by contrast, is a representability constraint: it concerns
+the class of learned autonomous vector fields {fθ} and restricts what dynamics the parametrised
+model can encode, independently of how the resulting ODE is subsequently integrated. A Neu-
+ral ODE may fail to reproduce strongly stable periodic dynamics even if the numerical solver
+integrates the learned vector field exactly, because the learned continuous vector field fθ itself
+cannot sustain the required Floquet structure. The two analyses are therefore complemen-
+tary: geometric integrators address how faithfully a known dynamics is propagated in time;
+the present work addresses how faithfully a learned vector field can represent the structural
+properties of the target system.
+12
+8 Conclusion
+This paper identifies and quantifies a structural inference-time limitation of autonomous Neural
+ODEs with saturating activations. The core mechanism is Jacobian attenuation (Theorem 3.3):
+if q hidden layers are δ-saturated on a convex region U, the operator norm of the learned
+Jacobian satisfies
+∥Dfθ(x)∥ ≤ C(U) := CW · δq · ∏
+k/∈K
+Mk(U)
+throughout U (which reduces to CW δq for σ = tanh since Λσ ≤ 1), a quantity that van-
+ishes as δ → 0. Via the Liouville–Abel–Jacobi identity, this translates into a dynamical
+constraint (Theorems 4.4 and 4.5): every Floquet exponent λi is confined to the symmet-
+ric interval [−C(U), C(U)], while every Floquet multiplier µi lies in the multiplicative band
+[e−C(U)T , eC(U)T ].
+The dynamical consequence is substantial. Under deep saturation, the Floquet spectrum
+collapses toward the neutral point: no periodic orbit in the saturated region can exhibit strong
+orbital attraction or strong instability. This constitutes a structural bottleneck in the dynamical
+expressivity of the model — not in the approximation-theoretic sense, but in the sense that the
+achievable contraction and expansion rates of periodic flows are quantitatively bounded by the
+saturation depth.
+Crucially, this is not a training pathology. The obstruction is a property of the learned vector
+field at inference time, independent of the training loss or optimisation quality. A model that
+achieves near-zero MSE on trajectory data may nonetheless produce dynamics that are neutrally
+stable or structurally incorrect, because the saturation constraint prevents the Jacobian from
+attaining the values required for strong orbital stability. This training–inference gap is invisible
+to standard diagnostics and persists even when batch normalisation is employed during training.
+It is important to be precise about what this result does not claim. The obstruction does
+not exclude the existence of periodic orbits within the saturated region — it restricts their
+dynamical character. It does not contradict universal approximation theorems, which concern
+pointwise function approximation and not dynamical behaviour. The limitation is localised: it
+applies only within the saturated region U, and trajectories that traverse unsaturated parts of
+the state space are not governed by these bounds. For non-saturating activations such as SiLU,
+δ is bounded away from zero and the obstruction disappears (Corollary 3.6).
+The analysis points to a concrete direction for remediation. Since the obstruction is archi-
+tectural in nature, it is not removable in general by optimisation alone unless training explicitly
+prevents saturation or changes the activation regime: it points toward either the adoption of
+non-saturating activations, or a training procedure that embeds dynamical structure as an in-
+ductive bias — for instance by penalising violations of the trace condition for orbital stability
+directly during training. We identify the design of such Floquet-aware training objectives as a
+natural direction for future work.
+Code availability
+All scripts reproducing the figures are available at https://github.com/nikmatz/Activation-
+Saturation-and-Floquet-Spectrum-Collapse-in-Neural-ODEs.
+Acknowledgements
+The author thanks Professor Enrique Zuazua for his hospitality during a research visit at the
+Chair of Dynamics, Control, Machine Learning and Numerics, Friedrich-Alexander-Universit¨at
+Erlangen–N¨urnberg (FAU), and for helpful discussions. The author also thanks Dr. Lorenzo
+Liverani for helpful discussions and feedback. This work was carried out during a sabbatical
+leave from the School of Pedagogical & Technological Education (ASPETE), Greece.
+13
+A Auxiliary Results
+This appendix collects auxiliary corollaries of Theorem 3.3 that are not needed for the main
+narrative but may be of independent interest.
+Proposition A.1 (Global Lipschitz bound; classical, cf. [3]). If Λσ := supx∈R |σ′(x)| < ∞,
+then fθ is globally Lipschitz with constant Lf ≤ CW ΛL−1 σ , and solutions of (2) satisfy
+∥h(t) − ˜h(t)∥ ≤ eLf (t−t0)∥h0 − ˜h0∥. (31)
+Corollary A.2 (Simplified bound for bounded activations). If Λσ < ∞, then for all x ∈ U:
+∥Dfθ(x)∥ ≤ CW ΛL−1−q σ δq.
+Corollary A.3 (Localized Lipschitz constant). Under the hypotheses of Theorem 3.3: Lip(fθ;
+U) ≤ C(U).
+Proof. Let x, y ∈ U. Since U is convex, the segment ℓ(s) := y + s(x − y), s ∈ [0, 1], lies in U.
+By the fundamental theorem of calculus:
+∥fθ(x) − fθ(y)∥ =
+‖‖‖‖ ∫ 1 0 Dfθ(ℓ(s)) (x − y) ds ‖‖‖‖ ≤ C(U)∥x − y∥,
+where the last step uses (12).
+Corollary A.4 (Stiffness proxy). Under the saturation condition (7), if the trajectory h(·)
+remains in U, then Γ(t) :=
+∫ t
+t0 ∥Dfθ(h(τ))∥ dτ ≤ C(U) (t − t0). Since step-size restrictions for explicit methods depend on ∥Dfθ(h(τ))∥ [16], saturation reduces integration cost.
+Proposition A.5 (Non-saturating activations admit stable limit cycles). Let g : Rd → Rd be
+C1 with a hyperbolic asymptotically stable limit cycle γ0 of period T0, and let K be a compact
+neighbourhood of γ0. Let σ ∈ C2(R) be non-polynomial. Then there exists ε∗ > 0 such that for
+every ε ∈ (0, ε∗) there exist L, widths {dℓ}, and weights θ with
+(i) ∥fθ − g∥C1(K) < ε,
+(ii) the Neural ODE ˙h = fθ(h) has an asymptotically stable limit cycle γθ with dH(γθ, γ0) <
+Cε, where C > 0 depends only on (γ0, K).
+Proof. (i) Since σ is non-polynomial and of class C2, multilayer feedforward networks are dense
+in C1(K; Rd) in the C1 norm on compact sets [20].
+(ii) The Poincar´e return map Pg has a hyperbolic fixed point at p0 = γ0∩Σ (Σ a transversal).
+By the implicit function theorem and continuous dependence of the Poincar´e map on the vector
+field in the C1 topology [4], any fθ with ∥fθ − g∥C1(K) < ε∗ has an asymptotically stable limit
+cycle γθ with dH(γθ, γ0) < Cε.
+Refined bound details. The following results provide additional details for Section 6.
+Theorem A.6 (Refined bound — single layer). Let fθ(x) = W2 σ(W1x + b1) + b2 with σ′ > 0.
+For every x,
+∥Dfθ(x)∥ ≤ ∥W2 D(x)1/2∥ · ∥D(x)1/2 W1∥ ≤ ∥W2∥ δ(x) ∥W1∥, (32)
+so the refined bound is never worse than the original.
+Proof. Write Dfθ(x) = (W2 D(x)1/2)(D(x)1/2 W1) and apply submultiplicativity. For the
+second inequality, apply submultiplicativity once more to each factor and use ∥D(x)1/2∥ =
+δ(x)1/2.
+14
+Remark A.7 (When is the improvement strict?). Equality in (32) holds if and only if the top right
+singular vector of W2 coincides with the coordinate direction of maxj sech(aj), and similarly for
+the top left singular vector of W1. Generically, this alignment does not hold, and the inequality
+is strict. The improvement is greatest when the diagonal entries of D(x) are heterogeneous:
+some neurons near zero pre-activation (σ′ ≈ σ′ max) while others are deep in saturation (σ′ ≈ 0).
+Definition A.8 (Doubly-weighted spectral norm). For A ∈ Rm×n and positive-definite di-
+agonal matrices ∆L, ∆R, define ∥A∥∆L,∆R := ∥∆1/2 L A ∆1/2 R ∥. The interior factors in (28) are
+∥Wk∥Dk, Dk−1.
+Theorem A.9 (Refined flow Lipschitz bound). For initial conditions h0, h′ 0 ∈ U and as long
+as both trajectories remain in U,
+∥Φθ T (h0) − Φθ T (h′ 0)∥ ≤ e ~C(U) T ∥h0 − h′ 0∥ ≤ eC(U) T ∥h0 − h′ 0∥. (33)
+Corollary A.10 (Exponential amplification of the improvement). Define the improvement ratio
+ρ := C(U)/ ~C(U) ≥ 1. The ratio of the original to the refined flow bound satisfies
+eC(U) T
+e ~C(U) T = e(ρ−1) ~C(U) T T→∞−−−−→ ∞ whenever ρ > 1. (34)
+Corollary A.11 (Refined Floquet obstruction). Under the hypotheses of Theorem 4.4,
+e−d ~C(U) T ≤ det Mγ ≤ e+d ~C(U) T , (35)
+where ~C(U) ≤ C(U) by Theorem 6.1(ii).
+B Additional Numerical Experiments
+Illustration B: Floquet–Liouville obstruction (Theorem 4.4). The obstruction requires
+pre-activations bounded away from zero (Figure 3). With small biases, pre-activations cross
+zero on the orbit, keeping sech2(0) = 1 and C(U) non-decaying. We shift b1 ↦→ b1 + c · 1 with
+c ≥ cmin := maxj∥W1j·∥2. Then aj(t) ≥ c − ∥W1j·∥2 > 0 for all t, eliminating zero crossings.
+Illustration C: Full protocol. The bias-shifted experiment (Figure 2) imposes three con-
+straints: (1) A non-trainable bias offset c = 2.5 is added to every pre-activation during training,
+so the network learns to approximate Stuart–Landau in the presence of the offset. (2) The
+bias vector b1 is frozen at zero throughout training, preventing the optimiser from undoing the
+shift. (3) The row norms of W1 are projected after each step to satisfy ∥W1,j·∥2 ≤ c− 0.5 = 2.0.
+After training the offset is absorbed: b1 ← b1 + c. By the triangle inequality, for every h on
+the unit circle and every hidden unit j, aj(h) = W1,j·h + b1,j ≥ c − ∥W1,j·∥2 ≥ 0.5 > 0, so all
+pre-activations are strictly positive on the orbit.
+Illustration D: Liouville–Abel–Jacobi identity. Table 1 verifies the identity ln det Mγ =∫ T
+0 Tr
+(
+DfSL(γ(t))
+)
+dt on the Stuart–Landau system.
+Illustration F: Individual Floquet multiplier bounds (Theorem 4.5). Using the
+same bias-shifted 256-unit MLP from Illustration C, we solve the variational equation ˙Ψ =
+Dfθ(γ(t); s) Ψ, Ψ(0) = I, along the unit-circle orbit for each s, obtaining the transition ma-
+trix Ψ(T ). Note: the reference orbit γ (the unit circle of the Stuart–Landau system) is not
+generally a T -periodic orbit of the learned vector field fθ; consequently Ψ(T ) is the transition
+matrix of the linearised flow along the reference curve, not the monodromy matrix in the strict
+15
+0 5 10 15 20 25
+Pre-activation scale s
+10 13
+10 11
+10 9
+10 7
+10 5
+10 3
+10 1
+101
+103
+Floquet bound  d C(U, s) T  (log scale)
+c = 0: zero-crossings on orbit
+= 1  bound grows with s
+c > 0: all pre-activations > 0
+0  bound 0
+Illustration B  Floquet Liouville Obstruction (Floquet Liouville)
+Bias offset c
+c = 0 (unbiased)
+c = 2.8
+c = 5.7
+c = 11.4
+|ln det MSL| = 4
+Figure 3: Floquet–Liouville obstruction (Theorem 4.4). The obstruction bound
+d C(U; s) T on | ln det Mγ| as a function of pre-activation scale s, for four bias-offset values
+c ∈ {0, 1.5cmin, 3cmin, 6cmin} where cmin = maxj∥W1j·∥2. Dotted line: the exact Stuart–Landau
+value | ln det MSL| = 4π. The unbiased case (c = 0, top curve) grows with s because zero cross-
+ings keep δ = 1. Each positive offset eliminates zero crossings; with c = 6cmin the bound falls
+below 10−2 at moderate s.
+Table 1: LAJ identity for the Stuart–Landau oscillator. Numerical integration vs. exact
+values; all quantities computed on 1000 equispaced points of the unit-circle orbit. The last row
+verifies the bound of Theorem 4.4(i): d C(U) T = 30.34 ≥ 4π = 12.57 = | ln det Mγ|.
+Quantity Numerical Exact
+Tr(DfSL(γ(t))) −2.00000 −2∫ 2π
+0 Tr(DfSL) dt −12.56637 −4π
+det Mγ = e
+∫
+Tr 3.4873 × 10−6 e−4π
+| ln det Mγ| 12.566 4π = 12.566
+Thm. 4.4 bound d C(U) T 30.34 ≥ 4π ✓
+Floquet-theory sense. In particular, no trivial eigenvalue µ0 = 1 is enforced, which accounts for
+the absence of a unit multiplier in Table 2. Nevertheless, the Gr¨onwall argument underlying
+Theorem 4.5 applies to the transition matrix along any curve γ ⊂ U: the eigenvalue bounds
+e−C(U)T ≤ |µi| ≤ eC(U)T remain valid for the eigenvalues of Ψ(T ), and the illustration below is a
+diagnostic verification of those bounds along the reference orbit. Table 2 reports the two eigen-
+values µ1, µ2 of Ψ(T ) and the bounds of Theorem 4.5: e−C(U) T ≤ |µi| ≤ eC(U) T . The bounds
+hold in every case; Figure 4 visualises how the allowed window narrows with increasing s. As
+δ → 0 the window (e−C(U)T , eC(U)T ) collapses to {1}, squeezing both eigenvalues toward unity
+and eliminating both strong contraction and expansion.
+Illustration E: Refined bound verification (Theorems A.6–6.1). We verify the refined
+bound of Section 6 on the same Stuart–Landau benchmark. A 32-unit tanh MLP is trained at
+s = 1; weights are frozen and s is swept from 1 to 30.
+Table 3 and Figure 5 confirm actual ≤ refined ≤ original throughout. The improvement
+ratio reaches 9× at s = 30; the refined-to-actual gap shrinks to ∼4% at strong saturation.
+16
+Table 2: Individual Floquet multiplier bounds (Theorem 4.5). Bias-shifted 256-unit
+tanh MLP (Illustration C protocol). The transition matrix Ψ(T ) along the reference Stuart–
+Landau orbit is computed via the variational equation for each s; µ1, µ2 are its eigenvalues (no
+trivial µ0 = 1 is enforced since γ is not a periodic orbit of fθ). As δ → 0, both |µi| → 1.
+s δ C(U) |µ1| |µ2| e−C(U)T eC(U)T
+1 0.526 2.223 2.30 × 10−5 1.18 8.58 × 10−7 1.17 × 106
+2 0.128 0.776 7.86 × 10−2 7.86 × 10−2 7.64 × 10−3 1.31 × 102
+4 0.005 0.024 0.951 0.962 0.858 1.165
+7 <10−4 <10−3 1.000 1.000 0.999 1.001
+2 4 6 8 10
+Pre-activation scale s
+10 15
+10 10
+10 5
+100
+105
+1010
+1015
+| i|  (log scale)
+s = 1
+window: [7.2e-07, 1.4e+06]
+s = 4
+window: [8.7e-01, 1.2e+00]
+Individual Floquet multiplier bounds (Theorem 4.5)
+Allowed window
+Bounds e±C(U)T
+| 1|
+| 2|
+Figure 4: Individual Floquet multiplier bounds (Theorem 4.5). The grey band is the
+allowed window [e−C(U)T , eC(U)T ]; blue and red curves are |µ1|,|µ2|. As s increases (δ → 0),
+the window collapses to {1} and both multipliers converge to unity.
+Table 3: Bound comparison at h⋆ (Illustration E). Ratio = original / refined. The refined
+bound tracks the actual norm closely (within ∼5% at strong saturation), while the original
+bound overestimates by up to 9×.
+s Actual Refined Original Ratio δ
+1.0 1.612 2.125 2.482 1.2× 0.993
+4.2 3.325 3.913 9.342 2.4× 0.885
+7.4 3.210 3.636 12.935 3.6× 0.695
+10.7 2.564 2.846 13.164 4.6× 0.494
+13.9 1.845 2.016 11.330 5.6× 0.326
+17.1 1.252 1.350 8.796 6.5× 0.206
+20.3 0.821 0.876 6.391 7.3× 0.126
+23.6 0.527 0.557 4.443 8.0× 0.075
+26.8 0.334 0.351 2.998 8.5× 0.045
+30.0 0.210 0.219 1.980 9.0× 0.026
+17
+5 10 15 20 25 30
+Pre-activation scale s
+100
+101
+Jacobian norm (log scale)
+(a)  Actual norm, refined bound, original bound
+Original bound C(U) = W2 s W1
+Refined bound C(U) = W2D1/2 D1/2sW1
+Actual Df (h )
+Gap (actual to refined)
+Gap (refined to original)
+5 10 15 20 25 30
+Pre-activation scale s
+1
+2
+3
+4
+5
+6
+7
+8
+9= C(U) / C(U)
+(b)  Improvement ratio = C(U)/C(U)
+Figure 5: Refined bound verification (Illustration E). A 32-unit tanh MLP is trained
+at s=1; weights are frozen and s is swept from 1 to 30. (a) Actual Jacobian norm, refined
+bound, and original bound on a log scale. (b) Improvement ratio (original / refined) grows
+monotonically to 9× at s = 30.
+18
+References
+[1] Andrew R. Barron. Universal approximation bounds for superpositions of a sigmoidal
+function. IEEE Transactions on Information Theory, 39(3):930–945, 1993. doi: 10.1109/
+18.256500.
+[2] Yoshua Bengio, Patrice Simard, and Paolo Frasconi. Learning long-term dependencies with
+gradient descent is difficult. IEEE Transactions on Neural Networks, 5(2):157–166, 1994.
+doi: 10.1109/72.279181.
+[3] Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David Duvenaud. Neural
+ordinary differential equations. In Advances in Neural Information Processing Systems,
+volume 31. Curran Associates, Inc., 2018. URL https://arxiv.org/abs/1806.07366.
+[4] Carmen Chicone. Ordinary Differential Equations with Applications, volume 34 of Texts in
+Applied Mathematics. Springer, New York, 2nd edition, 2006. doi: 10.1007/0-387-35794-7.
+[5] Earl A. Coddington and Norman Levinson. Theory of Ordinary Differential Equations.
+McGraw-Hill, New York, 1955.
+[6] George Cybenko. Approximation by superpositions of a sigmoidal function. Mathematics
+of Control, Signals and Systems, 2(4):303–314, 1989. doi: 10.1007/BF02551274.
+[7] Emilien Dupont, Arnaud Doucet, and Yee Whye Teh. Augmented neural ODEs. In Ad-
+vances in Neural Information Processing Systems, volume 32. Curran Associates, Inc., 2019.
+URL https://arxiv.org/abs/1904.01681.
+[8] Stefan Elfwing, Eiji Uchibe, and Kenji Doya. Sigmoid-weighted linear units for neural
+network function approximation in reinforcement learning. Neural Networks, 107:3–11,
+2018. doi: 10.1016/j.neunet.2017.12.012.
+[9] Chris Finlay, J¨orn-Henrik Jacobsen, Levon Nurbekyan, and Adam M. Oberman. How to
+train your neural ODE: The world of Jacobian and kinetic regularization. In Proceedings of
+the 37th International Conference on Machine Learning (ICML), volume 119 of Proceedings
+of Machine Learning Research, pages 3154–3164. PMLR, 2020. URL https://arxiv.org/
+abs/2002.02798.
+[10] Gaston Floquet. Sur les ´equations diff´erentielles lin´eaires `a coefficients p´eriodiques. Annales
+Scientifiques de l’ ´Ecole Normale Sup´erieure, 12:47–88, 1883.
+[11] Tianxiang Gao, Siyuan Sun, Hailiang Liu, and Hongyang Gao. Global convergence in neu-
+ral ODEs: Impact of activation functions. In International Conference on Learning Rep-
+resentations (ICLR), 2025. URL https://arxiv.org/abs/2509.22436. arXiv preprint
+arXiv:2509.22436.
+[12] Xavier Glorot and Yoshua Bengio. Understanding the difficulty of training deep feedfor-
+ward neural networks. In Proceedings of the 13th International Conference on Artificial
+Intelligence and Statistics (AISTATS), pages 249–256, 2010. URL https://proceedings.
+mlr.press/v9/glorot10a.html.
+[13] Ian Goodfellow, Yoshua Bengio, and Aaron Courville. Deep Learning. MIT Press, Cam-
+bridge, MA, 2016. URL http://www.deeplearningbook.org.
+[14] Will Grathwohl, Ricky T. Q. Chen, Jesse Bettencourt, Ilya Sutskever, and David Du-
+venaud. FFJORD: Free-form continuous dynamics for scalable reversible generative
+models. In International Conference on Learning Representations (ICLR), 2019. URL
+https://arxiv.org/abs/1810.01367.
+19
+[15] John Guckenheimer and Philip Holmes. Nonlinear Oscillations, Dynamical Systems, and
+Bifurcations of Vector Fields. Springer, New York, 1983. doi: 10.1007/978-1-4612-1140-2.
+[16] Ernst Hairer, Syvert P. Nørsett, and Gerhard Wanner. Solving Ordinary Differential Equa-
+tions I: Nonstiff Problems, volume 8 of Springer Series in Computational Mathematics.
+Springer, Berlin, 2nd edition, 1993. doi: 10.1007/978-3-540-78862-1.
+[17] Ernst Hairer, Christian Lubich, and Gerhard Wanner. Geometric Numerical Integration:
+Structure-Preserving Algorithms for Ordinary Differential Equations, volume 31 of Springer
+Series in Computational Mathematics. Springer, Berlin, 2nd edition, 2006.
+[18] Philip Hartman. Ordinary Differential Equations. John Wiley & Sons, New York, 1964.
+[19] Roger A. Horn and Charles R. Johnson. Matrix Analysis. Cambridge University Press,
+Cambridge, 2nd edition, 2013. doi: 10.1017/CBO9781139020411.
+[20] Kurt Hornik, Maxwell Stinchcombe, and Halbert White. Universal approximation of an
+unknown mapping and its derivatives using multilayer feedforward networks. Neural Net-
+works, 3(5):551–560, 1990. doi: 10.1016/0893-6080(90)90005-6.
+[21] Sergey Ioffe and Christian Szegedy. Batch normalization: Accelerating deep network train-
+ing by reducing internal covariate shift. In Proceedings of the 32nd International Conference
+on Machine Learning (ICML), volume 37 of Proceedings of Machine Learning Research,
+pages 448–456. PMLR, 2015. URL https://arxiv.org/abs/1502.03167.
+[22] Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differ-
+ential equations for irregular time series. In Advances in Neural Information Processing
+Systems, volume 33, 2020. URL https://arxiv.org/abs/2005.08926.
+[23] L. D. Landau. On the problem of turbulence. Doklady Akademii Nauk SSSR, 44:339–342,
+1944.
+[24] Benedict Leimkuhler and Sebastian Reich. Simulating Hamiltonian Dynamics, volume 14 of
+Cambridge Monographs on Applied and Computational Mathematics. Cambridge University
+Press, Cambridge, 2004.
+[25] Ziqian Li, Kang Liu, Lorenzo Liverani, and Enrique Zuazua. Universal approximation of
+dynamical systems by semi-autonomous neural ODEs and applications. SIAM Journal
+on Numerical Analysis, 2026. doi: 10.1137/24M1679690. URL https://arxiv.org/abs/
+2407.17092.
+[26] Stefano Massaroli, Michael Poli, Jinkyoo Park, Atsushi Yamashita, and Hajime Asama.
+Dissecting neural ODEs. In Advances in Neural Information Processing Systems, volume 33.
+Curran Associates, Inc., 2020. URL https://arxiv.org/abs/2002.08071.
+[27] Nikolaos M. Matzakos and Chrisovalantis Sfyrakis. Comparing physics-informed and neural
+ODE approaches for modeling nonlinear biological systems: A case study based on the
+Morris–Lecar model, 2026. URL https://arxiv.org/abs/2603.26921.
+[28] Guido F. Mont´ufar, Razvan Pascanu, Kyunghyun Cho, and Yoshua Bengio. On the number
+of linear regions of deep neural networks. In Advances in Neural Information Processing
+Systems (NIPS), volume 27, pages 2924–2932, 2014.
+[29] Catherine Morris and Harold Lecar. Voltage oscillations in the barnacle giant muscle fiber.
+Biophysical Journal, 35(1):193–213, 1981. doi: 10.1016/S0006-3495(81)84782-0.
+20
+[30] Maziar Raissi, Paris Perdikaris, and George E. Karniadakis. Physics-informed neural net-
+works: A deep learning framework for solving forward and inverse problems involving
+nonlinear partial differential equations. Journal of Computational Physics, 378:686–707,
+2019. doi: 10.1016/j.jcp.2018.10.045.
+[31] Prajit Ramachandran, Barret Zoph, and Quoc V. Le. Searching for activation functions,
+2017. URL https://arxiv.org/abs/1710.05941.
+[32] J. T. Stuart. On the non-linear mechanics of wave disturbances in stable and unstable par-
+allel flows. Part 1. The basic behaviour in plane Poiseuille flow. Journal of Fluid Mechanics,
+9(3):353–370, 1960. doi: 10.1017/S002211206000116X.
+21

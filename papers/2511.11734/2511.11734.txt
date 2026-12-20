@@ -1,0 +1,660 @@
+PHYSICS-INFORMED NEURAL ODES WITH SCALE-AWARE
+RESIDUALS FOR LEARNING STIFF BIOPHYSICAL DYNAMICS
+A PREPRINT
+Kamalpreet Singh Kainth
+Vizuara AI Labs
+-
+Prathamesh Dinesh Joshi
+Vizuara AI Labs
+Prathmesh@vizuara.com
+Raj Abhijit Dandekar
+Vizuara AI Labs
+raj@vizuara.com
+Rajat Dandekar
+Vizuara AI Labs
+rajat@vizuara.com
+Sreedat Panat
+Vizuara AI Labs
+sreedat@vizuara.com
+November 18, 2025
+Accepted at the Mathematics and Scientific Machine Learning (MSML) Conference 2025.
+ABSTRACT
+Neural differential equations offer a powerful framework for modeling continuous-time dynamics,
+but forecasting stiff biophysical systems remains unreliable. Standard Neural ODEs and physics-
+informed variants often require orders of magnitude more iterations, and even then may converge to
+suboptimal solutions that fail to preserve oscillatory frequency or amplitude. We introduce Physics-
+Informed Neural ODEs with Scale-Aware Residuals (PI-NODE-SR), a framework that combines
+a low-order explicit solver (Heun’s method) with residual normalisation to balance contributions
+between state variables evolving on disparate timescales. This combination stabilises training under
+realistic iteration budgets and avoids reliance on computationally expensive implicit solvers. On the
+Hodgkin-Huxley equations, PI-NODE-SR learns from a single oscillation simulated with a stiff solver
+(Rodas5P) and extrapolates beyond 100 ms, capturing both oscillation frequency and near-correct
+amplitudes. Remarkably, end-to-end learning of the vector field enables PI-NODE-SR to recover
+morphological features such as sharp subthreshold curvature in gating variables that are typically
+reserved for higher-order solvers, suggesting that neural correction can offset numerical diffusion.
+While performance remains sensitive to initialisation, PI-NODE-SR consistently reduces long-horizon
+errors relative to baseline Neural-ODEs and PINNs, offering a principled route to stable and efficient
+learning of stiff biological dynamics.
+Keywords Neural ODE · Forecasting · Hodgkin-Huxley · Residual Normalisation · Physics-Informed Learning
+1 Introduction
+Neural Ordinary Differential Equations (Neural ODEs) [4] have emerged as a powerful framework to learn continuous-
+time dynamics using neural networks. Unlike discrete-time models such as recurrent neural networks (RNNs), Neural
+ODEs evolve hidden states through parameterised differential equations, providing a principled and flexible way to
+model complex dynamical systems. This approach has influenced a wide range of domains, including time-series
+analysis, generative modeling, and scientific machine learning (SciML) [5].
+Despite recent advances in neural differential equations, accurately forecasting the behavior of stiff biological systems
+remains a significant challenge. Stiffness arises in systems where different variables evolve on vastly different timescales,
+a common characteristic of many biological, chemical, and physical models. Standard Neural ODEs, while effective on
+smooth or moderately nonlinear dynamics, often struggle in stiff regimes where maintaining stability, efficiency, and
+long-term accuracy becomes critical.
+arXiv:2511.11734v1  [cs.LG]  13 Nov 2025
+arXiv Template A PREPRINT
+This difficulty is exemplified by the Hodgkin–Huxley (HH) model [6], which governs nonlinear neuronal membrane
+dynamics through interactions between voltage and ion channel gating variables. The HH system combines fast gating
+kinetics with slower recovery variables, producing oscillatory voltage dynamics that are both nonlinear and stiff. For
+data-driven models, this poses a dual challenge; reproducing oscillations with high short-term fidelity while maintaining
+stable extrapolation over long horizons.
+In practice, Neural ODEs and Physics-Informed Neural ODEs (PI-NODEs) are often unreliable in such stiff regimes.
+Training may succeed in some runs but frequently requires orders of magnitude more iterations than practical. Even when
+convergence occurs, the learned dynamics often fail to capture oscillation frequency or amplitude during extrapolation,
+limiting their predictive utility. Physics-informed constraints help guide learning but do not always resolve the
+fundamental imbalance. Residuals across state variables with vastly different dynamic ranges can dominate or vanish,
+destabilising optimisation; gradients can become ill-conditioned, and small residual mismatches can compound over
+time.
+To address these challenges, we develop Physics-Informed Neural ODEs with Scale-Aware Residuals (PI-NODE-SR),
+a framework tailored to stiff oscillatory systems. The central idea is to normalise physics residuals across variables
+according to their dynamic scales, ensuring that fast and slow processes contribute proportionally during training. We
+pair this residual normalisation with training under an explicit low-order solver (Heun’s method). Although Heun’s
+method alone is typically unstable in stiff regimes, the combination with scale-aware residuals yields stable optimisation
+within realistic iteration budgets. This solver-loss combination allows PI-NODE-SR to capture stiff oscillatory dynamics
+more reliably than standard Neural ODEs or PI-NODEs.
+Our contributions are as follows:
+• Problem analysis - We provide evidence that standard Neural ODEs and Physics Informed Neural Networks
+are unreliable for stiff oscillatory dynamics, often requiring excessive training iterations and frequently
+converging to suboptimal solutions.
+• Methodology - We introduce scale-aware residuals, a principled normalisation strategy that stabilises physics-
+informed training by balancing contributions across variables with disparate timescales.
+• Solver-loss synergy - We demonstrate that combining a low-order explicit solver (Heun’s method) with
+scale-aware residual normalisation yields stable training on stiff biophysical dynamics, despite Heun’s method
+alone being unsuitable for stiff systems.
+• Empirical validation - On the Hodgkin–Huxley equations, PI-NODE-SR learns from a single oscillation
+simulated with Rodas5P and extrapolates beyond 100 ms, accurately recovering oscillation frequency and
+near-correct amplitudes; a regime where baselines degrade or fail.
+• Robustness Analysis and Ablation Study - While sensitive to initialisation, PI-NODE-SR consistently
+outperforms baseline Neural ODEs and PI-NODEs across runs, highlighting an open challenge for developing
+initialisation strategies and training schemes for stiff, physics-informed models.
+In summary, PI-NODE-SR demonstrates that scale-aware physics residuals can substantially improve the stability and
+efficiency of neural differential equations in stiff biological settings, offering a pathway toward more reliable data-driven
+modeling of oscillatory biophysical dynamics.
+2 Related Work
+2.1 Neural Ordinary Differential Equations and Stiff Dynamics
+Neural ODEs introduced a continuous-depth modeling paradigm where neural networks parameterise the right-hand
+side of an ODE system. This framework has proven successful in modeling time-series data [9]. However, standard
+Neural ODEs are often trained using higher order solvers (e.g., Runge-Kutta method of order 4 (RK4)) and adjoint
+methods that assume smooth trajectories and well-conditioned gradients. This becomes problematic in stiff systems,
+where latent variables evolve on disparate timescales and high Lipschitz constants cause numerical instability [10].
+Recent work has begun to address stiffness in learned dynamics via implicit solvers [1], multi-rate methods [19], and
+stiffness-aware training schemes [7]. While promising, these studies have largely focused on synthetic benchmarks
+or mechanical systems with limited application to biophysical dynamics. Moreover, they typically assume dense,
+noise-free observations; conditions that are rarely satisfied in neuroscience. Our work extends this line by explicitly
+addressing stiffness in a biophysical benchmark (Hodgkin–Huxley) under noisy observations, where reliability and
+extrapolation fidelity are critical.
+2
+arXiv Template A PREPRINT
+2.2 Physics-Informed Neural Networks
+Physics-Informed Neural Networks (PINNs) [17] were introduced as a framework to incorporate known physical
+laws into the learning objective by penalising violations of differential equations. PINNs have been applied to inverse
+problems [2], partial observations [11], and multi-physics settings [21]. Despite these advances, PINNs exhibit poor
+scalability in stiff systems and are known to have poor extrapolation performance outside the training domain [13].
+Residual losses are often dominated by fast variables, while slow variables contribute vanishing gradients, leading to
+ill-conditioning and slow or unstable convergence [12] [22].
+Hybrid approaches that combine data-driven loss and physics-based regularisation, such as PI-NODEs, attempt to
+address this by combining data reconstruction and physics residuals [20]. However, these models typically use uniform
+weighting across residuals, implicitly assuming comparable variable scales. In stiff systems, this assumption fails
+spectacularly, and optimisation becomes dominated by high-magnitude terms. While these hybrid models improve data
+efficiency, their sensitivity to variable scaling remains an open challenge in stiff systems. Our work addresses this gap
+by introducing a scale-aware residual formulation, which normalises residuals across variables, improving conditioning
+and convergence stability in stiff regimes while enhancing forecasting abilities.
+2.3 Universal Differential Equations
+Universal Differential Equations (UDEs) [16] extend the idea of hybrid modeling by embedding neural networks or
+other machine-learned functions into partially known differential equation systems. Unlike standard Neural ODEs,
+where the entire vector field is parameterised by a black-box model, UDEs preserve known mechanistic components and
+use data-driven surrogates to fill in uncertain terms. This formulation enables flexible, interpretable, and sample-efficient
+learning - particularly in scientific and biological systems.
+Recent work has demonstrated the efficacy of UDEs in discovering hidden reaction terms in physical systems [3], cap-
+turing missing physics in climate models [18], and learning biological dynamics from limited and noisy measurements
+[14].
+While conceptually related to PI-NODEs, UDEs differ in that neural components are integrated directly into the
+symbolic ODE structure, rather than enforced through penalising residuals. This yields interpretable models but
+introduces challenges in balancing scales across neural and mechanistic terms - a problem also observed in PINNs.
+Our framework differs by retaining the flexibility of Neural ODEs while applying scale-aware residual constraints to
+enforce physical consistency. In this way, PI-NODE-SR combines the strengths of UDE-style hybrid modeling with
+improved training stability for stiff, oscillatory systems. In addition, our scale-aware residual weighting addresses
+a persistent challenge in both UDEs and PINNs; ensuring balanced learning when system variables evolve across
+disparate magnitudes and timescales.
+2.4 Machine Learning for Biophysical Modeling
+Neural networks have been increasingly applied to model electro-physiological dynamics, including cardiac and
+neuronal systems. Several works have attempted to approximate Hodgkin-Huxley-type models with deep learning
+surrogates and predicting changes in ion channel conductance [8]. While effective in controlled settings, these
+approaches typically require long, noise-free recordings, do not address stiffness or extrapolation, and performance
+degrades outside the training window.
+To our knowledge, no prior work has demonstrated stable long-horizon extrapolation of HH dynamics from short, noisy
+windows using physics-informed methods and explicit lower order solvers. Our work fills this gap by showing that
+scale-aware residuals enable Physics-Informed NeuralODEs to learn both the frequency and amplitude of oscillations
+from a single cycle and provide stable extrapolations beyond 100 ms.
+3 Methodology
+3.1 Overview
+We propose a Physics-Informed Neural ODE with Scale-Aware Residuals (PI-NODE-SR) for learning stiff biophysical
+dynamics from short, noisy time series. Our approach couples a standard data reconstruction loss with a normalised
+physics residual loss that balances contributions across state variables evolving on disparate timescales. The model
+receives as input the membrane voltage, gating variables, and time, and outputs temporal derivatives of all states.
+3
+arXiv Template A PREPRINT
+By enforcing residual consistency in a scale-aware manner, PI-NODE-SR improves training stability, reduces ill-
+conditioning, and enables long-horizon extrapolation in regimes where conventional Neural ODEs and PI-NODEs
+fail.
+3.2 The Hodgkin-Huxley Model
+The Hodgkin-Huxley (HH) model describes the nonlinear interaction of the membrane potential of a neuron in response
+to ionic currents regulated by voltage-dependent gating variables. It is a canonical example of a stiff, nonlinear
+dynamical system due to the presence of multiple coupled ODEs evolving over disparate timescales.
+The membrane potential v(t) is governed by the following equation:
+Cm
+dv
+dt = −¯gNam3h(v − ENa) − ¯gKn4(v − EK) − ¯gL(v − EL) + Iext(t), (1)
+where Cm is the membrane capacitance, ¯gNa, ¯gK, ¯gL are the maximal conductance for sodium, potassium, and leak
+channels respectively, ENa, EK, EL are the reversal potentials, and Iext(t) is the externally applied current. The gating
+variables m(t), h(t), n(t) ∈ [0, 1] represent the fraction of ion channels in the open state.
+Each gating variable evolves according to first-order voltage-dependent kinetics:
+dx
+dt = αx(v)(1 − x) − βx(v)x, for x ∈ {n, m, h}, (2)
+where αx(v) and βx(v) are rate functions that vary nonlinearly with membrane potential. For example, the functions
+for the potassium activation variable n are:
+αn(v) = 0.01(v + 55) 1 − e−0.1(v+55) , βn(v) = 0.125e−0.0125(v+65). (3)
+Similar expressions define αm, βm and αh, βh. Together, these equations form a four-dimensional nonlinear ODE
+system.
+Strong nonlinearities (m3h, n4) and disparate timescales render the HH system stiff, producing oscillatory voltage
+spikes that are challenging for data-driven models to reproduce.
+In this work, we treat the HH equations as the ground-truth generator of synthetic training data, solved with a stiff
+solver (Rodas5P) and augmented with noise to mimic experimental conditions. Our goal is to learn the vector field
+f(v, n, m, h, t) mapping states and time to the temporal derivatives. The neural model is trained to fit the observed
+trajectories and minimise physics residuals derived from the aforementioned equations.
+3.3 Neural ODE Architecture
+We model the Hodgkin-Huxley system using a Neural ODE framework. Let z(t) = [v(t), n(t), m(t), h(t)] ∈ R4
+represent the state of the system at time t. We learn a neural network parameterisation of the right-hand side of the
+ODE:
+dz
+dt = fθ(z, t) (4)
+where fθ : R5 → R4 is a neural network with trainable parameters θ. Including t as an explicit input allows the model
+to learn non-autonomous dynamics and improves extrapolation fidelity.
+The architecture is a 3-layer MLP with 64 - 128 hidden units per layer, Tanh activations, and layer normalisation for
+stability. Inputs and outputs are normalised by dataset statistics. Gradients are computed using the QuadratureAdjoint
+method, which provides accurate sensitivities while remaining compatible with stiff solvers. This enables end-to-end
+training of the Neural ODE using a composite loss that includes both data and physics-informed terms (detailed in
+Section 3.4).
+To simulate trajectories, we solve the learned ODE using a stiff-aware solver. Specifically, we integrate the system
+using the Rodas5P solver (Rosenbrock-Wanner method), ensuring consistent handling of sharp spikes, over the time
+interval [0, T ] from an initial state z0. The predicted trajectory is given by:
+ˆz(t) = ODESolve(fθ, z0, [0, T ]). (5)
+4
+arXiv Template A PREPRINT
+3.4 Loss Function and Physics-Informed Training
+We optimise the Neural ODE by minimising a composite loss function that combines a data reconstruction term with a
+physics-based residual loss. The total loss is defined as:
+Ltotal = Ldata + λLphysics (6)
+where λ > 0 is a hyperparameter that balances empirical fit and physics consistency.
+3.4.1 Data Loss
+The data loss encourages the model to accurately reproduce the observed membrane voltage and gating dynamics over
+the training window. Given a set of noisy observations {zi}N i=1, where zi = [vi, ni, mi, hi], and corresponding neural
+ODE predictions {ˆzi}N i=1, the data loss is defined as:
+Ldata = 1 N
+N∑
+i=1
+∥ˆzi − zi∥2 2 (7)
+3.4.2 Scale-Aware Physics Residual Loss.
+Standard PI-NODEs compute residuals directly from the governing equations, but in stiff systems these terms differ
+drastically in magnitude; voltage dynamics dominate while gating dynamics vanish. This imbalance yields ill-
+conditioned gradients. To guide the model toward physically consistent dynamics, we define a residual loss based
+on the original Hodgkin-Huxley equations. Let r(z, t) ∈ R4 denote the vector of residuals computed by substituting
+the network output into the governing equations (i.e., the difference between the predicted derivatives and the true
+Hodgkin-Huxley dynamics).
+Given that the components of r(z, t) can vary in scale (e.g. voltage derivatives vs. gating dynamics), we introduce a
+scale-aware residual formulation.
+Lphysics = 1 N
+N∑
+i=1
+4∑
+j=1
+(rij
+sj
+)2
+, (8)
+where rij is the j-th component of the residual in sample i, and sj is a scaling factor associated with each variable. In
+our experiments, we set sj as the empirical standard deviation of the derivative of the target variable in the training
+window.
+This normalisation ensures that each variable contributes proportionally to the gradient, preventing the small-magnitude
+terms of the gating dynamics from being overwhelmed by larger component of the voltage dynamics. The result is
+improved convergence, more balanced learning, and enhanced extrapolation stability in stiff dynamical regimes. This
+formulation is the core novelty of PI-NODE-SR; it stabilises training under stiff dynamics and enables convergence
+within practical iteration budgets.
+3.5 Training and Data Generation
+HH trajectories are simulated with Rodas5P [15] over 100 ms, with external current pulses Iext(t) to elicit spiking. A
+14.68 ms segment (t ∈ [0, 14.68]) is used for training, with full-state observations [v(t), n(t), m(t), h(t)] sampled at
+0.01 ms resolution (1468 data points).
+To mimic experimental conditions, we augment each channel with a deterministic Ornstein–Uhlenbeck process:
+˜z(t) = z(t) + ξ(t), where ξ(t + ∆t) = ξ(t) − θξ(t)∆t + σ
+√
+∆tN (0, 1). (9)
+We set θ = 5.0 and σ = 0.5 to produce smooth, bounded perturbations that remain consistent across training runs.
+This preserves the deterministic structure of the training ODE while modeling biologically plausible signal variability.
+Models are trained using the Adam Optimiser with a learning rate of η = 10−3 for up to 5000 epochs.
+3.6 Evaluation
+To assess short-term fidelity and long-term extrapolation, we evaluate predictions on (t ∈ [14.68, 100]) using both
+trajectory and spike-based metrics:
+5
+arXiv Template A PREPRINT
+• Root Mean Squared Error (RMSE) between predicted and ground-truth trajectories for membrane potential
+and gating variables.
+• Amplitude Preservation Error (%) computed as the relative deviation in the peak and trough values of
+voltage and gating variables over the extrapolation window.
+• Phase Error (ms) defined as the average absolute deviation in spike timing (peak membrane potential events)
+between prediction and ground truth.
+• Inter-Spike Interval (ISI) Error (ms) quantifying rhythm preservation via differences in the timing between
+successive action potentials.
+• Spike Detection F1 Score representing the harmonic mean of spike precision and recall.
+These metrics complement trajectory error by quantifying biologically critical properties; spike timing, rhythm and
+oscillation shape. Additionally, we visualise extrapolated traces, gating dynamics, and phase portraits to assess
+qualitative stability. We compare our method against two widely used learning-based baselines:
+• Vanilla Neural ODE: A non-physics-informed neural ODE trained solely on data loss Ldata.
+• Vanilla PINN: A physics-informed model trained using the HH equations, without scale-aware normalisation.
+All models are trained on the same noisy input and use the same network architecture and solver to ensure fair
+comparison.
+4 Results and Analysis
+We evaluate PI-NODE-SR on the HH system. Models are trained on a single oscillation (14.68 ms) and tested on a
+100 ms extrapolation horizon, corresponding to ≈7 spike cycles. We compare against two baselines: (i) a vanilla PINN
+trained solely via residual minimisation, and (ii) a vanilla Neural ODE trained only on supervised data. Performance is
+assessed in terms of short-term reconstruction, long-term stability, spike timing, phase portraits, and gating variable
+fidelity.
+4.1 Failure Modes of Vanilla NeuralODEs
+A vanilla Neural ODE trained on short-window supervised data fails to generalise beyond the training domain.
+Predictions are integrated with Rodas5P (stiff solver), Tsit5 (adaptive Runge–Kutta), and Heun (explicit 2nd-order),
+with results displayed in Figure 1. Across solvers, we observe the following:
+• Temporal drift: Spike timings initially align, but phase errors accumulate rapidly, leading to millisecond-scale
+misalignments. No generalisation beyond the training data is observed when using Heun’s method, showing
+the complete failure of explicit, lower order solvers.
+• Voltage degradation: Spikes attenuate over time. With Heun, the model collapses to a low-amplitude regime;
+with Tsit5, oscillations fade; Rodas5P maintains spiking longer but shows jitter and decay.
+• Attractor instability: The phase portrait (V –n) reveals distorted, divergent trajectories, proving that learned
+dynamics do not converge to the HH system’s limit cycle across all 3 solvers.
+• Gating variable explosion: All variants eventually violate the biophysical constraints of the gating variables
+[0, 1]. The predicted values for m and h reach magnitudes above 5, especially with Heun, indicating unbounded
+growth and numerical and representational instability.
+These results highlight the sensitivity of NeuralODEs to solver choice and the inability of data-only training to sustain
+stiff oscillations. The choice of numerical solver significantly affects the stability and long-term accuracy of the model,
+with explicit solvers (e.g., Heun) performing notably worse than stiff solvers like Rodas5P. Without inductive bias,
+normalisation, structural constraints, or physics-based regularisation, the models overfit short-term behavior and exhibit
+poor generalisation.
+6
+arXiv Template A PREPRINT
+Figure 1: Extrapolation behaviour of vanilla NeuralODE models trained on Hodgkin–Huxley dynamics using
+different solvers. Top: spike raster, voltage V (t), and phase portrait. Bottom: gating variable predictions (n, m, h).
+4.2 Failure Modes of Vanilla PINNs
+We test a residual-based PINN trained on the same short window. Unlike Neural ODEs, the PINN minimises ODE
+residuals without scale-aware weighting. This setup constitutes a baseline test of the model’s ability to infer sustained
+dynamics solely from minimising short-term physics error.
+As shown in Figure 2, the PINN fails to reproduce the long-term spiking behavior of the HH system. While it may
+begin to locally minimise the ODE residual on the short training window, the learned solution exhibits the following:
+• Collapsed dynamics: The predicted voltage quickly flattens to a subthreshold resting state with no further
+spiking, failing to initiate any further action potentials.
+• No limit-cycle formation: The phase portrait (V –n) confirms that the model converges to a near-fixed point
+rather than reproducing the characteristic limit cycle of the system.
+• Static gating variables: Predicted values of n(t), m(t), and h(t) stay close to their initialisation and do not
+evolve in time. They remain outside the biophysical [0, 1] interval and show no oscillatory structure.
+This behavior is consistent with known limitations of vanilla PINNs [23] in modeling nonlinear oscillatory systems.
+Even when residual loss is effectively minimised in a narrow temporal region, PINNs lack the inductive bias to generate
+sustained rhythms or attractor dynamics. The mismatch between local residual minimisation and global trajectory
+structure is especially severe in stiff systems like Hodgkin–Huxley, where long-range dependencies dominate. Thus, we
+see that the PINN does not reproduce the oscillatory limit cycle and instead predicts convergence to a fixed point.
+In general, these results highlight a key insight: residual minimisation alone is insufficient in stiff oscillatory systems
+to guarantee long-term predictive stability; the PINN reduces local residuals but fails to recover global limit-cycle
+behaviour.
+7
+arXiv Template A PREPRINT
+Figure 2: Vanilla PINN performance on Hodgkin–Huxley dynamics. Top Left: Spike raster shows zero predicted
+spikes beyond training. Top Middle: Voltage traces collapse to a flat resting potential. Top Right: Phase portrait shows
+no learned oscillatory structure. Bottom Row: Gating variables remain flat and outside biological bounds.
+4.3 Summary of Baseline Limitations
+Both baselines expose complementary weaknesses. Vanilla Neural ODEs overfit short-term data and degrade under
+extrapolation, while vanilla PINNs collapse despite residual minimisation. Neither approach balances variable scales,
+leading to unstable training and poor long-horizon dynamics. These failures motivate PI-NODE-SR, which combines
+physics residuals with scale normalisation to better stabilise learning.
+4.4 PI-NODE-SR: Stable Long-Horizon Dynamics
+We train PI-NODE-SR on a single 14.68 ms oscillation using Heun’s method as the explicit integration scheme. Despite
+Heun’s unsuitability for stiff systems in isolation, its combination with scale-aware residuals yields more stable training
+and accurate long-term forecasts, with qualitatives behaviours summarised in Table 1.
+Table 1: Qualitative comparison of model behaviors over long-term Hodgkin–Huxley extrapolation.
+Model Spike F1 Phase Portrait Gating Variables Stability
+Vanilla PINN 0.00 No (collapsed) No (flat / invalid) Fails early
+Vanilla NeuralODE 0.40–0.44 Poor (divergent) Partially (unstable) Degrades
+PI-NODE-SR (Ours) 0.98 Yes (limit-cycle) Yes (biophysical) Stable
+4.4.1 Voltage Trajectory and Spike Timing
+Figure 3 shows that PI-NODE-SR closely reproduces HH voltage dynamics over 100 ms. Action potentials match in
+both amplitude and timing, with:
+• Phase shift: ∆ϕ = 0.27 ms
+• Frequency error: 0.02 ms
+• Spike F1-score: 0.98
+8
+arXiv Template A PREPRINT
+Figure 3: PI-NODE-SR extrapolation results on Hodgkin-Huxley dynamics. Top left: spike raster comparison; Top
+center: predicted vs. ground truth membrane potential V (t); Top right: phase portrait (V –n); Bottom: gating variable
+trajectories (n, m, h).
+This demonstrates that the model captures oscillatory frequency and preserves spike structure over long horizons with
+high fidelity.
+4.4.2 Gating Variable Dynamics
+The predictions for n(t) and m(t) overlap the ground truth, while h(t) is slightly overestimated in amplitude; the correct
+oscillation frequency is maintained throughout the extrapolation. All gating variables remain within the biophysical
+range, showing that PI-NODE-SR respects constraints absent in baselines while learning both the fast and slow
+time-scale components of the HH system.
+4.4.3 Phase Portrait and System Dynamics
+The phase portrait (V –n) confirms that PI-NODE-SR reconstructs a functionally accurate version of the HH systems
+limit cycle. The learned attractor is slightly smoothed, with minor deviations in orbit width and curvature, but
+qualitatively accurate, preserving the oscillatory geometry absent in baseline models.
+4.4.4 Robustness Across Runs
+Across 10 random initialisations, PI-NODE-SR consistently outperformed baselines. Convergence occurred between
+3,000 and 5,000 iterations, with variance in early training stability but consistent long-term error reduction. Although
+initialisation sensitivity remains, scale-aware residuals seem to prevent collapse and yield more stable extrapolations.
+4.4.5 Key Findings
+• Purely data-driven Neural ODEs drift and degrade; PINNs collapse.
+• Scale-aware residuals restore balance across variables and aid towards more stable training.
+• PI-NODE-SR achieves accurate voltage, gating, and attractor dynamics over long horizons, despite using a
+low-order explicit solver.
+• Solver-loss synergy (Heun + scale-aware residuals) is critical: Heun alone fails, but in combination enables
+more robust learning.
+9
+arXiv Template A PREPRINT
+4.5 Model Comparison Summary
+We benchmark three families of approaches - vanilla NeuralODEs, vanilla PINNs, and our proposed PI-NODE-SR - on
+the Hodgkin–Huxley (HH) system. Across all metrics, PI-NODE-SR achieves the only stable long-term extrapolation,
+maintaining consistent magnitudes and oscillation frequencies. Vanilla NeuralODEs capture the first oscillation but
+collapse into flat or divergent dynamics depending on solver choice and normalisation, with RMSE(V) exceeding
+297.98 mV in extreme cases. In contrast, PI-NODE-SR maintains spike alignment within 0.27 ms phase drift, preserves
+amplitudes within 0.62 % and achieves an F1-score of 0.98, reflecting near-perfect recovery of oscillatory structure as
+shown in Table 2. Gating variable RMSEs remain below 0.1 across 100 ms extrapolation horizons as shown in Table 3.
+These results establish that scale-aware residuals, time-aware dynamics, and physics-informed regularisation are all
+required to move beyond short-term fitting toward biologically plausible long-range prediction.
+5 Ablation Study
+To understand the contribution of each design choice in our PI-NODE-SR, we conduct an ablation study systematically by
+removing or replacing individual components of the framework and compare against baseline models with normalisation.
+Tables 2 and 3 summarises the performance of each variant using metrics defined in Section 3.6. All models are trained
+on identical simulation data (one oscillation of 14.68 ms) and evaluated on long-term extrapolation (14.68 ms-100 ms).
+This allows us to assess whether normalisation alone is sufficient to recover long-term fidelity in existing baseline
+models or whether deeper architectural changes are required.
+Table 2: Spike-related voltage metrics computed on extrapolated membrane voltage. Lower is better (↓), except for F1
+Score where higher is better (↑). A dash (-) indicates failure cases where no meaningful metric could be computed due
+to divergence or complete absence of valid spikes
+Model Variant RMSE (V) ↓ Phase Drift (ms) ↓ ISI Error (ms) ↓ Amp. Deviation (mV) ↓ Amp. Pres. Error (%) ↓ Spike F1 Score ↑
+Full PI-NODE-SR (ours) 3.12 0.27 0.02 0.05 0.62% 0.98
+– No physics loss 22.40 - - - - 0.00
+– Backsolve adjoint 23.01 - - - - 0.00
+– No noise 11.31 0.37 0.13 1.12 2.57% 0.96
+– λ = 0.5 15.51 0.80 0.35 10.27 22.59% 0.91
+– λ = 2.5 12.88 0.31 0.09 0.96 2.8% 0.96
+Vanilla NeuralODE
+– Rodas5p with normalisation 18.44 0.71 1.13 22.21 43.40% 0.44
+– Rodas5p without normalisation 42.20 - - - - 0.00
+– Tsit5 with normalisation 16.72 4.18 0.44 16.78 23% 0.40
+– Tsit5 without normalisation 297.98 - - - - 0.00
+– Heun with normalisation 34.71 2.34 2.39 - 0.44
+– Heun without normalisation 38.55 - - - - 0.00
+Vanilla PINN
+– with normalisation 69.62 - - - 74.96% 0.00
+– without normalisation 61.08 - - - 99.47% 0.00
+Table 3: RMSE of gating variables (n, m, h) on long-range predictions from 100 ms to 1000 ms. Lower is better (↓).
+RMSE for membrane voltage is reported in Table 2.
+Model Variant RMSE (n) ↓ RMSE (m) ↓ RMSE (h) ↓
+Full PI-NODE-SR (ours) 0.02 0.02 0.09
+– No physics loss 0.14 0.28 0.15
+– Backsolve adjoint 0.15 0.26 0.17
+– No noise 0.03 0.16 0.04
+– λ = 0.5 0.06 0.18 0.07
+– λ = 2.5 0.03 0.16 0.04
+Vanilla NeuralODE
+– Rodas5p with normalisation 0.42 12.39 2.42
+– Rodas5p without normalisation 1.06 0.62 0.49
+– Tsit5 with normalisation 0.81 0.50 0.27
+– Tsit5 without normalisation 0.89 2.54 15.78
+– Heun with normalisation 0.91 0.29 0.32
+– Heun without normalisation 0.63 0.90 0.31
+Vanilla PINN
+– with normalisation 0.29 0.43 0.16
+– without normalisation 0.72 0.31 0.18
+10
+arXiv Template A PREPRINT
+5.1 Effect of Physics Loss Weight λ
+The physics loss weight λ governs the balance between data supervision and Hodgkin–Huxley residual enforcement.
+• λ = 0.0 (no physics loss): The model degenerates into a purely data-driven NeuralODE, overfitting the training
+window. Spiking activity collapses entirely (F1 = 0.00), gating RMSEs exceed 0.14, spiking up to 0.28 for the
+m-gate, and the voltage trace flattens to a subthreshold state (Figure 4a ).
+• λ = 0.5 (weak regularisation): Oscillations emerge but drift accumulates, with a 0.80 ms phase shift and 22.6%
+amplitude error. Spike F1 falls to 0.91 (Figure 4b), indicating that physics loss is insufficiently strong to
+stabilise long-range dynamics.
+• λ = 2.5: (strong regularisation): Structural fidelity improves; gating trajectories match ground truth and spikes
+persist. However, over-smoothing dampens voltage amplitudes and slightly reduces precision (F1 = 0.96,
+Figure 4c).
+• Best trade-off: Moderate λ (≈ 1.5) yields sharp spikes, stable gating dynamics, and minimal drift.
+Our finidings shows that the physics loss is indispensable to our proposed model. Moderate values of λ can introduce
+helpful inductive bias without over-smoothing; too little yields collapse and too much suppresses sharp transients.
+(a) λ = 0.0 (No physics loss)
+ (b) λ = 0.5 (Lower lambda scaling)
+ (c) λ = 2.5 (Higher lambda scaling)
+Figure 4: Impact of physics loss coefficient λ on long-term extrapolation. Increasing λ improves structural fidelity,
+but overly high values smooth out action potentials and slightly degrade timing/precision. λ = 1.5 achieves the best
+trade-off.
+5.2 Adjoint method
+Switching from the interpolating adjoint to the backsolve adjoint destabilises training. Despite identical architecture
+and solver settings, the backsolve variant fails to extrapolate beyond the training window, collapsing to flat voltage
+traces, as shown in Figure 5 . Quantitatively, RMSE(V) rises to 23.01 mV, gating RMSEs severely degrade in gating
+variable accuracy (RMSE(n, m, h) = 0.15, 0.26, 0.17), and F1-score falls to 0.00 as shown in Tables 2 and 3. Valid
+action potentials were not generated after the initial cycle, and both phase portrait and spike raster plots confirm the
+absence of temporal or structural fidelity. This fragility arises because backsolve adjoints need to integrate gradients
+backward through stiff spike dynamics, where rapid transients induce exploding/vanishing sensitivities. Interpolating
+adjoints, by contrast, provide a smoother spline-based trajectory for backpropagation, enabling stable supervision
+through sharp spikes. Thus, gradient path stability is crucial in stiff systems; interpolating adjoints are substantially
+more robust than backsolve adjoints; the latter may compromise expressive capacity, even when architecture and loss
+remain unchanged.
+5.3 Role of Biophysical Noise
+We test PI-NODE-SR with and without deterministic Ornstein–Uhlenbeck-like noise injected during training.
+With noise, the spikes align within 0.27 ms drift, amplitudes are better preserved (0.62% error), and phase portraits
+overlap true orbits. Gating variables n and m are reconstructed with RMSE < 0.02, maintaining stable periodicity and
+correct phase relationships over extended extrapolation.
+Without noise, the model reproduces the correct spike count but shows mildly attenuated oscillations as shown in
+Figure 6. The gating variables flatten, particularly the m-gate troughs whose subthreshold curvature becomes less
+sharply resolved, yielding higher RMSE values (RMSE(n, m) = 0.03, 0.16). Interestingly, h(t) exhibits a slightly
+improved RMSE of (0.04, suggesting that smoother dynamics may aid the recovery of slower inactivation processes.
+11
+arXiv Template A PREPRINT
+Figure 5: PI-NODE-SR with backsolve adjoint extrapolation results on Hodgkin-Huxley dynamics. Top left: spike
+raster comparison; Top center: predicted vs. ground truth membrane potential V (t); Top right: phase portrait (V –n);
+Bottom: gating variable trajectories (n, m, h).
+Although the inclusion of deterministic noise slightly smooths the fast gating dynamics, it seems to act as an inductive
+bias toward globally stable, amplitude-preserving trajectories by regularising stiffness and suppressing overfitting to
+high-frequency residuals.
+In contrast, the noise-free regime improves local morphological fidelity, recovering the fine subthreshold curvature of
+the m-gate’s activation manifold that is typically lost in low-order solvers. This observation indicates that the end-to-end
+learning of the PI-NODE-SR vector field allows the network to implicitly correct solver diffusion errors, enabling a
+second-order Heun integrator to recover morphological features usually reserved for higher-order methods.
+Together, these mechanisms make the Heun-trained PI-NODE-SR behave as if it had a higher effective local order on
+the fast activation manifold, while structured noise provides a complementary inductive bias that improves long-term
+temporal precision.
+5.4 Vanilla PINN with and without Normalisation
+Finally, we evaluate vanilla PINNs trained on the HH equations with and without normalisation. The same network
+architecture, optimiser, and training duration are used in both cases (Adam Optimiser with lr=0.001).
+• With normalisation: Slightly more dynamic but voltage dynamics collapse to flat traces, producing zero
+spikes as shown in Figure 7a. Gating variables remain static, with RMSE(m) = 0.43.
+• Without normalisation: Worse gating trajectories, RMSE(n) = 0.72, and poorer phase representation.
+Subthreshold gating trajectories consistently observed and phase-space behavior (V –n) converges toward a
+degenerate point as shown in Figure 7b.
+Our results show that during the initial 5000 iterations, both normalised and unnormalised vanilla PINNs collapsed to
+static, non-oscillatory trajectories. Input–output normalisation alone does not significantly improve early convergence or
+stiffness handling under the same conditions as the PINODE ablation. Although it may aid long-term gradient stability,
+normalisation does not mitigate the early optimisation difficulty or the imbalance between slow and fast dynamics
+inherent to the Hodgkin–Huxley system.
+12
+arXiv Template A PREPRINT
+Figure 6: PI-NODE-SR without noise on Hodgkin-Huxley dynamics. Top left: spike raster comparison; Top
+center: predicted vs. ground truth membrane potential V (t); Top right: phase portrait (V –n); Bottom: gating variable
+trajectories (n, m, h).
+(a) With normalisation
+ (b) Without normalisation
+Figure 7: Results of training vanilla PINN with and without normalisation on HH model. For each - Top left: spike
+raster comparison; Top center: predicted vs. ground truth membrane potential V (t); Top right: phase portrait (V –n);
+Bottom: gating variable trajectories (n, m, h).
+5.5 Summary of Findings
+Across all ablations, we find the following:
+• Physics loss is necessary to prevent collapse and ensure long-term extrapolation.
+• Adjoint choice critically affects gradient stability; interpolating adjoints enable learning through spikes, while
+backsolve adjoints fail.
+• Noise regularisation improves spike timing, amplitude fidelity, and gating reconstruction.
+• Normalisation in PINNs degrades performance by distorting physical scales.
+Together, these results demonstrate that every design choice in PI-NODE-SR contributes to stable, biologically faithful
+extrapolation; something no baseline achieves, even when enhanced with normalisation over 5000 iterations.
+6 Discussion
+6.1 Stability in stiff regimes
+Our experiments confirm that standard NeuralODEs and PINNs are unreliable for stiff oscillatory systems such as
+Hodgkin–Huxley. While the models may succeed locally, they collapse under long-horizon extrapolation, either drifting
+13
+arXiv Template A PREPRINT
+in phase or converging to fixed points, with noticeably worse training on PINN’s. This aligns with existing research
+on the instability in NeuralODEs observed under stiffness [12]. This instability reflects a deeper issue; residual
+minimisation without scale-awareness biases the optimisation toward fast variables, while slower processes vanish. Our
+finding that PI-NODE-SR maintains limit cycles over 7× extrapolation suggests that stiffness is as much an optimisation
+imbalance as it is a numerical integration challenge.
+6.2 Combining Physics-informed regularisation and explicit lower-order solvers for enhanced performance
+The results demonstrate that scale-aware residual normalisation is essential for stable physics-informed training.
+Interestingly, stability emerged with Heun’s method, an explicit solver widely considered unsuitable for stiff ODEs.
+This suggests that normalisation shifts the burden away from the solver alone, allowing lower-order methods to perform
+more reliably in stiff domains when paired with principled residual balancing. This challenges prevailing assumptions
+that only high-order implicit solvers (e.g., Radau, Rodas) are viable in these settings.
+6.3 Data efficiency and robustness
+The ability of PI-NODE-SR to extrapolate >100 ms from a single 14.68 ms training window highlights the power of
+inductive biases in stiff dynamical learning. This is particularly notable under Ornstein–Uhlenbeck noise, where the
+model preserved spiking frequency and amplitude. Such robustness indicates that scale-aware constraints not only
+aid in stabilising optimisation, but also provide a safeguard against overfitting to noise - a property critical for real
+biological recordings.
+6.4 Limitations
+While our approach improves stability and interpretability, PI-NODE-SR remains sensitive to initialisation and does not
+guarantee exact recovery of biophysical parameters. Our approach also assumes full state observability, limiting direct
+application to experimental settings where only voltage is measured. Thus, generalising to partial observation remains
+an open challenge. More broadly, while residual normalisation stabilises training, it does not eliminate all sources of
+instability; extreme stiffness or very long extrapolations may still require implicit solvers or hybrid formulations
+7 Future Work
+This work opens several avenues for extending physics-informed neural modeling in stiff biological systems:
+Hidden-variable discovery: Relaxing the assumption of fully known dynamics, future work could embed neural sur-
+rogates into unknown components of the Hodgkin–Huxley equations, such as gating kinetics, via Universal Differential
+Equations (UDEs). This would allow recovery of missing physics from data while preserving known structures.
+Partial observability: Our current framework assumes access to all state variables (v, n, m, h). Many real intracellular
+and electrophysiological recordings typically measure only membrane voltage. Extending PI-NODE-SR to infer latent
+gating variables from voltage alone through latent ODE formulations, variational inference, or physics-constrained
+autoencoders would substantially broaden applicability to experimental and clinical neuroscience.
+Scalability and uncertainty: Biological systems exhibit variability across neurons and individuals. Incorporating
+stochastic differential equation (SDE) formulations and Bayesian extensions into PI-NODE-SR could enable uncertainty-
+aware predictions, capturing variability in spike timing, amplitude, and gating dynamics.
+Solver and adjoint innovations: Our findings suggest that lower-order, explicit solvers can succeed in stiff domains
+when paired with scale-aware residuals. Future work should test whether this solver–loss combination generalises
+beyond both Heun’s solver and the Hodgkin–Huxley model, potentially leveraging reversible architectures or Enzyme-
+based custom adjoints for scalable training.
+Multi-compartment and network-level modeling: Beyond single-compartment HH neurons, our framework could
+be extended to simulate dendritic integration, spatially distributed neuron models, or cortical microcircuits. This would
+require coupling PI-NODE-SR with PDE-based or graph-based neural differential equations, offering a path toward
+scalable hybrid models of network-level biophysics.
+14
+arXiv Template A PREPRINT
+8 Conclusion
+We have demonstrated that below 5000 iterations of training, vanilla NeuralODEs and PINNs struggle to learn and
+extrapolate stiff, oscillatory biological dynamics, such as those governed by the Hodgkin–Huxley model. Our results
+show that stabilising Neural ODEs in stiff oscillatory domains does not require abandoning lower-order explicit solvers.
+Instead, pairing scale-aware residual normalisation with physics-informed training yields reliable extrapolation of
+long-horizon dynamics, even on challenging systems like the Hodgkin-Huxley model. Notably, we find that end-to-end
+learning of the vector field allows the network to implicitly correct solver diffusion errors, enabling a second-order Heun
+integrator to recover morphological features, such as fast gating curvature, typically reserved for higher-order methods.
+Through a comprehensive evaluation and ablation study, we show that each architectural choice contributes to model
+stability and fidelity, suggesting that hybrid models combining data and domain knowledge offer a principled path
+toward robust, interpretable neural modeling of biological systems. More broadly, our findings suggest that stiffness
+in Neural ODE learning arises not only from integration, but also from imbalanced optimisation landscapes and that
+balancing physical and numerical scales provides a general recipe for both robustness and biological realism.
+References
+[1] Justin Baker, Hedi Xia, Yiwei Wang, Elena Cherkaev, Akil Narayan, Long Chen, Jack Xin, Andrea Bertozzi,
+Stanley Osher, and Bao Wang. Proximal implicit ode solvers for accelerating learning neural odes, 04 2022.
+[2] Toshiyuki Bandai and Teamrat A. Ghezzehei. Physics-informed neural networks with monotonicity con-
+straints for richardson-richards equation: Estimation of constitutive relationships and soil water flux density
+from volumetric water content measurements. Water Resources Research, 57(2):e2020WR027642, 2021.
+doi:https://doi.org/10.1029/2020WR027642. URL https://agupubs.onlinelibrary.wiley.com/doi/
+abs/10.1029/2020WR027642. e2020WR027642 2020WR027642.
+[3] J. Bolibar, F. Sapienza, F. Maussion, R. Lguensat, B. Wouters, and F. Pérez. Universal differential equations for
+glacier ice flow modelling. Geoscientific Model Development, 16(22):6671–6687, 2023. doi:10.5194/gmd-16-
+6671-2023. URL https://gmd.copernicus.org/articles/16/6671/2023/.
+[4] Tian Qi Chen, Yulia Rubanova, Jesse Bettencourt, and David Duvenaud. Neural ordinary differential equations.
+CoRR, abs/1806.07366, 2018. URL http://arxiv.org/abs/1806.07366.
+[5] M. L. Garsdal, V. Søgaard, and S. M. Sørensen. Generative time series models using neural ODE in variational
+autoencoders. CoRR, abs/2201.04630, 2022. URL https://arxiv.org/abs/2201.04630.
+[6] Alan L. Hodgkin and Andrew F. Huxley. A quantitative description of membrane current and its application to
+conduction and excitation in nerve. The Journal of Physiology, 117(4):500–544, 1952.
+[7] Xiangjun Huang, Kyriakos Kandris, and Evina Katsou. Training stiff neural ordinary differential equations in
+data-driven wastewater process modelling. Journal of Environmental Management, 373:123870, 2025. ISSN
+0301-4797. doi:https://doi.org/10.1016/j.jenvman.2024.123870. URL https://www.sciencedirect.com/
+science/article/pii/S030147972403857X.
+[8] Da Jeong and Ki Lim. Artificial neural network model for predicting changes in ion channel conductance based on
+cardiac action potential shapes generated via simulation. Scientific Reports, 11:7831, 04 2021. doi:10.1038/s41598-
+021-87578-0.
+[9] Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differential equa-
+tions for irregular time series. In H. Larochelle, M. Ranzato, R. Hadsell, M.F. Balcan, and H. Lin,
+editors, Advances in Neural Information Processing Systems, volume 33, pages 6696–6707. Curran
+Associates, Inc., 2020. URL https://proceedings.neurips.cc/paper_files/paper/2020/file/
+4a5876b450b45371f6cfe5047ac8cd45-Paper.pdf.
+[10] Suyong Kim, Weiqi Ji, Sili Deng, Yingbo Ma, and Christopher Rackauckas. Stiff neural ordinary differential
+equations. Chaos: An Interdisciplinary Journal of Nonlinear Science, 31(9), September 2021. ISSN 1089-7682.
+doi:10.1063/5.0060697. URL http://dx.doi.org/10.1063/5.0060697.
+[11] Mizuka Komatsu. Estimate epidemiological parameters given partial observations based on algebraically observ-
+able pinns, 2024. URL https://arxiv.org/abs/2407.12598.
+[12] Aditi Krishnapriyan, Amir Gholami, Shandian Zhe, Robert Kirby, and Michael W Mahoney. Characterizing
+possible failure modes in physics-informed neural networks. In M. Ranzato, A. Beygelzimer, Y. Dauphin, P.S.
+Liang, and J. Wortman Vaughan, editors, Advances in Neural Information Processing Systems, volume 34, pages
+26548–26560. Curran Associates, Inc., 2021. URL https://proceedings.neurips.cc/paper_files/
+paper/2021/file/df438e5206f31600e6ae4af72f2725f1-Paper.pdf.
+15
+arXiv Template A PREPRINT
+[13] Michael Penwarden, Ameya D. Jagtap, Shandian Zhe, George Em Karniadakis, and Robert M. Kirby. A
+unified scalable framework for causal sweeping strategies for physics-informed neural networks (pinns) and
+their temporal decompositions. Journal of Computational Physics, 493:112464, 2023. ISSN 0021-9991.
+doi:https://doi.org/10.1016/j.jcp.2023.112464. URL https://www.sciencedirect.com/science/article/
+pii/S0021999123005594.
+[14] Maren Philipps, Nina Schmid, and Jan Hasenauer. Universal differential equations for systems biology: Current
+state and open problems. bioRxiv, 2024. doi:10.1101/2024.11.29.626122. URL https://www.biorxiv.org/
+content/early/2024/12/17/2024.11.29.626122.
+[15] Christopher Rackauckas and Qing Nie. Differentialequations.jl–a performant and feature-rich ecosystem for
+solving differential equations in julia. Journal of Open Research Software, 5(1):15, 2017.
+[16] Christopher Rackauckas, Yingbo Ma, Julius Martensen, Collin Warner, Kirill Zubov, Rohit Supekar, Dominic
+Skinner, Ali Ramadhan, and Alan Edelman. Universal differential equations for scientific machine learning, 2021.
+URL https://arxiv.org/abs/2001.04385.
+[17] Maziar Raissi, Paris Perdikaris, and George E. Karniadakis. Physics informed deep learning (part I): data-driven
+solutions of nonlinear partial differential equations. CoRR, abs/1711.10561, 2017. URL http://arxiv.org/
+abs/1711.10561.
+[18] Ali Ramadhan, John Marshall, Andre Souza, Xin Kai Lee, Ulyana Piterbarg, Adeline Hillier, Gregory LeClaire
+Wagner, Christopher Rackauckas, Chris Hill, Jean-Michel Campin, and Raffaele Ferrari. Capturing missing
+physics in climate model parameterizations using neural differential equations, 2023. URL https://arxiv.
+org/abs/2010.12559.
+[19] V. Savcenco, W. Hundsdorfer, and J. Verwer. A multirate time stepping strategy for stiff ordinary differential
+equations. BIT, 47:137–155, 03 2007. doi:10.1007/s10543-006-0095-7.
+[20] Aleksei Sholokhov, Yuying Liu, Hassan Mansour, and Saleh Nabi. Physics-informed neural ode (pinode):
+embedding physics into models using collocation points. Scientific Reports, 13, 06 2023. doi:10.1038/s41598-
+023-36799-6.
+[21] Runze Sun, Hyogu Jeong, Jiachen Zhao, Yixing Gou, Emilie Sauret, Zirui Li, and Yuantong Gu. A physics-
+informed neural network framework for multi-physics coupling microfluidic problems. Computers and Fluids,
+284:106421, 2024. ISSN 0045-7930. doi:https://doi.org/10.1016/j.compfluid.2024.106421. URL https://www.
+sciencedirect.com/science/article/pii/S0045793024002524.
+[22] Sifan Wang, Yujun Teng, and Paris Perdikaris. Understanding and mitigating gradient pathologies in physics-
+informed neural networks, 2020. URL https://arxiv.org/abs/2001.04536.
+[23] Sifan Wang, Xinling Yu, and Paris Perdikaris. When and why pinns fail to train: A neural tan-
+gent kernel perspective. Journal of Computational Physics, 449:110768, 2022. ISSN 0021-9991.
+doi:https://doi.org/10.1016/j.jcp.2021.110768. URL https://www.sciencedirect.com/science/article/
+pii/S002199912100663X.
+16
