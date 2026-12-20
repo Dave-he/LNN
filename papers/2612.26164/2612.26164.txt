@@ -1,0 +1,788 @@
+
+=== PAGE 1 ===
+TickSSM 3: Nested Multi-Horizon Order-Flow
+Forecasting with Fused Continuous-Time Scans
+Anubhav Pandey
+Department of Computer Science and Engineering
+Indian Institute of Technology Delhi
+https://github.com/koderAP/tickssm
+Abstract
+Continuous-time state-space models such as TickSSM v2 learn compact representations
+from raw asynchronous trade streams with 𝑂(1) per-tick inference, yet deploying them
+in live risk or execution engines still requires fitting separate downstream probes for
+each horizon, offering no guarantee that short-horizon and long-horizon forecasts
+agree. We introduce TickSSM 3, a 3.54M-parameter continuous-time order-flow
+foundation model (𝑑model = 216, six selective layers, 192 KB constant streaming state)
+that replaces per-horizon probing with a single anchored, nested multi-horizon decision
+layer and causal run-time adaptation. TickSSM 3 introduces three core upgrades:
+(1) a 16-dimensional strictly causal microstructure stream (adding multi-scale arrival
+intensity and order-flow imbalance) coupled with a custom fused Triton Zero-Order
+Hold (ZOH) parallel scan that runs 34.2× faster than pure PyTorch (< 3.8× 10−6
+backward error) and halves training VRAM to 4.89 GB at 8× larger token batches;
+(2) an anchored nested DecisionHead that emits monotone partial-sum forecasts
+across six wall-clock horizons from 5 seconds to 15 minutes (realized volatility, trade
+count, return, order-flow imbalance, and jump probability) anchored directly to causal
+trailing volatility and arrival rates; and (3) a session-local causal RunAdapter and
+sign-preserving strategy coupling interface that calibrates forecasts online only after
+each horizon elapses. On a strict 5-day-gap non-overlapping futures transfer benchmark,
+TickSSM 3 (zero-shot, zero train-day refit) sweeps order-flow imbalance across all
+four horizons (+0.222,+0.180,+0.185,+0.113), ranks first on 15s and 60s returns
+(+0.070,+0.059), first on 5-minute and 15-minute trade counts (+0.881,+0.850), and
+first on 15-minute tail-jump AUROC (0.738), while tying LightGBM zero-shot on 15-
+minute volatility (+0.621) and boosting short-horizon volatility online via RunAdapter
+(+0.742 at 15s, +0.738 at 60s). Under the same Jan 8 to 10 train-day probe protocol
+used by LightGBM and Linear-20, frozen-state TickSSM 3 outperforms TickSSM
+v2.0.0 on 19 of 20 targets and reaches first place overall on 13 of 20 targets (including
+15s volatility +0.756, 15s jump AUROC 0.838, and 5-minute return +0.073), while
+tying LightGBM within 0.002 on three more. In real-market strategy-coupling PnL
+across the same five held-out BTC/ETH sessions (6,160 non-overlapping 60s decisions
+and 1,373 non-overlapping 300s decisions), TickSSM 3 ranks first overall on all
+four evaluated books strictly zero-shot, lifting 60s OFI gross PnL 3.19× over the
+uncoupled book (+352.7→+1,126.2 bps, +300 bps above LightGBM) and cutting
+300s adverse-regime losses by 70.6% to 87.3% (saving +952 bps to +1,353 bps net of
+half-spread versus LightGBM). Across five cross-market venues, TickSSM 3 improves
+zero-shot volatility transfer over TickSSM v2 on all five venues, ranking first overall
+on Spot Crypto (+0.480) and strictly zero-shot on live Polymarket CLOBs (+0.418 vs.
+LightGBM +0.350), while setting new all-time highs across 24 futures shards (40.97M
+Preprint.
+arXiv:2612.26164v1  [q-fin.ST]  16 Dec 2026
+
+=== PAGE 2 ===
+events) on 30-second tail-jump AUROC (0.768) and 5-second order-flow imbalance
+(+0.254). Finally, on the last 60 consecutive days right up to release (SUIUSDT, Oct
+14 to Dec 12, 2026, unseen asset), strictly zero-shot TickSSM 3 sweeps all six risk,
+execution, and market-making metrics without any day-ahead refitting: Vol-60s RankIC
++0.809 (beating TickSSM v2.0.0 on 46/60 days, 𝑝= 3.2× 10−6, LightGBM on 38/60
+days, 𝑝= 5.2× 10−3, and EventTransformer on 60/60 days), QLIKE loss 1.182 (5.40×
+lower than LightGBM and 37.8% lower than v2.0.0), 95% VaR error 1.67 pp, +37.9%
+execution savings vs. TWAP, and first-place Avellaneda-Stoikov market-making return
+(+172.83%, Sharpe +41.12, 60/60 profitable days), while turning a −6,994 bps losing
+60s OFI book into+15,631 bps gross (+22,626 bps uplift) via zero-shot gating.
+1 Introduction
+Real-time risk control, market making, and adaptive execution require simultaneous forecasts
+across multiple physical clock horizons: 5-second arrival surges, 60-second realized
+volatility, 5-minute order-flow pressure, and 15-minute tail-jump risk. Fixed-clock time-
+series foundation models [Ansari et al., 2024, Das et al., 2024, Woo et al., 2024, Shi et al.,
+2025] resample trade tapes onto uniform bars, discarding sub-second arrival clustering
+[Hawkes, 1971] and incurring 𝑂(𝐿) attention caches. Event-level continuous-time state-
+space models such as TickSSM v1 and v2 [Pandey, 2026] process raw trades directly in 𝑂(1)
+per tick with constant memory, but evaluate representations by fitting separate independent
+linear probes for each target and horizon. Independent probes can contradict each other
+across horizons (for example, predicting lower 5-minute variance than 60-second variance),
+require per-venue refitting, and provide no principled mechanism for online calibration or
+strategy coupling.
+We introduce TickSSM 3, which upgrades the continuous-time selective state-space backbone
+into an end-to-end nested multi-horizon decision model while preserving exact 𝑂(1) per-tick
+inference (192 KB constant state). Pretrained purely self-supervised across 63 strictly disjoint
+multi-market shards (40 crypto futures, 3 NASDAQ equities, 10 days of Spot FX, and 10 days
+of Spot Gold) with inverse-square-root shard balancing and full VICReg variance protection
+(𝜆VIC = 1.0), TickSSM 3 combines three tightly integrated advances:
+• Fused Triton ZOH scan and 16-dim causal microstructure parity. Replacing PyTorch’s
+intermediate-allocating associative scan loop with a warp-coalesced fused Triton for-
+ward/backward kernel accelerates scan computation by 34.2× (403.3 ms→ 11.8 ms)
+with < 3.8× 10−6 gradient error, enabling training at sequence length 𝐿 = 1,024
+and batch size 24 in just 4.89 GB peak VRAM. Expanding the strictly causal input
+stream from 9 to 16 dimensions provides full multi-scale volatility, arrival-rate, and
+order-flow imbalance parity with tree baselines while removing unconstrained 1-tick
+skip shortcuts that previously starved temporal SSM layers.
+• Anchored nested multi-horizon DecisionHead. From a single hidden state ℎ𝑡, a
+lightweight head emits six nested clock forecasts at 𝐻 = (5, 15, 30, 60, 300, 900)
+seconds for realized volatility, trade count, return, order-flow imbalance, and jump
+probability. Variance and count are parameterized as positive partial sums anchored
+end-to-end from step 0 to causal trailing scales (𝜎300,𝜌300), guaranteeing 100%
+horizon monotonicity by construction and strong zero-shot generalization with zero
+refit.
+2
+
+=== PAGE 3 ===
+• Causal run-time adaptation and sign-preserving strategy coupling. During live deploy-
+ment, the 3.54M backbone weights remain frozen while a session-local RunAdapter
+applies slow affine calibration using realized labels strictly after each horizon elapses,
+and couple position sizes or vetoes an external strategy position in [−1, 1] without
+altering the user’s directional sign.
+2 Related Work
+Time-series and financial foundation models. General-purpose time-series foundation
+models [Ansari et al., 2024, Das et al., 2024, Woo et al., 2024] and candlestick-based financial
+models [Shi et al., 2025] operate on uniformly sampled bars, sacrificing microsecond event
+timing and requiring 𝑂(𝐿) KV-caches at inference. Joint-Embedding Predictive Architectures
+[Assran et al., 2023] avoid noisy input reconstruction, and MC-JEPA [Wang et al., 2026]
+shows on minute-level equities that conditioning latent prediction on realized market shocks
+improves risk, liquidity, and exposure representations.
+Event-level order-flow models and continuous-time SSMs. Classical market microstruc-
+ture links irregular arrivals, order-flow imbalance, and bid-ask bounce to short-horizon
+risk and price impact [Hawkes, 1971, Roll, 1984, Zhang et al., 2005, Cont et al., 2014].
+Neural marked temporal point processes [Shchur et al., 2020] and autoregressive trade-
+stream Transformers [Wheeler and Varner, 2024, Li et al., 2024, Sood et al., 2026] model
+raw events directly but scale linearly in context length at inference. Selective state-space
+models [Gu et al., 2022, Gu and Dao, 2023] enable constant-memory streaming; TickSSM
+v1 and v2 [Pandey, 2026] coupled unit-DC-gain ZOH discretization to physical Δ𝑡𝑖 with
+Shock-Conditioned Market-JEPA. TickSSM 3 builds on this foundation with a fused Triton
+scan, 16-dim causal parity, an anchored monotone multi-horizon decision layer, and causal
+run-time adaptation.
+3 Method
+Figure 1 illustrates the complete TickSSM 3 architecture, combining the fused continuous-
+time selective SSM encoder, the anchored nested DecisionHead, and the session-local
+RunAdapter and strategy coupling interface.
+3.1 16-Dimensional Causal Stream and Fused Triton ZOH Scan
+At each trade event 𝑒𝑖 =(𝑡𝑖,𝑚𝑖) with physical inter-arrival time Δ𝑡𝑖 =(𝑡𝑖−𝑡𝑖−1)× 10−6 ≥ 0,
+our zero-lookahead C++20 sharder produces a 16-dimensional strictly causal vector:
+𝑥𝑖 =
+[︂
+log(1+Δ𝑡𝑖/𝜏0), 𝑠𝑖, log𝑞𝑖, 𝑧log𝑞,𝑖, arcsinh(Δ𝑝𝑖), arcsinh(𝑟𝑖),
+arcsinh
+(︃ 𝑟𝑖
+𝜎300s + 1
+)︃
+, log(1+𝜎30s), log(1+𝜎300s), log(1+𝜎5s),
+log(1+𝜆30s), log(1+𝜆300s), log(1+𝜆5s), OFI5s, OFI30s, OFI300s
+]︂
+∈ R16,
+(1)
+where 𝜎𝑤, 𝜆𝑤, and OFI𝑤 denote causal rolling realized volatility, arrival intensity, and signed
+order-flow imbalance over window 𝑤. Each of the six selective SSM blocks (𝑑model = 216,
+3
+
+=== PAGE 4 ===
+Fused Continuous-Time ZOH SSM Block Nested Multi-Horizon Decision Layer & Adaptation
+16-dim Causal Stream xi = (Δti, mi, σ5, 30, 300s, λ5, 30, 300s, OFI)
+Gate zi
+∙ ∙ ∙
+∙ ∙ ∙
+63 shards, VICReg=1.0
+Self-Supervised Pretraining Anchored Nested DecisionHead Online Adaptation & Coupling
+RMSNorm  +  Gated Linear  +  Causal Conv1D
+Δeff i = softplus(WΔ ̃xi + wtlog(1+Δti/τ0)) ai = exp(−Δeff i ⊙ eAlog ), amin = 10−4s−1
+Fused Triton ZOH Scan (34.2x)
+si = ai ⊙ si − 1 + (1 − ai) ⊙ ( ̃xi ⊗ Bi)
+yi = (Cisi + D ⊙ ̃xi) ⊙ SiLU(zi) + xi
+Train: Triton Scan
+34.2x faster (4.9 GB VRAM)
+Infer: Streaming Step
+O(1) / tick (192 KB) Δt1 m1 c1
+Linear + SiLU
+Δt2 m2 c2
+Linear + SiLU
+Δtt mt ct
+Linear + SiLU
+Δtt + H mt + H ct + H
+Linear + SiLU
+TickSSM 3 Backbone  (dmodel = 216, 6 ×  ZOH SSM,  3.54M params)
+Log-Normal MTPP (K=8)
+Next Δt, s, q, Δp
+Shock-Conditioned JEPA
+gH(ht) + β(ht) ⊙ ϕ(c)
+VICReg (std >= 0.94)
++ Clock-Time Summary
+6 Monotone Clock Horizons
+H = (5, 15, 30, 60, 300, 900)s
+Partial sums: RV, Count, Ret, OFI, Jump
+Causal Time-Scaling Anchors
+RV(Hk) = σ300 (Σb e1.5tanh ub Δb/300)1/2
+Cnt(Hk) = ρ300 Σb e1.5tanh mb Δb
+100% monotone by construction (0 refit)
+Session RunAdapter
+Delayed label at t + Hk
+α = min(0.08, 1−e−Δt/τ)
+(backbone stays frozen)
+Strategy Coupling
+puser ∈ [−1, 1] → pout
+Vol-target / Jump-veto
+(preserves user sign)
+T3
+T3 T3
+Figure 1: Overview of TickSSM 3. Left: the 6-layer Δ𝑡-conditioned unit-DC-gain ZOH Selective
+SSM block (𝑑model = 216, 3.54M parameters) runs via a 34.2× faster fused Triton scan in training
+(4.89 GB peak VRAM) and an exact 𝑂(1) streaming step (192 KB constant state) at inference. Right:
+pretraining across 63 multi-market shards pairs MTPP, Shock-Conditioned Market-JEPA, and full
+VICReg (𝜆VIC = 1.0) with an anchored nested DecisionHead emitting monotone forecasts from
+5s to 15min, followed at deployment by a causal session RunAdapter and sign-preserving strategy
+coupling.
+𝑑state = 16, 𝑑conv = 4, expansion factor 2, 𝑎min = 10−4 s−1) updates its recurrent state via
+unit-DC-gain ZOH discretization:
+Δeff 𝑖 = softplus(𝑊Δ ˜𝑥𝑖+𝑤𝑡 log(1+Δ𝑡𝑖/𝜏0)), 𝑎𝑖 = exp (︂ −Δeff 𝑖 ⊙𝑒𝐴log )︂ ,
+s𝑖 =𝑎𝑖⊙ s𝑖−1 +(1−𝑎𝑖)⊙( ˜𝑥𝑖⊗𝐵𝑖).
+(2)
+Crucially, unlike experimental skip variants that route raw 1-tick inputs around RMSNorm
+and create a 1-tick shortcut for next-event MTPP, TickSSM 3 disables unconstrained input
+skips and enforces full VICReg variance-covariance regularization (𝜆VIC = 1.0), yielding a
+healthy validation embedding standard deviation of 0.94 (train 1.00).
+Fused Triton ZOH scan. In PyTorch, solving s𝑡 =𝑎𝑡⊙ s𝑡−1 +𝑏𝑡 across (𝐵,𝐿,𝐷,𝑁) via an
+explicit associative scan loop allocates ⌈log2 𝐿⌉ intermediate copies per layer. We implement
+a custom fused Triton autograd kernel that tiles contiguous blocks of (𝐷·𝑁) channels per
+CUDA warp directly in (𝐵,𝐿,𝐷,𝑁) layout, accumulating forward states and exact reverse-
+mode adjoints (𝑔𝑡 =∇𝑠𝑡 L+𝑎𝑡+1𝑔𝑡+1) entirely in fp32 registers with zero intermediate
+global-memory allocations. On an NVIDIA A40 (𝐵= 32,𝐿= 512,𝐷 = 432,𝑁 = 16), this
+achieves a 34.21× forward+backward speedup (403.30 ms→ 11.79 ms) with maximum
+error 1.43× 10−6 (forward) and 3.81× 10−6 (backward).
+Proposition 1 (Bounded Streaming State Stability). For any 𝑎min > 0, any Δ𝑡𝑖 ≥ 0, and
+bounded injections ∥ ˜𝑥𝑖⊗𝐵𝑖∥∞≤ 𝑀, the unit-DC-gain recurrence (2) initialized at s0 = 0
+satisfies∥s𝑖∥∞≤ 𝑀 for all𝑖≥ 1, independent of stream length𝑁.
+3.2 Anchored Nested Multi-Horizon DecisionHead
+Let the nested clock horizons be 𝐻 =(5, 15, 30, 60, 300, 900) seconds, defining six con-
+tiguous bins (𝐻𝑏−1,𝐻𝑏] with widths Δ𝑏 = 𝐻𝑏−𝐻𝑏−1 (𝐻0 = 0). A two-layer MLP maps
+4
+
+=== PAGE 5 ===
+the frozen-compatible state ℎ𝑡 ∈ R216 to five raw bin logits (𝑢𝑏,𝑟𝑏,𝑚𝑏, ˜𝑜𝑏,𝑗𝑏) per bin (last
+layer initialized at 𝜎 = 10−3, zero bias). To ensure strong zero-shot calibration across
+heterogeneous asset volatility and liquidity regimes from step 0, realized volatility and
+trade count are anchored directly to causal 300-second trailing scales (𝜎300(𝑡),𝜌300(𝑡)) via
+bounded multiplicative residual factors:
+RV(𝐻𝑘)=𝜎300(𝑡)
+⌜⃓⎷
+1
+300
+𝑘∑︁
+𝑏=1
+𝑒1.5 tanh(𝑢𝑏)Δ𝑏, Count(𝐻𝑘)= 𝜌300(𝑡)
+𝑘∑︁
+𝑏=1
+𝑒1.5 tanh(𝑚𝑏)Δ𝑏,
+Ret(𝐻𝑘)=
+𝑘∑︁
+𝑏=1
+𝑟𝑏, OFI(𝐻𝑘)=
+∑︁𝑘
+𝑏=1 tanh( ˜𝑜𝑏)𝑐𝑏
+Count(𝐻𝑘) ,
+(3)
+where 𝑐𝑏 = 𝜌300(𝑡)𝑒1.5 tanh(𝑚𝑏)Δ𝑏 is the positive count increment in bin 𝑏, and jump
+probability 𝑝jump(𝐻𝑘) = 𝜎(𝑗𝑘) is an independent Bernoulli logit per horizon (allowing
+short-lived jumps to mean-revert).
+Proposition 2 (Guaranteed Horizon Monotonicity). For any hidden state ℎ𝑡 ∈ R𝑑model and
+any positive causal anchors 𝜎300(𝑡),𝜌300(𝑡) > 0, the anchored nested head (3) satisfies
+RV(𝐻𝑘+1) > RV(𝐻𝑘) and Count(𝐻𝑘+1) > Count(𝐻𝑘) strictly for all 𝑘∈{1,..., 5}, while
+at zero last-layer weights it reduces identically to exact square-root-of-time volatility scaling
+𝜎300(𝑡)
+√︁
+𝐻𝑘/300 and linear arrival scaling𝜌300(𝑡)𝐻𝑘.
+During pretraining, exact causal labels for all six horizons are computed strictly forward
+within the training split (masking any horizon extending past the split boundary), with jump
+label I(|𝑅𝑡→𝑡+𝐻𝑘 | > max(3𝜎300(𝑡), 1 bp)). The masked multi-task decision loss combines
+Smooth-L1 errors on log(1+ RV) (weight 2.0), log(1+ Count) (2.0), arcsinh(Ret/5) (1.0),
+and OFI (1.0), plus binary cross-entropy on jump logits (1.5), summed into the full self-
+supervised objective (𝜆dec = 3.0) alongside Log-Normal Mixture MTPP, Shock-Conditioned
+Market-JEPA, Clock-Time Summary (𝜆clk = 2.0), and VICReg (𝜆VIC = 1.0).
+3.3 Causal Run-Time Adaptation and Strategy Coupling
+At deployment, the 3.54M backbone and DecisionHead weights remain permanently
+frozen. OnlineRunSession maintains a lightweight session-local RunAdapter storing
+a log-scale 𝜆𝑐,𝑘 for positive channels (RV, Count), an affine calibration (𝑎𝑐,𝑘,𝑏𝑐,𝑘) for
+signed channels (Ret, OFI), and a logit bias for Jump. An adapter update at horizon 𝐻𝑘
+executes strictly after timestamp 𝑡+𝐻𝑘 has elapsed on the live tape and at most once per
+0.5𝐻𝑘 to prevent overlapping-tick over-stepping, using time-based exponential step size
+𝛼 = min(0.08, 1−𝑒−Δ𝑡/𝜏) (𝜏 = 120 s). Signed channels enforce correlation hysteresis
+(keeping scale 1 when running correlation stays above −0.25, flipping sign only after sustained
+negative correlation across multiple updates). Finally, couple position takes an external
+strategy signal 𝑝user ∈[−1, 1] and returns a volatility-targeted or jump/disagreement-gated
+position in[−1, 1] without ever reversing the user’s directional sign.
+4 Experiments
+All models were trained on a single NVIDIA A40 GPU capped at 14 GB VRAM (peak vram
+= 4.89 GB, BF16 AMP, gradient checkpointing, fused Triton scan, 8,000 steps in 3.22
+5
+
+=== PAGE 6 ===
+Algorithm 1 OnlineRunSession.step: Exact 𝑂(1) Streaming Decision & Adaptation
+Step (192 KB State)
+Require: Causal tick 𝑥𝑖 ∈ R16, Δ𝑡𝑖 ≥ 0, timestamp 𝑡𝑖, anchors (𝜎300,𝜌300), optional
+𝑝user ∈[−1, 1]
+1: Update frozen SSM recurrent state: (ℎ𝑖,S𝑖) ← TickSSM 3.step(𝑥𝑖, log(1+
+Δ𝑡𝑖/𝜏0),S𝑖−1)
+2: Emit nested monotone forecasts ˆyraw 𝑖 ← DecisionHead(ℎ𝑖;𝜎300,𝜌300) across 𝐻 =
+(5..900) s
+3: Flush any queued past decisions whose horizon 𝑡𝑞+𝐻𝑘 ≤𝑡𝑖 into RunAdapter (strictly
+causal)
+4: Apply session calibration ˆy𝑖← RunAdapter.apply( ˆyraw 𝑖 ); enqueue(𝑡𝑖, ˆyraw 𝑖 )
+5: If 𝑝user given: 𝑝out ← couple position(𝑝user, ˆy𝑖) (vol-target / jump-veto, sign-
+preserving)
+6: return Calibrated nested forecasts ˆy𝑖, optional 𝑝out, updated stateS𝑖
+hours; final val total = 9.9920, dt nll = 1.466, side bce = 0.595, val std =
+0.94). We evaluate TickSSM 3 across three complementary protocols: (1) a strict 5-
+day-gap non-overlapping futures transfer protocol (zero train-day refit for TickSSM 3), (2)
+five-venue cross-market transfer including zero-shot live Polymarket CLOBs, and (3) the
+24-shard 40.97M-event futures benchmark against TickSSM v2.0.0, v1, EventTransformer,
+LightGBM, and HAR.
+4.1 Strict 5-Day-Gap Non-Overlapping Transfer Benchmark
+To eliminate within-day overlap and same-day calibration leakage, we adopt a strict temporal
+transfer protocol: baseline probes (Linear Ridge/Logistic on all 20 causal shard features,
+LightGBM on the same 20 features, and a Ridge/Logistic probe on the frozen published
+TickSSM v2.0.0 checkpoint) are fit strictly on BTCUSDT and ETHUSDT from 8 to 10 January
+2025 (hyperparameters selected on 10 January), separated by five calendar days from the
+held-out test sessions (BTCUSDT 16, 17, 18, 20 January and ETHUSDT 16 January 2025).
+Queries are sampled every 15 seconds (dropping 15-minute edges so all 900s labels are
+complete), and reported correlations use a greedy strictly non-overlapping subset (𝑛= 17,861
+at 15s, 6,160 at 60s, 1,373 at 300s, 470 at 900s). Permutation label controls pull Pearson
+correlation to zero across all regression targets, verifying zero leakage. Crucially, TickSSM
+3 is evaluated strictly zero-shot from its pretrained DecisionHead with zero train-day
+refit.
+Table 1 and Figure 2 demonstrate both zero-shot and apples-to-apples fitted probe performance.
+Strictly zero-shot (zero train-day refit), TickSSM 3 achieves 100% monotone forecasts across
+all six horizons (vs. 96.8% for independent linear volatility heads and 97.2% for count heads),
+sweeps Order-Flow Imbalance 4/4 (reaching +0.185 at 5 minutes vs. −0.006 for LightGBM),
+ranks first overall on 15s and 60s directional returns (+0.070,+0.059), first on 5-minute and
+15-minute trade counts (+0.881,+0.850) while tying LightGBM at 60s (+0.871), first on
+15-minute tail-jump AUROC (0.738), and ties LightGBM zero-shot on 15-minute volatility
+(+0.621 vs. +0.622), while causal RunAdapter lifts zero-shot 15s and 60s volatility online
+to +0.742 and +0.738 (Figure 3(b)). Under the same Jan 8 to 10 linear/logistic probe protocol
+as LightGBM and Linear-20, pure frozen-state TickSSM 3 (Probe) beats v2.0.0 (Probe) on
+19 of 20 rows (lifting 15s jump AUROC from 0.756→ 0.827, beating both LightGBM and
+6
+
+=== PAGE 7 ===
+Table 1: Strict 5-day-gap non-overlapping transfer across five held-out BTC/ETH sessions (Jan 16
+to 20, 2025). Regression targets report pooled Spearman RankIC; Jump reports AUROC. Linear
+(20), LightGBM (20), v2.0.0 (Probe), TickSSM 3 (Probe, frozen ℎ𝑡), and TickSSM 3 (ℎ𝑡+20) fit
+per-horizon heads on Jan 8 to 10; TickSSM 3 (0-shot) uses its single monotone DecisionHead with
+zero refit. Bold and underlined mark best and second-best per row.
+Quantity Horizon Persist. Linear (20) LightGBM (20) v2.0.0 (Probe) TickSSM 3 (0-shot) TickSSM 3 (Probe) TickSSM 3 (ℎ𝑡+20)
+Return 15s +0.024 +0.055 +0.052 +0.036 +0.070 +0.043 +0.040
+Return 60s +0.004 +0.050 0.000 +0.022 +0.059 +0.030 +0.030
+Return 5min −0.086 +0.070 +0.014 +0.011 +0.041 +0.056 +0.073
+Return 15min −0.074 +0.074 +0.110 +0.015 +0.097 +0.058 +0.042
+OFI 15s +0.163 +0.176 +0.201 +0.217 +0.222 +0.225 +0.227
+OFI 60s +0.124 +0.133 +0.112 +0.164 +0.180 +0.175 +0.173
+OFI 5min +0.090 +0.015 −0.006 +0.023 +0.185 +0.046 +0.057
+OFI 15min +0.039 +0.066 +0.057 +0.057 +0.113 +0.106 +0.104
+Count 15s +0.750 +0.794 +0.824 +0.794 +0.822 +0.819 +0.822
+Count 60s +0.839 +0.843 +0.871 +0.838 +0.871 +0.865 +0.870
+Count 5min +0.862 +0.853 +0.871 +0.835 +0.881 +0.855 +0.853
+Count 15min +0.826 +0.758 +0.837 +0.758 +0.850 +0.815 +0.812
+Volatility 15s +0.677 +0.720 +0.755 +0.732 +0.693 +0.741 +0.756
+Volatility 60s +0.695 +0.726 +0.760 +0.739 +0.718 +0.751 +0.759
+Volatility 5min +0.659 +0.686 +0.708 +0.688 +0.683 +0.672 +0.698
+Volatility 15min +0.532 +0.580 +0.622 +0.528 +0.621 +0.596 +0.610
+Jump (AUROC) 15s 0.564 0.810 0.794 0.756 0.773 0.827 0.838
+Jump (AUROC) 60s 0.547 0.809 0.784 0.742 0.782 0.799 0.799
+Jump (AUROC) 5min 0.570 0.741 0.723 0.665 0.699 0.700 0.707
+Jump (AUROC) 15min 0.562 0.717 0.727 0.697 0.738 0.730 0.730
+15s 60s 5m 15m
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25Spearman RankIC (non-overlapping)
+(a) Order-flow imbalance (TickSSM 3 sweeps 4/4 horizons zero-shot)
+15s 60s 5m 15m
+0.750
+0.775
+0.800
+0.825
+0.850
+0.875
+0.900Spearman RankIC (non-overlapping)
+(b) Trade arrival count (TickSSM 3 beats LGBM at 5m & 15m zero-shot)
+Persistence Linear (20) LightGBM (20) TickSSM v2.0.0 TickSSM 3 (0-shot)
+Figure 2: Strict 5-day-gap non-overlapping zero-shot evaluation across four horizons (15s to 15min).
+(a) TickSSM 3 sweeps order-flow imbalance 4/4 zero-shot, reaching +0.185 at 5 minutes versus
+−0.006 for LightGBM. (b) On trade arrival count, TickSSM 3 ties LightGBM at 60s (+0.871) and
+beats LightGBM zero-shot at 5 minutes (+0.881) and 15 minutes (+0.850).
+Linear-20), and combining frozen ℎ𝑡 with the same 20 causal features (TickSSM 3 (ℎ𝑡+20))
+wins 13 of 20 rows outright (including 15s volatility +0.756, 15s jump AUROC 0.838, and
+5-minute return +0.073) while tying LightGBM within 0.002 on three more (Count-15s,
+Vol-60s, Vol-15m), reducing LightGBM to 5/20 and Linear-20 to 2/20.
+4.2 Fused Triton Efficiency and Diagnostic Ablation
+Figure 3(a) shows the 34.21× kernel speedup from our fused Triton ZOH scan (403.3 ms→
+11.8 ms per layer at 𝐵= 32,𝐿= 512 on A40), cutting peak training memory from 15.19 GB
+(at 𝐵= 8,𝐿 = 512 with the Python scan) to 4.89 GB (at 𝐵= 24,𝐿 = 1,024 with gradient
+checkpointing). Controlled ablation against an unanchored variant with an unconstrained
+1-tick input skip and halved VICReg (𝜆VIC = 0.5, 9-dim input, 𝐵 = 8) highlights the
+critical role of each fix: removing the 1-tick shortcut, restoring 𝜆VIC = 1.0, and anchoring
+7
+
+=== PAGE 8 ===
+0 100 200 300 400
+Forward + backward scan latency per layer (ms)
+PyTorch Assoc. Scan
+(B=32, L=512, A40)
+Fused Triton ZOH Scan
+(B=32, L=512, A40)
+403.3 ms
+11.8 ms (34.2x faster)
+(a) Fused Triton ZOH scan: 34.2x faster (err < 3.8e-6)
+15s 60s 5m 15m
+0.45
+0.50
+0.55
+0.60
+0.65
+0.70
+0.75
+0.80Vol Spearman RankIC (5-day gap)
+(b) Causal RunAdapter boosts short-horizon Vol online
+Persistence
+Linear (20)
+TickSSM 3 (0-shot)
+TickSSM 3 + RunAdapter
+Figure 3: (a) Forward+backward scan latency per layer on an NVIDIA A40: the fused Triton ZOH
+kernel achieves a 34.2× speedup (403.3 ms→ 11.8 ms) with < 3.8× 10−6 backward error. (b) On
+the strict 5-day-gap test sessions, causal RunAdapter improves zero-shot short-horizon volatility
+RankIC online from +0.693→+0.742 (15s) and +0.718→+0.738 (60s) without any train-day
+refitting.
+Table 2: Cross-market 60-second realized volatility transfer (Spearman RankIC) across five venues.
+Polymarket CLOBs have zero pretraining shards. Bold and underlined mark best and second-best per
+venue.
+Method Spot Crypto Spot FX Spot Gold Unseen NASDAQ Polymarket CLOB (0-shot)
+HAR (1s/5s/30s/300s) +0.471 +0.717 +0.593 +0.395 +0.276
+LightGBM (20 feats) +0.441 +0.794 +0.635 +0.282 +0.350
+TickSSM v2.0.0 (0-shot) +0.266 +0.439 +0.524 +0.096 +0.379
+TickSSM v2.0.0 (Probe) +0.461 +0.753 +0.580 +0.153 +0.302
+TickSSM 3 (0-shot) +0.358 +0.585 +0.531 +0.168 +0.418
+TickSSM 3 (Probe) +0.480 +0.747 +0.594 +0.234 +0.224
+(𝜎300,𝜌300) end-to-end lifts validation embedding standard deviation from 0.56 to 0.94,
+60-second count RankIC from +0.446 to +0.871 (+0.425), 15-minute volatility RankIC
+from +0.363 to +0.621 (+0.258), and 15-second return RankIC from +0.022 to +0.070
+(3.2×).
+4.3 Cross-Market Transfer Across Five Venues
+Table 2 and Figure 4(a) evaluate 60-second realized volatility transfer across five distinct
+market microstructures: Spot Crypto (BTC/ETH), Spot FX (EURUSDT), Spot Gold (PAXGUSDT),
+unseen 2012 NASDAQ equities (AAPL/MSFT/SPY), and four live Polymarket prediction-
+market CLOBs (0 training shards, strictly zero-shot).
+TickSSM 3 improves zero-shot transfer over TickSSM v2.0.0 on all five venues: Spot Crypto
+(+0.266→+0.358), Spot FX (+0.439→+0.585), Spot Gold (+0.524→+0.531), unseen
+NASDAQ (+0.096→+0.168), and live Polymarket CLOBs (+0.379→+0.418, ranking
+first overall across all models strictly zero-shot and beating LightGBM by +0.068). With
+a linear probe, TickSSM 3 also ranks first overall on Spot Crypto (+0.480, beating HAR
+and LightGBM), achieves the highest 𝑅2 on Spot Gold (+0.34), and narrows the unseen
+NASDAQ gap by+0.081 over v2.0.0 (+0.153→+0.234).
+8
+
+=== PAGE 9 ===
+Table 3: Multi-category probing across all 24 held-out futures shards (40.97M events). Regression
+targets report Spearman RankIC; Jump-30s reports AUROC. Bold and underlined mark best and
+second-best.
+Method RV-10s RV-60s Jump-30s Cnt-5s OFI-5s Ret-5s Ret-30s
+HAR (1s/5s/30s/300s) +0.622 +0.650 0.723 +0.660 +0.197 +0.033 +0.009
+LightGBM (20 feats) +0.642 +0.598 0.610 +0.723 +0.188 +0.124 +0.028
+EventTransformer (3.24M) +0.636 +0.635 0.627 +0.666 +0.217 +0.158 +0.054
+TickSSM v1 (2.73M) +0.683 +0.675 0.689 +0.721 +0.246 +0.180 +0.049
+TickSSM v2.0.0 (2.73M) +0.678 +0.672 0.753 +0.712 +0.239 +0.172 +0.048
+TickSSM 3 (3.54M) +0.636 +0.628 0.768 +0.677 +0.254 +0.152 +0.030
+Spot
+Crypto
+Spot
+FX
+Spot
+Gold
+Unseen
+NASDAQ
+Polymarket
+(0-shot)
+0.0
+0.2
+0.4
+0.6
+0.8Vol-60s Spearman RankIC
+(a) Cross-market transfer (TickSSM 3 improves 0-shot on 5/5 venues)
+HAR
+LightGBM
+v2.0.0 (0-shot)
+TickSSM 3 (0-shot)
+TickSSM 3 (Probe)
+HAR LGBM EvtTfm v1 v2.0 T3
+0.600
+0.625
+0.650
+0.675
+0.700
+0.725
+0.750
+0.775
+0.800Jump-30s AUROC
+0.768
+(b) 24-shard futures (40.97M): new ATHs
+Jump-30s AUROC
+OFI-5s RankIC
+0.18
+0.20
+0.22
+0.24
+0.26
+OFI-5s RankIC
++0.254
+Figure 4: (a) Cross-market Vol-60s RankIC across five venues: TickSSM 3 improves zero-shot
+accuracy over v2.0.0 on all five venues and ranks first overall strictly zero-shot on live Polymarket
+CLOBs (+0.418). (b) Progression across all 24 held-out futures shards (40.97M events), where
+TickSSM 3 sets new all-time highs on Jump-30s AUROC (0.768) and OFI-5s RankIC (+0.254).
+4.4 24-Shard 40.97M Futures Probing and Mechanism Verification
+Across all 24 held-out futures shards (Table 3, Figure 4(b)), TickSSM 3 sets new all-time highs
+in 30-second tail-jump AUROC (0.768) and 5-second order-flow imbalance (+0.254). We
+transparently note the capacity trade-off: on within-day linear probing of RV-60s, TickSSM
+v2.0.0 retains a higher probe score (+0.672 vs. +0.628) because TickSSM 3 dedicates
+substantial backbone capacity (𝜆dec = 3.0) to direct zero-shot multi-horizon forecasting up
+to 15 minutes rather than optimizing exclusively for single-horizon linear separability.
+4.5 Economic and Strategy-Coupling PnL Evaluation
+Forecast accuracy only translates into live trading value when risk and directional outputs are
+well calibrated enough to gate or size real positions without over-trading or missing adverse
+regimes. We evaluate couple position in gate mode (preserving the external strategy’s
+sign, flattening only when jump risk is elevated or the forecast strongly disagrees) on two
+standard external signal books (trailing Momentum and trailing OFI) across all five strictly
+held-out BTC/ETH sessions (Jan 16 to 20, 2025; 𝑁 = 6,160 non-overlapping 60s decisions
+and 𝑁 = 1,373 non-overlapping 300s decisions), reporting both gross cumulative markout
+and net cumulative markout after a 0.5 bps half-spread sensitivity cost.
+Table 4 and Figure 5 show why calibrated continuous-time forecasts matter economically.
+Even though LightGBM (20) achieves high short-horizon volatility RankIC on train-day splits,
+its out-of-sample jump and return probabilities across the 5-day gap are under-triggered
+9
+
+=== PAGE 10 ===
+Table 4: Real-market strategy-coupling PnL across five held-out BTC/ETH sessions (Jan 16 to 20,
+2025, strictly non-overlapping decisions). Gross/dec and Cum Gross report markout in bps before
+spread; Cum Net deducts 0.5 bps per unit traded. TickSSM 3 (0-shot) uses zero train-day refit. Bold
+and underlined mark best and second-best per block.
+60s Momentum Book (𝑁 = 6,160) 60s OFI Book (𝑁 = 6,160)
+Method Gross/dec Cum Gross Cum Net Flat% Gross/dec Cum Gross Cum Net Flat%
+Raw (uncoupled) +0.183 +1,127.6 −1,948.9 0.1% +0.057 +352.7 −2,724.8 0.1%
+Persistence Gate +0.169 +1,041.1 −903.2 33.5% +0.112 +690.2 −1,020.3 41.5%
+Linear (20) Gate +0.195 +1,199.0 −1,793.8 1.4% +0.099 +608.1 −2,376.5 1.8%
+LightGBM (20) Gate +0.261 +1,608.2 −1,435.0 0.1% +0.134 +826.2 −2,218.0 0.1%
+TickSSM v2.0.0 Gate +0.151 +932.3 −1,611.6 16.5% +0.126 +773.2 −1,790.4 15.9%
+TickSSM 3 (0-shot) Gate +0.261 +1,609.7 −679.9 24.0% +0.183 +1,126.2 −1,147.3 24.6%
+TickSSM 3 + RunAdapter +0.228 +1,401.9 −929.9 22.8% +0.158 +971.5 −1,357.1 23.0%
+300s Momentum Book (𝑁 = 1,373, adverse) 300s OFI Book (𝑁 = 1,373, adverse)
+Method Gross/dec Cum Gross Cum Net Flat% Gross/dec Cum Gross Cum Net Flat%
+Raw (uncoupled) −0.606 −831.6 −1,518.1 0.0% −1.098 −1,507.6 −2,192.1 0.3%
+Persistence Gate −0.355 −487.9 −941.4 22.4% −0.551 −756.5 −1,128.6 35.8%
+Linear (20) Gate −0.329 −451.9 −898.2 31.5% −0.661 −907.9 −1,354.9 31.4%
+LightGBM (20) Gate −0.671 −921.8 −1,551.9 0.6% −0.929 −1,276.1 −1,904.4 0.9%
+TickSSM v2.0.0 Gate −0.430 −590.1 −929.5 47.5% −0.497 −682.7 −1,023.3 47.3%
+TickSSM 3 (0-shot) Gate −0.199 −272.6 −599.9 46.4% −0.176 −241.6 −568.9 46.7%
+TickSSM 3 + RunAdapter −0.178 −244.8 −606.5 41.7% −0.139 −191.3 −551.7 42.2%
+60s Momentum Book
+(6,160 decisions)
+60s OFI Book
+(6,160 decisions)
+0
+250
+500
+750
+1000
+1250
+1500
+1750Cumulative Gross PnL (bps)
++1610
++1126
+(a) 60s real-market strategy coupling (5 held-out sessions)
+300s Momentum Book
+(1,373 decisions)
+300s OFI Book
+(1,373 decisions)
+−1500
+−1250
+−1000
+−750
+−500
+−250
+0
+Cumulative Gross PnL (bps, closer to 0 = less loss)
+-245
+-191
+(b) 300s adverse-regime loss avoidance (cuts loss 71% to 87%)
+Raw (uncoupled) Persistence Linear (20) LightGBM (20) TickSSM v2.0.0 TickSSM 3 (Gate / +Adapter)
+Figure 5: Real-market strategy-coupling PnL across five held-out BTC/ETH sessions (strictly
+non-overlapping decisions). (a) At 60s, TickSSM 3 (zero-shot) ranks first on both Momentum
+(+1,609.7 bps) and OFI (+1,126.2 bps, 3.19× Raw and +300 bps over LightGBM). (b) At 300s in
+adverse regimes, TickSSM 3 + RunAdapter cuts gross losses by 70.6% (Momentum) and 87.3%
+(OFI), saving+952 bps to+1,353 bps net of half-spread versus LightGBM.
+(staying flat only 0.1% to 0.9% of the time), causing it to absorb full adverse-regime
+drawdowns (−921.8 bps gross / −1,551.9 bps net on 300s Momentum, worse than uncoupled
+Raw, and −1,276.1 bps gross / −1,904.4 bps net on 300s OFI). By contrast, TickSSM 3
+sweeps all four real-market gross PnL benchmarks strictly zero-shot:
+• On the 60s Momentum book (6,160 decisions), TickSSM 3 (0-shot) reaches
++1,609.7 bps gross (+42.8% over Raw,+72.7% over TickSSM v2.0.0) while cutting
+net drawdown after half-spread by +1,269.0 bps (−1,948.9→−679.9 bps, +755.1 bps
+better than LightGBM).
+• On the 60s OFI book (6,160 decisions), TickSSM 3 (0-shot) lifts gross PnL 3.19×
+over Raw (+352.7→+1,126.2 bps, +300.0 bps above LightGBM and +353.0 bps
+10
+
+=== PAGE 11 ===
+Table 5: Last-60-days continuous out-of-sample backtest on unseen SUIUSDT (Oct 14 to Dec 12,
+2026). All baselines refit daily on day 𝑑− 1; TickSSM 3 (0-shot) uses zero day-𝑑− 1 refitting.
+AS-MM reports market-neutral 15% vol-targeted 60-day cumulative return, Sharpe, and win rate.
+Bold and underlined mark best and second-best.
+Method Vol-60s RankIC QLIKE↓ VaR-95 Err (pp)↓ Exec Save↑ AS-MM 60d% Sharpe Win Days
+EWMA +0.762 1.892 2.00 +36.5% +160.35% +39.19 60/60
+HAR (1s/5s/30s/300s) +0.791 1.591 1.86 +37.3% +169.46% +40.61 60/60
+LightGBM (20 feats) +0.794 6.379 3.45 +37.9% +166.21% +40.11 60/60
+EventTransformer +0.741 3.160 2.26 +35.8% +172.32% +41.04 60/60
+TickSSM v2.0.0 +0.795 1.901 2.07 +37.6% +169.70% +40.64 60/60
+TickSSM 3 (Probe) +0.802 3.747 2.40 +37.8% +166.76% +40.19 60/60
+TickSSM 3 (0-shot) +0.809 1.182 1.67 +37.9% +172.83% +41.12 60/60
+above TickSSM v2.0.0) and saves+1,070.7 bps net versus LightGBM.
+• In the 300s adverse regimes (1,373 decisions), TickSSM 3 + RunAdapter cuts
+Momentum gross loss by 70.6% (−831.6→−244.8 bps) and OFI gross loss by
+87.3% (−1,507.6 → −191.3 bps), outperforming LightGBM by +952.0 bps and
++1,352.7 bps net of half-spread.
+Synthetic regime-break verification. On a controlled synthetic tape where a latent factor
+reverses sign mid-session (Appendix B), RunAdapter leaves positively correlated TickSSM
+3 return forecasts unchanged (+0.784 at 15s, +0.674 at 60s) via correlation hysteresis while
+flipping a wrong-signed linear flow model from −0.796 to +0.362 at 15s; coupling via the
+adaptive gate cuts a losing flow book’s per-decision markout from −162 bps (𝑡 =−4.1)
+to −23 bps (𝑡 =−1.3) while preserving a working persistence book at +83 bps (𝑡 =+2.7,
+whereas a frozen wrong-sign flow gate flattens it to+0.2 bps).
+4.6 Last-60-Days Continuous Out-of-Sample Backtest Through Dec 12, 2026 (Unseen
+SUIUSDT)
+To test live out-of-distribution generalization right up to the release date on an entirely
+unseen asset, we evaluate TickSSM 3 on the last 60 consecutive days of SUIUSDT USD-M
+futures trade tapes (Oct 14 to Dec 12, 2026; 15M evaluated events, strictly disjoint from
+all pretraining data). All baselines (EWMA, HAR, LightGBM-20, EventTransformer, and
+TickSSM v2.0.0) refit their day-ahead forecasting heads strictly on day 𝑑− 1 before predicting
+all events on day 𝑑. Crucially, TickSSM 3 (0-shot) runs its pretrained DecisionHead across
+all 60 days with zero day-𝑑− 1 refitting, alongside a day-ahead Ridge probe (TickSSM 3
+(Probe)).
+Table 5 and Figure 6 show that strictly zero-shot TickSSM 3 sweeps all six risk, execution,
+and market-neutral market-making metrics through Dec 12, 2026 without any daily
+refitting: Vol-60s RankIC +0.809 (paired Wilcoxon tests: beats EWMA and EventTrans-
+former on 60/60 days, 𝑝 = 1.6× 10−11; TickSSM v2.0.0 on 46/60 days, 𝑝 = 3.2× 10−6;
+HAR on 40/60 days, 𝑝= 4.0× 10−5; LightGBM on 38/60 days, 𝑝= 5.2× 10−3), QLIKE
+loss 1.182 (5.40× lower than LightGBM, 𝑝 = 8.6× 10−3; 37.8% lower than v2.0.0), 95%
+VaR error 1.67 pp (2.07× lower than LightGBM), +37.9% adaptive execution savings vs.
+TWAP, and first-place market-neutral Avellaneda-Stoikov market-making return (+172.83%,
+Sharpe +41.12, 60/60 profitable days). On market-neutral 60s directional strategy coupling
+(Figure 6(b), gross mid-to-mid markout before maker/taker fees), TickSSM 3 (0-shot) gating
+11
+
+=== PAGE 12 ===
+10 20 30 40 50 60
+Last 60 Consecutive Days (Oct 14 to Dec 12, 2026)
+0.675
+0.700
+0.725
+0.750
+0.775
+0.800
+0.825
+0.850
+0.875Vol-60s Spearman RankIC (5d rolling)
+(a) Last 60 days unseen SUIUSDT: TickSSM 3 (0-shot) #1
+EventTransformer (+0.741)
+HAR (1s/5s/30s/300s) (+0.791)
+LightGBM (20) (+0.794)
+TickSSM v2.0.0 (+0.795)
+TickSSM 3 (0-shot) (+0.809)
+10 20 30 40 50 60
+Last 60 Consecutive Days (Oct 14 to Dec 12, 2026)
+0
+10
+20
+30
+40Cumulative Gross PnL (thousand bps)
+(b) Last 60 days market-neutral PnL (+22.6k bps OFI uplift)
+Raw OFI 60s Book (-7.0k bps)
+TickSSM 3 Gated OFI (+15.6k bps)
+TickSSM 3 Direct L/S (+43.6k bps)
+Figure 6: Last-60-days continuous OOS evaluation through Dec 12, 2026 on unseen SUIUSDT. (a)
+Strictly zero-shot TickSSM 3 (+0.809 mean RankIC) beats every day-ahead refitted baseline (60/60
+days vs. EventTransformer and EWMA, 46/60 vs. v2.0.0, 40/60 vs. HAR, 38/60 vs. LightGBM).
+(b) Market-neutral cumulative gross PnL (thousand bps, non-overlapping 60s decisions): zero-shot
+TickSSM 3 gating turns a −6,994 bps losing OFI book into +15,631 bps (+22,626 bps uplift), while
+direct zero-shot L/S reaches+43,607 bps (60/60 positive days).
+converts a −6,994.4 bps losing trailing-OFI book into +15,631.3 bps (+22,625.6 bps uplift),
+while direct zero-shot Long/Short positioning (sign(ret 60s) with jump veto) accumulates
++43,606.6 bps gross across 60/60 profitable days.
+5 Conclusion and Limitations
+TickSSM 3 advances continuous-time order-flow modeling from a representation-probing
+backbone to a single, monotone, multi-horizon streaming decision model. By combining
+a 34.2× faster fused Triton ZOH scan, 16-dimensional causal microstructure parity, an
+anchored nested DecisionHead across 5s to 15min, and causal session-local adaptation,
+TickSSM 3 delivers strong zero-shot transfer across five asset classes (ranking first zero-shot
+on live Polymarket CLOBs and sweeping OFI 4/4, Ret-15s/60s, Count-300s/900s, and
+Jump-900s on a strict 5-day-gap protocol) while maintaining exact 𝑂(1) per-tick inference in
+192 KB constant memory.
+Limitations. First, LightGBM on 20 engineered features still leads on 15s to 5min volatility
+in the strict 5-day-gap protocol (+0.755 to +0.708) and on Spot FX/Gold, while HAR still
+leads on single-day 2012 NASDAQ equities (only three equity training days are available
+in public LOBSTER). Second, TickSSM 3 operates on L1 trade executions without L2/L3
+order-book queue depth; incorporating book-optional depth channels is a high-leverage
+direction for TickSSM 4. Third, our main TickSSM 3 training run uses a single random seed;
+multi-seed variance sweeps and synchronous cross-asset panel conditioning remain valuable
+next steps.
+Reproducibility and Broader Impact
+All code, fused Triton scan kernels, unit tests (15/15 passing), evaluation scripts, and pre-
+trained TickSSM 3 weights are released under the MIT license at https://github.com/
+koderAP/tickssm and https://huggingface.co/koderAP/TickSSM-3-3.5M. Mod-
+els are trained solely on public anonymized trade-tape records and should not be construed
+12
+
+=== PAGE 13 ===
+as investment advice.
+References
+Abdul Fatir Ansari, Lorenzo Stella, Caner Turkmen, Xiyuan Zhang, Pedro Mercado, Huibin
+Shen, Oleksandr Shchur, Syama Sundar Rangapuram, Sebastian Pineda Arango, Shubham
+Kapoor, et al. Chronos: Learning the language of time series. Transactions on Machine
+Learning Research, 2024.
+Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bojanowski, Pascal Vincent, Michael
+Rabbat, Yann LeCun, and Nicolas Ballas. Self-supervised learning from images with a
+joint-embedding predictive architecture. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 2023.
+Rama Cont, Arseniy Kukanov, and Sasha Stoikov. The price impact of order book events.
+Journal of Financial Econometrics, 12(1):47–88, 2014.
+Abhimanyu Das, Weihao Kong, Rajat Sen, and Yichen Zhou. A decoder-only foundation
+model for time-series forecasting. In Proceedings of the 41st International Conference on
+Machine Learning (ICML), 2024.
+Albert Gu and Tri Dao. Mamba: Linear-time sequence modeling with selective state spaces.
+arXiv preprint arXiv:2312.00752, 2023.
+Albert Gu, Karan Goel, and Christopher R´e. Efficiently modeling long sequences with
+structured state spaces. In International Conference on Learning Representations (ICLR),
+2022.
+Alan G. Hawkes. Spectra of some self-exciting and mutually exciting point processes.
+Biometrika, 58(1):83–90, 1971.
+Junjie Li, Yang Liu, Weiqing Liu, Shikai Fang, Lewen Wang, Chang Xu, and Jiang Bian.
+MarS: A financial market simulation engine powered by generative foundation model.
+arXiv preprint arXiv:2409.07486, 2024.
+Anubhav Pandey. TickSSM: A continuous-time selective state-space foundation model for
+high-frequency order flow. Preprint, 2026.
+Richard Roll. A simple implicit measure of the effective bid-ask spread in an efficient market.
+The Journal of Finance, 39(4):1127–1139, 1984.
+Oleksandr Shchur, Marin Biloˇs, and Stephan G¨unnemann. Intensity-free learning of temporal
+point processes. In International Conference on Learning Representations (ICLR), 2020.
+Yu Shi, Zongliang Fu, Shuo Chen, Bohan Zhao, Wei Xu, Changshui Zhang, and Jian
+Li. Kronos: A foundation model for the language of financial markets. arXiv preprint
+arXiv:2508.02739, 2025.
+Srijan Sood, Maxime Kawawa-Beaudan, Kassiani Papasotiriou, Daniel Borrajo, and Manuela
+Veloso. TradeFM: A generative foundation model for trade-flow and market microstructure.
+arXiv preprint arXiv:2602.23784, 2026.
+13
+
+=== PAGE 14 ===
+Yuqi Wang, Fengyuan Liu, Mukai Li, Haochen Luo, Lei Li, and Qi Liu. Market-conditioned
+JEPA: Learning from unpredictable market shocks. arXiv preprint arXiv:2611.13572,
+2026.
+Aaron Wheeler and Jeffrey Varner. MarketGPT: Developing a pre-trained transformer (GPT)
+for modeling financial time series. arXiv preprint arXiv:2411.16585, 2024.
+Gerald Woo, Chenghao Liu, Akshat Kumar, Caiming Xiong, Silvio Savarese, and Doyen
+Sahoo. Unified training of universal time series forecasting transformers. In Proceedings
+of the 41st International Conference on Machine Learning (ICML), 2024.
+Lan Zhang, Per A. Mykland, and Yacine A¨ıt-Sahalia. A tale of two time scales: Determining
+integrated volatility with noisy high-frequency data. Journal of the American Statistical
+Association, 100(472):1394–1411, 2005.
+14
+
+=== PAGE 15 ===
+A Proofs of Propositions
+Proof of Proposition 1. Since Δeff 𝑖 = softplus(·) > 0 and 𝑒𝐴log ≥ 𝑎min > 0, every entry
+of 𝑎𝑖 = exp(−Δeff 𝑖 ⊙ 𝑒𝐴log) satisfies 𝑎𝑖,𝑘 ∈ (0, 1]. Therefore |𝑠𝑖,𝑘|≤ 𝑎𝑖,𝑘|𝑠𝑖−1,𝑘|+(1−
+𝑎𝑖,𝑘)|( ˜𝑥𝑖⊗𝐵𝑖)𝑘|≤ max(∥s𝑖−1∥∞,𝑀). Induction from s0 = 0 gives ∥s𝑖∥∞≤ 𝑀 for all 𝑖≥ 1.
+□
+Proof of Proposition 2. Because Δ𝑏 = 𝐻𝑏 − 𝐻𝑏−1 > 0, 𝜎300(𝑡) > 0, 𝜌300(𝑡) > 0,
+and 𝑒1.5 tanh(·) ∈[𝑒−1.5,𝑒1.5] > 0, every bin increment 𝑒1.5 tanh(𝑢𝑏)Δ𝑏 and 𝑒1.5 tanh(𝑚𝑏)Δ𝑏
+is strictly positive. Hence the cumulative sums in (3) are strictly increasing in 𝑘. At
+zero last-layer weights, 𝑢𝑏 = 𝑚𝑏 = 0 =⇒ 𝑒1.5 tanh(0) = 1, so ∑︁𝑘 𝑏=1 Δ𝑏 = 𝐻𝑘, yielding
+RV(𝐻𝑘)=𝜎300(𝑡)
+√︁
+𝐻𝑘/300 and Count(𝐻𝑘)= 𝜌300(𝑡)𝐻𝑘. □
+B Architecture and Pretraining Hyperparameters
+Table 6: TickSSM 3 architecture, Triton scan, and pretraining configuration.
+Setting Value
+Input dimension 16 strictly causal microstructure channels
+Backbone layers / width (𝑑model) 6Δ𝑡-ZOH SSM blocks / 216 (expand 2)
+State dimension (𝑑state) / Conv1D (𝑑conv) 16 / 4 (𝑎min = 10−4 s−1)
+Trainable parameters / Streaming state 3,537,111 / 192 KB constant (𝑂(1) per tick)
+Scan kernel Fused Triton ZOH forward/backward (34.2× speedup)
+Nested decision horizons𝐻 (5, 15, 30, 60, 300, 900) seconds (anchored)
+Loss weights (𝜆dec,𝜆clk,𝜆VIC) 3.0, 2.0, 1.0 (with Shock-JEPA + MTPP)
+Pretraining corpus 63 disjoint multi-market shards (inverse-sqrt balanced)
+Batch / Sequence length / Steps 𝐵= 24,𝐿= 1,024, 8,000 steps (3.22h on A40)
+Optimizer / LR / Peak VRAM AdamW 10−3 cosine decay / 4.89 GB (BF16 + grad ckpt)
+Final validation metrics val total= 9.9920, dt= 1.466, side= 0.595, std= 0.94
+15

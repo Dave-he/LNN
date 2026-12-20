@@ -1,0 +1,1843 @@
+
+=== PAGE 1 ===
+Nested Learning as a Clocked Neural ODE: Convergence and Sparse Updates
+Junwei Su1∗, Shan Wu2∗
+1 University of Science and Technology of China, Hefei, China
+2 Hefei University of Technology, Hefei, China
+junweisu.cs@gmail.com, wus@hfut.edu.cn
+Accepted for publication in the proceedings of the 41st AAAI Conference on Artificial Intelligence (AAAI-27).
+Abstract
+Nested Learning (NL) treats a neural system as interacting
+processes whose persistent states update at different frequen-
+cies. We ask when such a recursion has a continuous-time
+meaningandhowmanywritespreserveit.Stackingallpersis-
+tent quantities, we prove uniform finite-horizon convergence
+to an augmented Neural Ordinary Differential Equation, with
+error separated into discretization, cumulative timing mis-
+match, and update noise. Marginally unbiased learned gates
+and updates can still induce the wrong drift; our positive cri-
+terioncontrolsconditionalbiasandvarianceoftheirproduct.
+Inverse-probability clocking debiases context-adaptive gates.
+Aminimaxlowerboundshowsthatanyconditionallyunbiased
+random clock has root-mean-square error Ω(T/
+√
+J) after J
+expected writes in the sparse regime, attained by Bernoulli
+gating. For deterministic clocks, exact schedule-only criteria
+distinguish the physical-time flow from a shared time warp,
+whilerelativelagcanchangeeventhestate-spaceorbit.Aperi-
+odicblockwritingevery q(h)micro-stepswith q(h)-foldam-
+plification has error O(hq(h)); universal convergence holds
+exactlywhenthelongestphysicalupdategapvanishes.Taking
+q(h) = ⌈h−β⌉ with β ∈ (0, 1) gives active fraction Θ(hβ)
+and worst-case error Θ(h1−β). Equivalently, regular held-
+state updates have sharp write complexity Θ(1/ϵ) per block
+at fixed T, separating their 1/J accuracy from the 1/
+√
+J
+random-clockrate.EverygloballyLipschitzaugmentedNeu-
+ral ODE admits such vanishing-density realizations. Special-
+ization to Continuum Memory Systems and HOPE identifies
+their required small-increment scaling.
+1 Introduction
+Background and motivation. Neural networks are often
+described as fixed computations: learning happens during
+training, then an input passes through learned layers to pro-
+duce an output. Modern systems increasingly blur this di-
+vision. While processing data, a model may write short-
+term memory, update event-driven memory (Su, Zou, and
+Wu2024),adapthiddenparameters,maintainoptimizer-like
+statistics, or consolidate information at several time scales.
+In2025,researchersatGoogleorganizedthistrendasNested
+Learning (NL) (Behrouz et al. 2026). NL views a model
+as interacting learning processes, each with persistent state,
+incoming context, an update rule, and an update frequency.
+∗Corresponding authors.
+Frequency is therefore part of the computation. A fast
+memory may write every token, a slower memory once per
+chunk, and another only when a gate fires. Changing these
+clocks may save updates, but may also change the model’s
+behavior. Knowing when timing can be changed safely is
+important for interpreting NL systems, comparing imple-
+mentations, and designing sparse schedules without silently
+changing their meaning.
+Problem and existing gap. We ask whether a multi-clock
+NL system has well-defined smooth dynamics when its in-
+dividual updates become small. More concretely: does the
+full collection of memories and parameters approach one
+continuous trajectory? When do two implementations with
+differentupdatetimeshavethesamelimitingbehavior?How
+sparsecanaperiodicschedulebecomebeforeitchangesthat
+behavior?
+TheoriginalNLworkprovidestheorganizingframework,
+but not a general dynamics theory. Classical asynchronous-
+learning theory usually studies long-run convergence and
+commonly requires each component to retain a nonvanish-
+ingshareofupdates(Borkar1998;BorkarandBorkar2008).
+Numericalanalysisalreadyprovesconvergenceformultirate
+andasynchronousdiscretizationsofacontinuoussystemthat
+is known in advance, including globally Lipschitz ODEs as
+maximum asynchronicity vanishes (Gear and Wells 1984;
+Lew et al. 2004; Eisenmann and Stillfjord 2024). The unre-
+solved NL question runs in the opposite direction: starting
+fromapossiblynoisyimplementation,whendoesaschedule-
+independent flow exist, how can two clocks be compared
+without first solving that flow, and what is the unavoidable
+write cost of preserving it?
+Challenges and approach. A sparse clock does not ap-
+proach a constant at each step: it alternates between many
+zeroupdatesandanoccasionallargerwrite.Moreover,every
+memory may depend on every other memory, so a timing
+error in one block can propagate through the entire system.
+Amplifying rare writes to preserve their average effect can
+alsomagnifynoiseorthreatenstability.Thesefeaturesmake
+a pointwise comparison of clocks misleading.
+We collect all persistent quantities—representations,
+memories, parameters, and optimizer variables—into one
+augmentedstate.Anordinarydifferentialequation,orODE,
+describeshowthisjointstatechangescontinuously.Westudy
+1
+arXiv:2612.14959v1  [cs.LG]  9 Dec 2026
+
+=== PAGE 2 ===
+asequenceofincreasinglyfineimplementationsindexedbya
+basestep h.Ratherthanrequiringaclocktomatchitsaverage
+at every micro-step, we track the motion it accumulates over
+afixedinterval.Weseparatelymeasuretimingmismatchand
+updatenoise,thencomparetheentirediscretetrajectorywith
+the augmented ODE.
+Thepaper’scentralmessageissimple:anupdatefrequency
+is not merely a compute budget; it is part of the model’s se-
+mantics.Theusefulsummaryofaclockisnotwhetheritfires
+on one particular micro-step, but how much internal time it
+hasaccumulatedbyeveryphysicaltime.Thisviewpointsep-
+arates three questions that are easy to conflate: whether a
+smooth joint trajectory exists, whether a changed schedule
+visits the same states at a different speed, and how many
+writes are needed to approximate that trajectory.
+Contributions and results. First, under explicit smooth-
+nessandstabilityconditions,weprovethattheentirediscrete
+NL trajectory follows a unique augmented ODE over any
+fixed time interval. Its maximum deviation is bounded by
+three understandable terms: the base step size, accumulated
+mismatch between actual and average clocks, and accumu-
+lated sampling noise. For learned clocks, a counterexample
+showswhythesetermsmustbecontrolledjointly:agateand
+update can each have the advertised average while their cor-
+relation creates a different drift. A matching bias–variance
+bound shows what replaces those separate checks. We then
+give a constructive remedy: a randomized gate may depend
+on the current context, yet dividing each accepted write by
+its opening probability exactly removes selection bias. This
+correction exposes an unavoidable variance cost rather than
+hiding it.
+Fordeterministicschedules,wegiveexactsemanticsusing
+only cumulative clocks. A schedule preserves its claimed
+physical-time dynamics for every globally Lipschitz system
+exactlywhenitscumulativeleadorlagvanishes.Ifallblocks
+instead accumulate the same nonuniform operational time,
+themodelfollowsthesameODEorbitatadifferentspeed;we
+give a necessary-and-sufficient test and a quantitative bound
+for this common time warp. Relative lag between blocks
+changes even the orbit of a two-block constant-drift system.
+These tests require neither the unknown trajectory nor an
+ODE solve.
+Second, we give a sharp law for sparse periodic updates.
+Suppose a block writes once every q(h) micro-steps and
+multiplies each write by q(h) so that its average motion is
+preserved.Therelevantquantityisnotthenumberofskipped
+steps by itself, but their physical duration hq(h). If this du-
+ration vanishes, the sparse implementation converges to the
+same ODE with error O(hq(h)).
+This yields a direct density–accuracy tradeoff. For any
+β ∈ (0, 1), choosing q(h) = ⌈h−β⌉ makes each block ac-
+tiveona Θ(hβ)fractionofmicro-steps,whileitsworst-case
+trajectory erroris Θ(h1−β). Moreoperationally, uniformer-
+ror ϵ takes Θ(T/ϵ) regular writes per block. By contrast,
+every conditionally unbiased random clock has root-mean-
+square error at least order T/
+√
+J after J sparse expected
+writes;inverse-weightedBernoullitimingattainsthebound.
+Randomtimingthereforeneedsquadraticallymanywritesin
+1/ϵ.
+Third, we prove a constructive converse: every globally
+Lipschitz augmented Neural ODE can be implemented by
+periodicNLupdates,includingscheduleswhoseactivefrac-
+tion vanishes. Together with the lower bound, this gives an
+exactuniversalcriterion:suchperiodicimplementationspre-
+serve every smooth flow if and only if their longest physical
+update gap shrinks to zero. The continuous model therefore
+describes an equivalence class of dense and sparse imple-
+mentations, not one unique schedule.
+Finally, we specialize the theory to Google’s CMS
+and HOPE constructions. CMS chunk sizes become clock
+periods; growing chunks remain valid only when their
+continuous-time duration and accumulated chunk resid-
+ual both vanish. HOPE’s six writable memories become
+augmented-state components. Scaling its generated learning
+and retention rates places its writes in the required small-
+increment regime, while fixed nontrivial retention prevents
+even retention-only dynamics from approaching a continu-
+ous trajectory with the same initial state.
+Significance. ForanNLdesigner,clockchoiceistherefore
+a semantic contract, not merely a compute knob. A shared
+pauseorspeeduppreservestheorderofvisitedstates,which
+may be acceptable when only the final state matters; it does
+not preserve predictions, decay, deadlines, or interventions
+tied to physical time. Relative lag is more serious because
+couplingletsonememory’stimingalteranother’ssubsequent
+updates and thereby change the path itself.
+Thecumulative-clocktestsmakethesedistinctionscheck-
+ablewithoutsimulatingtheODE.Twoimplementationsmay
+disagree at every micro-step and still be equivalent because
+only their accumulated discrepancy survives. Update den-
+sity may even vanish, but matching lower bounds fix the
+price: regular timing needs writes linear in inverse target
+accuracy, whereas conditionally unbiased random timing
+needs quadratically many. The converse then says that an
+augmented Neural ODE specifies an equivalence class of
+implementations rather than one unique schedule. Accuracy
+beyondtheseworst-caselimitsrequiresextrastructure,inter-
+polation between writes, or a different realization class.
+Scope and limitations. The paper provides continuous-
+timesemantics,notanewarchitectureorempiricalevidence
+of improved task performance. It concerns small, smooth
+updates and stable trajectories over fixed intervals. Rare
+amplified writes can violate stability; inverse-probability
+correction requires positive, known opening probabilities;
+abrupt events, diffusion-scale fluctuations, and finite-step
+optimization require other tools. Vanishing update density
+is an asymptotic statement and does not by itself prove
+wall-clock savings. The results therefore do not establish
+language-model accuracy, continual-learning gains such as
+thosestudiedwithexperiencereplay(Su,Zou,andWu2023)
+andincrementallearningonevolvinggraphs(Suetal.2023),
+orproductionefficiency.Theremainderformalizesthemodel
+and states the core claims.
+2
+
+=== PAGE 3 ===
+2 Related Work
+Nestedlearningandtest-timeadaptation. Behrouzetal.
+(2026) represent a model by interacting optimization prob-
+lems with distinct context flows and update frequen-
+cies. This connects meta-learning and learned optimiza-
+tion (Andrychowicz et al. 2016; Finn, Abbeel, and Levine
+2017) with fast weights, linear-attention state, and writable
+memory(Schmidhuber1992;Graves,Wayne,andDanihelka
+2014; Sukhbaatar et al. 2015; Ba et al. 2016; Katharopoulos
+et al. 2020; Schlag, Irie, and Schmidhuber 2021; Irie et al.
+2021). Test-time training, TTT layers, and Titans likewise
+adapt persistent quantities during inference (Sun et al. 2020,
+2024;Behrouz,Zhong,andMirrokni2026).Weisolatetheir
+clocked dynamical core rather than a particular architecture.
+Multirate recurrent computation. Heterogeneous inter-
+nal clocks appear throughout recurrent architectures. Clock-
+workRNN,PhasedLSTM,hierarchicalandfast–slowRNNs,
+and Skip RNN use fixed, oscillatory, learned, or budgeted
+update clocks (Koutnik et al. 2014; Neil, Pfeiffer, and Liu
+2016; Chung, Ahn, and Bengio 2016; Mujika, Meier, and
+Steger 2017; Campos et al. 2017). Recurrent gates can also
+provide quasi-invariance to time transformations of the in-
+put(TallecandOllivier2018).Theseworksstudyprediction
+and computation, with temporal error patterns also studied
+in graph prediction (Su and Wu 2025). Our internal-clock
+resultinsteadgivesauniversalif-and-only-iftestforwhether
+multi-block timing merely reparameterizes one autonomous
+ODE orbit; it also permits update density to vanish with the
+discretization scale.
+Continuous-depth models. Residual networks motivate
+an Euler view of depth, while Neural ODEs and their sta-
+ble, liquid, and controlled variants model continuous flows
+(He et al. 2016; Chen et al. 2018; Haber and Ruthotto 2018;
+Hasani et al. 2021; Kidger et al. 2020). Augmented Neural
+ODEsenlargethestate(Dupont,Doucet,andTeh2019),and
+continuous-time fast-weight programmers embed memory
+updates in differential equations (Irie, Faccio, and Schmid-
+huber 2022). We use augmentation to place every persistent
+learner in one limiting system, then analyze h-dependent
+clocks rather than expressivity.
+Stochasticapproximationandoptimizerdynamics. Our
+proof uses the ODE method for stochastic approximation
+(Robbins and Monro 1951; Ljung 1977; Kushner and Yin
+2003; Borkar and Borkar 2008; Benaïm 2006; Borkar and
+Meyn 2000). Asynchronous variants study delays, partial
+updates, and relative frequencies (Tsitsiklis, Bertsekas, and
+Athans 1986; Tsitsiklis 1994; Bertsekas and Tsitsiklis 2015;
+Borkar 1998; Perkins and Leslie 2013; Recht et al. 2011),
+including stale memory in temporal-graph pipelines (Sheng
+et al. 2024) and, in asynchronous reinforcement learning,
+stale-gradient alignment (Xu et al. 2026) and replay to de-
+couplerolloutsfrompolicyupdates(Tianetal.2026);exten-
+sionscoverset-valuedmeanfieldsandfinite-timecontractive
+rates (Benaïm, Hofbauer, and Sorin 2005; Qu and Wierman
+2020). Most classical variants study long-run behavior with
+update shares bounded away from zero. Our finite-horizon
+clocks may have vanishing density with amplified writes.
+We do not claim a new ODE method; our contribution is
+the NL-specific error decomposition, exact clock semantics,
+correlationboundary,andsparse-writefrontier.Continuous-
+time optimizer analyses provide further augmented-state ex-
+amples (Polyak 1964; Kingma and Ba 2014; Bottou, Curtis,
+and Nocedal 2018; Orvieto and Lucchi 2019; Su, Boyd, and
+Candes 2016; Kovachki and Stuart 2021).
+Inverse-probability weighting is classical (Horvitz and
+Thompson 1952), as is randomized coordinate optimization
+(Richtárik and Takáč 2014). We use the device to correct a
+context-conditioned NL clock and connect its variance to a
+sharp trajectory-level write law, not as a new estimator.
+Numerical analysis and splitting. Periodic clocks also
+resemble first-order ODE schemes (Hairer, Wanner, and
+Nørsett 1993), multirate integration with component-
+dependent step sizes (Gear and Wells 1984; Bachmann
+etal.2025),operatorsplitting,andblock-coordinatemethods
+(Strang1968;McLachlanandQuispel2002;Nesterov2012;
+Richtárik and Takáč 2014). Most directly, the asynchronous
+splitting analysis of (Lew et al. 2004), developed with asyn-
+chronousvariationalintegrators,alreadycoversgloballyLip-
+schitz ODEs and proves convergence as maximum asyn-
+chronicity vanishes. Relaxed-control and chattering theory
+likewise approximates averaged controls by rapid ordinary
+switching (Artstein 1989). Randomized splitting can exhibit
+a square-root accuracy penalty (Eisenmann and Stillfjord
+2024). Our deterministic bounds use these classical princi-
+ples.TheNL-specificcontributiongivesexactphysical/orbit
+semanticsandthelearned-gatecorrelationboundary.Itsran-
+dom lower bound ranges over every conditionally unbiased
+clock and is attained by inverse-weighted Bernoulli gating,
+rather than analyzing one prescribed splitter.
+Multi-time-scaledynamics. Afterclockaveraging,slow–
+fast and singular-perturbation tools apply (Tikhonov 1952;
+Borkar 1997; Konda and Tsitsiklis 2004; Kokotović, Khalil,
+and O’reilly 1999; Farazmand 2020), with discrete-time
+actor–critic analysis providing another example of step-size
+separation (Su et al. 2026). A supplementary result in the
+extendedversioneliminatesacontractivefastlevelonlyafter
+deriving the augmented ODE. The next section maps CMS
+and HOPE to that state space; our claims concern smooth
+small steps, not finite-step empirical gains.
+3 Nested Learning on an Augmented State
+Space
+State Space and Update Rule
+Let
+Θ = Θ(1) × ··· × Θ(L) ⊆ Rd1 × ··· × RdL,
+θ =
+(︁
+θ(1), . . . , θ(L))︁ ,
+where each Θ(ℓ) is an open domain and each block θ(ℓ)
+represents one level of the learning system, such as a repre-
+sentation state, a parameter block, or an optimizer memory.
+We use the product Euclidean norm on Θ. Because the limit
+compares a family of systems as h ↓ 0, the stream, context
+space, and update maps may depend on h; we suppress that
+dependence when it does not affect the argument.
+3
+
+=== PAGE 4 ===
+Definition3.1(ClockedNLcore). Fixabasestepsize h > 0,
+a data stream {Xk}k≥0, and blockwise update maps
+Gℓ : Θ × X → Rdℓ, ℓ = 1, . . . , L.
+An NL process is a recursion of the form
+θ(ℓ) k+1 = θ(ℓ) k + h aℓ,k(h) Gℓ(θk, Xk+1), ℓ = 1, . . . , L, (1)
+where aℓ,k(h) ≥ 0 encodes the clock and magnitude of the
+update applied to level ℓ at iteration k.
+ThisdefinitioncapturestheNLingredientsneededbelow:
+each level has persistent state, receives joint context through
+(θk, Xk+1),andfollowsitsownclock.State,context,update
+rule, and clock map respectively to an ODE block, vector-
+fielddependence,drift,andeffectivecoefficient;stackingthe
+learnersgivesaproduct-spacevectorfield.Azerocoefficient
+means that a level is idle.
+Connection to CMS and HOPE
+In the Continuum Memory System (CMS), level ℓ writes
+once per chunk of size Cℓ (Behrouz et al. 2026). After scal-
+ing each within-chunk learning rate as h times a bounded
+rate, its boundary update has clock coefficient Cℓ1{k ≡ rℓ
+(mod Cℓ)}. Thus CMS is a periodic instance of Defini-
+tion 3.1: its timing error is O(h maxℓ Cℓ), while sampling
+and within-chunk drift remain separate residual errors.
+HOPE’s six writable memories become six coupled state
+blocks. Scaling its generated learning rate as η = h˜︁η and
+retentionas α = 1− hλturnseachwriteinto htimesafinite
+jointdrift.Fixednontrivialretentioninsteadmakesanorder-
+onefirstjumpandcannotconvergeuniformlytoacontinuous
+trajectory with the same nonzero initial state. The extended
+version derives both claims from the published updates.
+Mean Drifts and the Candidate Continuous-Time
+Limit
+Fixdeterministicreferencedrifts gℓ : Θ → Rdℓ.Inastation-
+ary mean-field model, the canonical choice is
+gℓ(θ) := E
+[︁
+Gℓ(θ, X1)
+]︁
+, ℓ = 1, . . . , L,
+but the theorem itself does not require the observed stream
+to be independent or stationary. Write its residual relative to
+the chosen drift as
+ξ(ℓ) k+1 := Gℓ(θk, Xk+1) − gℓ(θk).
+All temporal dependence and mean mismatch is thereby
+placed in ξ(ℓ) k+1 and controlled through its cumulative clock- weighted sum in Assumption 3.5. Then (1) becomes
+θ(ℓ) k+1 = θ(ℓ) k + h aℓ,k(h) gℓ(θk) + h aℓ,k(h) ξ(ℓ) k+1. (2)
+We seek a continuous-time limit with blockwise coeffi-
+cients c1, . . . , cL ≥ 0:
+˙θ(ℓ)(t) = cℓgℓ(θ(t)), ℓ = 1, . . . , L, θ(0) = θ0.
+(3)
+Equation (3) is the promised augmented Neural ODE inter-
+pretation of the NL core: the full state θ contains all levels,
+while cℓ is the effective update rate induced by clock fre-
+quencyandmagnitude.Choosingsome cℓ muchsmallerthan
+others yields a slow–fast system.
+Nonautonomous drifts with smoothly varying context are
+covered by adjoining a clock state ˙τ = 1; discontinuous
+events require hybrid theory and are outside our scope. All
+block-valued discrepancies below are concatenated vectors
+in the same product space as θ.
+Let Ak = (a1,k(h), . . . , aL,k(h)) and define the pre-step
+history
+Fk := σ(θ0, X1, . . . , Xk, A0, . . . , Ak−1).
+Thus θk is Fk-measurable. A predictable clock Ak is al-
+ready Fk-measurable; a fresh random clock is drawn after
+this history and is recorded, together with Xk+1, in Fk+1.
+The conditional assumptions below specify the allowed de-
+pendence between these quantities.
+Standing Assumptions
+Fix a horizon T > 0 and a compact convex set K ⊆ Θ
+containingtheinitialcondition.Thefourassumptionsbelow
+express a simple idea: the mean dynamics must be smooth,
+the trajectories must remain controlled, and neither timing
+errors nor data noise may accumulate into a macroscopic
+displacement.
+Assumption 3.2 (Drift bounds). There exist constants
+Lg, Mg > 0 such that, for every ℓ, gℓ is defined on an open
+neighborhood of K and
+∥gℓ(θ) − gℓ(θ′)∥ ≤ Lg ∥θ − θ′∥ , ∥gℓ(θ)∥ ≤ Mg,
+∀ θ, θ′ ∈ K,
+Assumption 3.3 (Trajectory stability). For all sufficiently
+small h, the NL iterates generated by (1) remain in K for
+0 ≤ k ≤ ⌊T/h⌋ almost surely (deterministically in mean
+field), and the ODE solution of (3) remains in K on [0, T ].
+Assumption 3.4 (Clock-averaging error). Define the accu-
+mulated discrepancy
+Rh,m :=
+(︁
+R(1) h,m, . . . , R(L) h,m )︁ ,
+R(ℓ) h,m :=
+m−1∑︂
+k=0
+h
+(︁
+aℓ,k(h) − cℓ
+)︁
+gℓ(θk),
+ηh(T ) := sup
+0≤m≤⌊T/h⌋
+∥Rh,m∥ . (4)
+Assume ηh(T ) → 0inprobabilityas h ↓ 0.Fordeterministic
+clocks, this is ordinary deterministic convergence.
+Assumption 3.5 (Noise control). Define the accumulated
+noise term
+Mh,m :=
+(︁
+M (1) h,m, . . . , M (L) h,m )︁ ,
+M (ℓ) h,m :=
+m−1∑︂
+k=0
+haℓ,k(h)ξ(ℓ) k+1,
+Nh(T ) := sup
+0≤m≤⌊T/h⌋
+∥Mh,m∥ . (5)
+Assume Nh(T ) → 0 in probability. In the deterministic
+mean-field setting, Nh(T ) ≡ 0.
+4
+
+=== PAGE 5 ===
+Plain-language summary. Assumptions 3.2 and 3.3 rule
+outexplosiveordiscontinuousbehaviorontheintervalbeing
+studied. Assumption 3.4 measures how far the actual timing
+of updates moves the state from what the average clock pre-
+dicts; ηh(T ) is the largest such accumulated displacement.
+Assumption 3.5 does the same for sampling error; Nh(T )
+is the largest accumulated noisy displacement. The assump-
+tions do not require every micro-step to resemble the ODE.
+They require only that these discrepancies cancel over time.
+Remark3.6(Aschedule-onlydiscrepancy). Assumption3.4
+does not require pointwise clock convergence. In determin-
+isticmeanfielditisverifiablefromtherawschedule.Define
+Dℓ,h(T ) := sup
+m≤⌊T/h⌋
+⃓⃓⃓⃓⃓ m−1∑︂ k=0 h(aℓ,k(h) − cℓ) ⃓⃓⃓⃓⃓ ,
+Dh(T ) :=
+L∑︂
+ℓ=1
+Dℓ,h(T ),
+Ah(T ) :=
+L∑︂
+ℓ=1
+∑︂
+k<⌊T/h⌋
+haℓ,k(h).
+Summation by parts gives the drift-independent test
+ηh(T ) ≤ Dh(T )
+(︁
+Mg + LgMgAh(T )
+)︁
+. (6)
+Clock nonnegativity also gives
+Ah(T ) ≤ T
+L∑︂
+ℓ=1
+cℓ + Dh(T ).
+Thus Dh(T ) → 0 implies Assumption 3.4 without evaluat-
+ingthetrajectory-weighteddiscrepancy.Theorem4.5shows
+that this raw discrepancy is also necessary for a schedule to
+preserve every constant drift, making it the exact universal
+statistic rather than just a convenient upper bound.
+4 Core Results
+We derive an ODE limit, correct learned-gate bias, classify
+deterministic clock semantics, and determine sharp write
+costs. Proofs and secondary extensions are in the extended
+version on arxiv.
+For tk := kh and nh := ⌊T/h⌋, let ¯θh(t) = θk for
+t ∈ [tk, tk+1)denotethepiecewise-constantinterpolationof
+the NL iterates.
+From Clocked Updates to One Continuous
+Trajectory
+How to read the error terms. The base step h measures
+ordinarydiscretizationerror.Theclockterm ηh(T )measures
+motioncausedbyupdatingatdifferenttimesthantheaverage
+ODE prescribes. The noise term Nh(T ) measures accumu-
+lated sampling error. These are trajectory-level quantities:
+individual steps may look irregular even when their total
+effect is small.
+Theorem 4.1 (Forward consistency). Suppose Assump-
+tions 3.2–3.5 hold, and let θ(·) be the unique solution of (3)
+on [0, T ]. Then there exists a constant CT > 0, depending
+only on T, Lg, Mg, and ∑︁L ℓ=1 cℓ, such that
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ CT (︁ h + ηh(T ) + Nh(T ) )︁ . (7)
+Consequently, if ηh(T ) → 0 and Nh(T ) → 0 in probability
+as h ↓ 0, then ¯θh converges uniformly to θ on [0, T ] in
+probability.
+Interpretation. Imagine plotting every evolving memory,
+parameter,andoptimizervariableatonce.Theorem4.1says
+that this joint discrete path stays close to one smooth path.
+Theboundnamestheonlythreeerrorsthatsurvivethecom-
+parison:acoarsebasegrid,clocksthataccumulatethewrong
+motion,andupdatenoisethatdoesnotcancel.Noclockmust
+look smooth at each step; only its cumulative effect must be
+accurate.
+Whythisresultmatters. ThetheoremturnsanODEanal-
+ogy into a checkable approximation guarantee and separates
+implementationchoicesfromcontinuoussemantics.Forany
+Lψ-Lipschitz readout ψ, it also controls ψ(¯θh) − ψ(θ) with
+theboundmultipliedby Lψ,sotheresulttransferstoregular
+predictions and losses computed from the augmented state.
+Proposition 4.2 (Marginal rate matching is insufficient).
+There is a one-block NL process with E[ak | Fk] = 1 and
+E[G(θk, Xk+1) | Fk] = 0 whose interpolation converges
+uniformly in probability to ˙θ = 1, rather than to the candi-
+date ODE ˙θ = 0.
+Plain-language consequence. A gate can open preferen-
+tially on state-moving inputs even when the gate and update
+each look unbiased on their own. Their product then has a
+nonzeroaverageandchangesthetrajectory.Learnedordata-
+dependent clocks therefore require joint control of clock–
+update correlation; matching only firing rate cannot identify
+the limiting dynamics.
+Define the joint drift error, its predictable bias, and cen-
+tered fluctuation by
+U (ℓ) k+1 := aℓ,k(h)Gℓ(θk, Xk+1) − cℓgℓ(θk),
+bk := E[Uk+1 | Fk], Zk+1 := Uk+1 − bk,
+Bh(T ) :=
+⎛
+⎝E max
+m≤nh
+⃦⃦⃦⃦⃦ m−1∑︂ k=0 hbk ⃦⃦⃦⃦⃦ 2⎞ ⎠ 1/2 . (8)
+Theorem4.3(Learned-clockbias–variancecriterion). Sup-
+pose Assumptions 3.2–3.3 hold and ∑︁L ℓ=1 E[ ⃦⃦⃦Z(ℓ) k+1 ⃦⃦⃦ 2 |
+Fk] ≤ Vh(T ). Its trajectory satisfies
+(︃
+E sup
+t≤T
+⃦⃦¯θh(t) − θ(t) ⃦⃦2 )︃1/2
+≤ Cjoint T (︁ h + Bh(T ) + √︁ T hVh(T ) )︁ . (9)
+Theconstantusesonlythestandingbounds.Thus Bh(T ) →
+0 and hVh(T ) → 0 give uniform convergence in L2 and in
+probability.
+5
+
+=== PAGE 6 ===
+Practical implication. Under the two marginal equalities
+inProposition4.2, bk isexactlytheconditionalclock–update
+covariance.Thusonemustauditthegatedproduct,requiring
+its accumulated bias Bh(T ) and centered variance to vanish
+atthedisplayedscales.Inthecounterexample bk = 1,which
+directly explains the wrong unit drift.
+The bias criterion also suggests a repair. Let Hk+1 :=
+σ(Fk, Xk+1)and Gℓ,k+1 := Gℓ(θk, Xk+1).Afterobserving
+the context, draw a gate Γℓ,k+1 with opening probability
+pℓ,k+1.
+Corollary 4.4 (Debiased learned gates and minimax ran-
+dom-write cost). Under the assumptions of Theorem 4.3,
+suppose
+Pr(Γℓ,k+1 = 1 | Hk+1) = pℓ,k+1 ≥ ph > 0,
+aℓ,k = cℓΓℓ,k+1/pℓ,k+1,
+E[Gℓ,k+1 | Fk] = gℓ(θk), ∥Gℓ,k+1∥ ≤ MG.
+Then its conditional bias is zero, and
+(︃
+E sup
+t≤T
+⃦⃦¯θh(t) − θ(t) ⃦⃦2 )︃1/2 ≤ Cgate T (︄ h + √︄ T h ph )︄ .
+(10)
+For the scalar unit flow, let a nonnegative random clock
+satisfy E[ak | Fk] = 1, put pk := Pr(ak > 0 | Fk), and let
+Jh := ∑︁ k<T/h E[pk]. If T/h ∈ N, then
+E|¯zh(T ) − T|2 ≥ T 2 Jh − T h. (11)
+Equality holds for inverse-weighted Bernoulli clocks with
+constant probability ph = Jhh/T. Thus the sparse
+regime Jh = o(T/h) has minimax root-mean-square error
+Θ(T/√Jh); for ph = hβ, this is Θ(h(1−β)/2).
+Plain-language interpretation and design implication.
+Inverse weighting removes selection bias but makes rare
+writes larger. Every conditionally unbiased random clock
+is limited to 1/
+√
+J error; periodic clocks achieve 1/J by
+balancingcumulativemassinsteadofbeingunbiasedateach
+step. Operationally, halving the random clock’s root-mean-
+square error requires four times as many expected writes,
+while regular spacing needs only twice as many. This does
+not make random gates useless: context selectivity may jus-
+tifythecost.Itdoesshowthataveragefiringratealoneisnot
+a fair measure of trajectory fidelity. Debiasing also requires
+positive, known probabilities.
+Thetrajectory-weightedquantity ηh mayappeartorequire
+knowingthetrajectory.Thenextresultreplacesitbytheraw
+discrepancy Dh from Remark 3.6.
+Theorem 4.5 (Exact universal physical-time criterion). Fix
+T and nonnegative coefficients c1, . . . , cL. In deterministic
+mean field, suppose the drifts are globally K-Lipschitz and
+maxℓ ∥gℓ(0)∥ ≤ B.If Dh(T ) ≤ 1,therecursionisbounded
+on [0, T ] and
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ Craw T (︁ h + Dh(T ) )︁ , (12)
+where Craw T depends only on T, L, c, K, B, and ∥θ0∥. Con-
+versely, for gℓ ≡ v with ∥v∥ = 1 and all other drifts zero,
+Dℓ,h(T ) ≤ sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ . (13)
+Thus a schedule family converges to its advertised ODE for
+every globally Lipschitz drift collection and initial state if
+and only if Dh(T ) → 0.
+Interpretation and significance. Dh sums each block’s
+largestcumulativeleadorlag.Itissufficientforeverysmooth
+coupledsystemandnecessaryalreadyforconstantmotion,so
+this schedule-only statistic is exact rather than proof slack.
+A clock may have the correct total number and weight of
+writes at the end while first running ahead and later falling
+behind; Dh detectssuchintermediateerrors.Thatdistinction
+matters because outputs and coupled memories can react
+before a later cancellation occurs. No ODE solve is needed.
+Theextendedversiongivestheanalogousdirectcriterionfor
+comparing two implementations.
+Exactagreementinphysicaltimeisstrongerthanpreserv-
+ing the same computation at a different speed. To separate
+these notions, let τ : [0, T ] → [0,∞) be continuous, nonde-
+creasing, and satisfy τ(0) = 0. Define the cumulative clock
+pathanditsdiscrepancyfromthiscommonoperationaltime
+by
+Aℓ,h(tm) :=
+m−1∑︂
+k=0
+haℓ,k(h),
+Dτ h(T ) :=
+L∑︂
+ℓ=1
+sup
+m≤nh
+|Aℓ,h(tm) − cℓτ(tm)| ,
+ωτ(h) := sup
+s,t∈[0,T ]
+|s−t|≤h
+|τ(s) − τ(t)| .
+(14)
+Theorem4.6(Exactcommon-timeandorbitcriterion). Un-
+der the deterministic globally Lipschitz setting of Theo-
+rem 4.5, let y solve the advertised ODE (3) in operational
+time on [0, τ(T )]. If Dτ h(T ) ≤ 1, then
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − y(τ(t)) ⃦⃦ ≤ Cτ T (︁ Dτ h(T ) + ωτ(h) )︁ , (15)
+where Cτ T depends only on the common regularity bounds
+and τ(T ). Conversely, constant unit drifts give
+sup
+m≤nh
+|Aℓ,h(tm) − cℓτ(tm)| ≤ sup
+t∈[0,T ]
+⃦⃦¯θh(t) − y(τ(t)) ⃦⃦ .
+ThusaschedulefamilyfollowsthesameODEunderthepre-
+scribed common time change τ for every globally Lipschitz
+system if and only if Dτ h(T ) → 0.
+Moreover, for two scalar unit-drift blocks with c1 = c2 =
+1 and zero initial state, let O := {(s, s) : s ≥ 0} be the
+advertised orbit. Then
+sup
+m≤nh
+dist
+(︁
+(A1,h(tm),A2,h(tm)),O
+)︁
+= 1√ 2 sup m≤nh |A1,h(tm) − A2,h(tm)| . (16)
+Hencepersistentrelativelagbetweenblockschangeseventhe
+state-space orbit and cannot be explained by any common
+time reparameterization.
+6
+
+=== PAGE 7 ===
+Interpretation. If every block’s cumulative clock speeds
+up, slows down, or pauses by the same amount, the model
+tracesthesameODEcurveatadifferentspeed.Anobserver
+who ignores timestamps sees the same ordered states, but
+a deadline-sensitive readout need not see the same answer.
+If the blocks accumulate different amounts of internal time,
+even the ordered states can change because the blocks inter-
+act while one is ahead. Theorem 4.6 makes that distinction
+exact: τ(t) = t recovers physical-time consistency, a shared
+nonidentity τ preservesonlytheorbit,andrelativeclockmis-
+matchisgenuinesemanticdrift.Thisformalizeswhenagate
+warps time rather than changes the computation.
+Sparse Periodic Updates and Their Limits
+Suppose level ℓ writes once every qℓ(h) micro-steps. Multi-
+plying that write by qℓ(h) preserves its average drift:
+aℓ,k(h) = qℓ(h)cℓ1{k ≡ rℓ(h) (mod qℓ(h))}. (17)
+Therelevantscaleisthelongestphysicaltimebetweenwrites,
+ρh := h max 1≤ℓ≤L qℓ(h),
+not the number of skipped micro-steps by itself.
+Theorem4.7(Sharpperiodicrealizationlaw). Thefollowing
+statements hold.
+1. Suppose(17),Assumptions3.2–3.3,and Nh(T ) = 0hold.
+If ρh ≤ 1, then a constant Cper T > 0, independent of the
+periods, satisfies
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ Cper T (h + ρh). (18)
+2. Conversely, consider any globally Lipschitz augmented
+Neural ODE ˙z(ℓ) = fℓ(z). For any periods and residues,
+define
+z(ℓ) k+1 = z(ℓ) k +hqℓ(h)1{k ≡ rℓ(h) (mod qℓ(h))}fℓ(zk).
+If ρh → 0, its piecewise-constant interpolation satisfies
+sup
+t∈[0,T ]
+∥¯zh(t) − z(t)∥ ≤ C′ T (h + ρh). (19)
+3. Thecondition ρh → 0isalsonecessaryforuniversalcon-
+sistency. Indeed, let every block of the globally Lipschitz
+ODEhaveaconstantunitdrift.Theneveryrealizationin
+item 2 obeys
+sup
+t∈[0,T ]
+∥¯zh(t) − z(t)∥ ≥ T ρh 2(T + 2ρh). (20)
+Consequently,aperiodicclockfamilyrealizeseveryglob-
+ally Lipschitz augmented ODE if and only if its longest
+physical gap vanishes.
+4. For a common period q(h) = ⌈h−β⌉, β ∈ (0, 1), each
+block is active on a Θ(hβ) fraction of micro-steps and
+sup
+t∈[0,T ]
+∥¯zh(t) − z(t)∥ = O(h1−β). (21)
+The constant-drift example in item 3 has matching error
+Ω(h1−β), so this density–accuracy exponent is worst-
+case sharp.
+Interpretation. A block may sleep for q − 1 micro-steps
+and then take one q-times larger step. The resulting path has
+a staircase shape, but the staircase disappears exactly when
+the elapsed time between writes, hq, goes to zero. Choosing
+q(h) = ⌈h−1/2⌉,forexample,makesboththeactivefraction
+and the worst-case error scale as Θ(
+√
+h). More aggressive
+skipping saves writes but approaches the target trajectory
+more slowly.
+Crucially, the number q of skipped micro-steps may di-
+verge. Sparse updates remain valid when the micro-grid be-
+comes fine quickly enough that the actual duration of each
+silentintervalstillshrinks.Afixed-durationsilencedoesnot
+disappear in continuous time and therefore cannot preserve
+every smooth flow.
+The density exponent still measures work relative to an
+increasinglyfinemicro-grid.Thefollowingequivalentstate-
+ment gives an absolute update budget.
+Corollary4.8(Worst-casewritecomplexity). Fix T andany
+class of globally Lipschitz augmented ODEs with common
+boundsonthenumberofblocks,initialnorm,Lipschitzcon-
+stant, and drift at the origin. Periodic realizations achieve
+uniform error at most ϵ over this class using O(T/ϵ) writes
+per block, with a class- and horizon-dependent constant.
+Conversely,anypiecewise-constantscalartrajectorywithat
+most J writes satisfies, for z(t) = t,
+sup
+t∈[0,T ]
+|¯z(t) − t| ≥ T 2(J + 1). (22)
+Thus, for any such class containing the unit-speed scalar
+flow, the minimax held-state write complexity is Θ(1/ϵ) at
+fixed T,withthelowerboundretainingtheexplicitfactor T.
+Significance and design implications. Regular timing
+achieves 1/J error, whereas Corollary 4.4 proves the min-
+imax 1/
+√
+J rate for unbiased random clocks. Halving er-
+ror therefore doubles regular writes but quadruples random
+writes. The extended version gives further stochastic and
+fast-level extensions.
+5 Discussion and Limitations
+Discussion. TheaugmentedODEisacommonbehavioral
+objectforNLimplementations,whilecumulativeclocksdis-
+tinguish physical-time preservation, orbit preservation, and
+changed computation. Learned gates require joint control:
+inverse-probabilityclockingremovesbias,butunbiasedran-
+dom timing has minimax Θ(1/
+√
+J) error versus Θ(1/J)
+for regular clocks. Every globally Lipschitz augmented flow
+admits vanishing-density periodic realizations, so the ODE
+specifies behavior rather than one implementation.
+Limitations. ThetheoryassumessmallLipschitzupdates,
+stablefinite-horizonpaths,andvanishingclock/noiseerrors.
+Debiasingneedsknownpositiveprobabilitiesandmayerase
+savings. Interpolation can improve held-state bounds, and
+asymptotic sparsity need not yield hardware speedups. The
+resultsestablishsemanticsforNL’ssmoothcore,notproduc-
+tion HOPE/CMS accuracy or efficiency.
+7
+
+=== PAGE 8 ===
+References
+Andrychowicz, M.; Denil, M.; Gomez, S.; Hoffman, M. W.; Pfau,
+D.; Schaul, T.; Shillingford, B.; and De Freitas, N. 2016. Learning
+tolearnbygradientdescentbygradientdescent. Advancesinneural
+information processing systems, 29.
+Artstein, Z. 1989. Rapid oscillations, chattering systems, and re-
+laxed controls. SIAM journal on control and optimization, 27(5):
+940–948.
+Ba, J.; Hinton, G. E.; Mnih, V.; Leibo, J. Z.; and Ionescu, C. 2016.
+Using fast weights to attend to the recent past. Advances in neural
+information processing systems, 29.
+Bachmann, B.; Bonaventura, L.; Casella, F.; Fernández-García, S.;
+Gómez-Mármol, M.; and Hannebohm, P. 2025. Self-Adjusting
+Multi-Rate Runge-Kutta Methods: Analysis and Efficient Imple-
+mentation in An Open Source Framework. Journal of Scientific
+Computing, 105(1): 30.
+Behrouz, A.; Razaviyayn, M.; Zhong, P.; and Mirrokni, V. 2026.
+Nested learning: The illusion of deep learning architectures. Ad-
+vances in Neural Information Processing Systems, 38: 46968–
+47002.
+Behrouz,A.;Zhong,P.;andMirrokni,V.2026. Titans:Learningto
+memorizeattesttime. AdvancesinNeuralInformationProcessing
+Systems, 38: 113506–113543.
+Benaïm, M. 2006. Dynamics of stochastic approximation algo-
+rithms. In Seminaire de probabilites XXXIII, 1–68. Springer.
+Benaïm, M.; Hofbauer, J.; and Sorin, S. 2005. Stochastic approxi-
+mations and differential inclusions. SIAM Journal on Control and
+Optimization, 44(1): 328–348.
+Bertsekas, D.; and Tsitsiklis, J. 2015. Parallel and distributed
+computation: numerical methods. Athena Scientific.
+Borkar,V.S.1997. Stochasticapproximationwithtwotimescales.
+Systems & Control Letters, 29(5): 291–294.
+Borkar,V.S.1998.Asynchronousstochasticapproximations.SIAM
+Journal on Control and Optimization, 36(3): 840–851.
+Borkar, V. S.; and Borkar, V. S. 2008. Stochastic approximation: a
+dynamical systems viewpoint, volume 2. Springer.
+Borkar,V.S.;andMeyn,S.P.2000.TheO.D.E.MethodforConver-
+gence of Stochastic Approximation and Reinforcement Learning.
+SIAM Journal on Control and Optimization, 38(2): 447–469.
+Bottou,L.;Curtis,F.E.;andNocedal,J.2018. Optimizationmeth-
+odsforlarge-scalemachinelearning. SIAMreview,60(2):223–311.
+Campos, V.; Jou, B.; Giró-i Nieto, X.; Torres, J.; and Chang, S.-F.
+2017. Skip rnn: Learning to skip state updates in recurrent neural
+networks. arXiv preprint arXiv:1708.06834.
+Chen, R. T.; Rubanova, Y.; Bettencourt, J.; and Duvenaud, D. K.
+2018. Neural ordinary differential equations. Advances in neural
+information processing systems, 31.
+Chung, J.; Ahn, S.; and Bengio, Y. 2016. Hierarchical multiscale
+recurrent neural networks. arXiv preprint arXiv:1609.01704.
+Dupont, E.; Doucet, A.; and Teh, Y. W. 2019. Augmented neural
+odes. Advances in neural information processing systems, 32.
+Eisenmann, M.; and Stillfjord, T. 2024. A randomized operator
+splitting scheme inspired by stochastic optimization methods. Nu-
+merische Mathematik, 156(2): 435–461.
+Farazmand, M. 2020. Multiscale analysis of accelerated gradient
+methods. SIAM Journal on Optimization, 30(3): 2337–2354.
+Finn, C.; Abbeel, P.; and Levine, S. 2017. Model-agnostic meta-
+learning for fast adaptation of deep networks. In International
+conference on machine learning, 1126–1135. PMLR.
+Gear, C. W.; and Wells, D. R. 1984. Multirate linear multistep
+methods. BIT Numerical Mathematics, 24(4): 484–502.
+Graves, A.; Wayne, G.; and Danihelka, I. 2014. Neural turing
+machines. arXiv preprint arXiv:1410.5401.
+Haber, E.; and Ruthotto, L. 2018. Stable architectures for deep
+neural networks. Inverse problems, 34(1): 014004.
+Hairer, E.; Wanner, G.; and Nørsett, S. P. 1993. Solving ordinary
+differential equations I: Nonstiff problems. Springer.
+Hasani, R.; Lechner, M.; Amini, A.; Rus, D.; and Grosu, R. 2021.
+Liquidtime-constantnetworks. InProceedingsoftheAAAIconfer-
+ence on artificial intelligence, volume 35, 7657–7666.
+He,K.;Zhang,X.;Ren,S.;andSun,J.2016. Deepresiduallearning
+for image recognition. In Proceedings of the IEEE conference on
+computer vision and pattern recognition, 770–778.
+Horvitz, D. G.; and Thompson, D. J. 1952. A generalization of
+sampling without replacement from a finite universe. Journal of
+the American statistical Association, 47(260): 663–685.
+Irie, K.; Faccio, F.; and Schmidhuber, J. 2022. Neural differential
+equations for learning to program neural nets through continuous
+learningrules.AdvancesinNeuralInformationProcessingSystems,
+35: 38614–38628.
+Irie, K.; Schlag, I.; Csordás, R.; and Schmidhuber, J. 2021. Going
+beyondlineartransformerswithrecurrentfastweightprogrammers.
+Advancesinneuralinformationprocessingsystems,34:7703–7717.
+Katharopoulos, A.; Vyas, A.; Pappas, N.; and Fleuret, F. 2020.
+Transformersarernns:Fastautoregressivetransformerswithlinear
+attention. In International conference on machine learning, 5156–
+5165. PMLR.
+Kidger, P.; Morrill, J.; Foster, J.; and Lyons, T. 2020. Neural con-
+trolled differential equations for irregular time series. Advances in
+neural information processing systems, 33: 6696–6707.
+Kingma, D. P.; and Ba, J. 2014. Adam: A method for stochastic
+optimization. arXiv preprint arXiv:1412.6980.
+Kokotović,P.;Khalil,H.K.;andO’reilly,J.1999. Singularpertur-
+bation methods in control: analysis and design. SIAM.
+Konda, V. R.; and Tsitsiklis, J. N. 2004. Convergence rate of linear
+two-time-scale stochastic approximation.
+Koutnik, J.; Greff, K.; Gomez, F.; and Schmidhuber, J. 2014. A
+clockwork rnn. In International conference on machine learning,
+1863–1871. PMLR.
+Kovachki,N.B.;andStuart,A.M.2021. Continuoustimeanalysis
+of momentum methods. Journal of Machine Learning Research,
+22(17): 1–40.
+Kushner,H.J.;andYin,G.G.2003. Stochasticapproximationand
+recursive algorithms and applications. Springer.
+Lew,A.;Marsden,J.E.;Ortiz,M.;andWest,M.2004. Variational
+time integrators. International Journal for Numerical Methods in
+Engineering, 60(1): 153–212.
+Ljung, L. 1977. Analysis of recursive stochastic algorithms. IEEE
+transactions on automatic control, 22(4): 551–575.
+McLachlan, R. I.; and Quispel, G. R. W. 2002. Splitting methods.
+Acta Numerica, 11: 341–434.
+Mujika,A.;Meier,F.;andSteger,A.2017. Fast-slowrecurrentneu-
+ral networks. Advances in Neural Information Processing Systems,
+30.
+Neil, D.; Pfeiffer, M.; and Liu, S.-C. 2016. Phased lstm: Acceler-
+atingrecurrentnetworktrainingforlongorevent-basedsequences.
+Advances in neural information processing systems, 29.
+8
+
+=== PAGE 9 ===
+Nesterov, Y. 2012. Efficiency of coordinate descent methods on
+huge-scaleoptimizationproblems. SIAMJournalonOptimization,
+22(2): 341–362.
+Orvieto, A.; and Lucchi, A. 2019. Continuous-time models for
+stochasticoptimizationalgorithms.AdvancesinNeuralInformation
+Processing Systems, 32.
+Perkins, S.; and Leslie, D. S. 2013. Asynchronous stochastic ap-
+proximation with differential inclusions. Stochastic Systems, 2(2):
+409–446.
+Polyak, B. T. 1964. Some methods of speeding up the conver-
+gence of iteration methods. Ussr computational mathematics and
+mathematical physics, 4(5): 1–17.
+Qu, G.; and Wierman, A. 2020. Finite-time analysis of asyn-
+chronous stochastic approximation and Q-learning. In Conference
+on learning theory, 3185–3205. PMLR.
+Recht, B.; Re, C.; Wright, S.; and Niu, F. 2011. Hogwild!: A lock-
+freeapproachtoparallelizingstochasticgradientdescent. Advances
+in neural information processing systems, 24.
+Richtárik,P.;andTakáč,M.2014. Iterationcomplexityofrandom-
+izedblock-coordinatedescentmethodsforminimizingacomposite
+function. Mathematical Programming, 144(1): 1–38.
+Robbins, H.; and Monro, S. 1951. A stochastic approximation
+method. The annals of mathematical statistics, 400–407.
+Schlag, I.; Irie, K.; and Schmidhuber, J. 2021. Linear transformers
+are secretly fast weight programmers. In International conference
+on machine learning, 9355–9366. PMLR.
+Schmidhuber, J. 1992. Learning to control fast-weight memories:
+Analternativetodynamicrecurrentnetworks.NeuralComputation,
+4(1): 131–139.
+Sheng, G.; Su, J.; Huang, C.; and Wu, C. 2024. Mspipe: Efficient
+temporalgnntrainingviastaleness-awarepipeline. InProceedings
+ofthe30thACMSIGKDDConferenceonKnowledgeDiscoveryand
+Data Mining, 2651–2662.
+Strang,G.1968. Ontheconstructionandcomparisonofdifference
+schemes. SIAM journal on numerical analysis, 5(3): 506–517.
+Su, J.; Liu, M.; Zhang, Y.; and Wu, C. 2026. A Closed-Loop Non-
+AsymptoticConvergenceAnalysisofPPOwithLearnedCriticsand
+Clipping. arXiv preprint arXiv:2610.10273.
+Su, J.; and Wu, S. 2025. Temporal-aware evaluation and learning
+for temporal graph neural networks. In Proceedings of the AAAI
+Conference on Artificial Intelligence, volume 39, 20628–20636.
+Su, J.; Zou, D.; and Wu, C. 2023. On the limitation and ex-
+perience replay for GNNs in continual learning. arXiv preprint
+arXiv:2302.03534.
+Su, J.; Zou, D.; and Wu, C. 2024. Pres: Toward scalable memory-
+baseddynamicgraphneuralnetworks. InInternationalConference
+on Learning Representations, volume 2024, 55675–55703.
+Su, J.; Zou, D.; Zhang, Z.; and Wu, C. 2023. Towards robust
+graph incremental learning on evolving graphs. In International
+Conference on Machine Learning, 32728–32748. PMLR.
+Su, W.; Boyd, S.; and Candes, E. J. 2016. A differential equation
+for modeling Nesterov’s accelerated gradient method: Theory and
+insights. Journal of Machine Learning Research, 17(153): 1–43.
+Sukhbaatar,S.;Weston,J.;Fergus,R.;etal.2015.End-to-endmem-
+ory networks. Advances in neural information processing systems,
+28.
+Sun, Y.; Li, X.; Dalal, K.; Xu, J.; Vikram, A.; Zhang, G.; Dubois,
+Y.; Chen, X.; Wang, X.; Koyejo, S.; et al. 2024. Learning to (learn
+at test time): Rnns with expressive hidden states. arXiv preprint
+arXiv:2407.04620.
+Sun, Y.; Wang, X.; Liu, Z.; Miller, J.; Efros, A.; and Hardt, M.
+2020. Test-time training with self-supervision for generalization
+under distribution shifts. In International conference on machine
+learning, 9229–9248. PMLR.
+Tallec, C.; and Ollivier, Y. 2018. Can recurrent neural networks
+warp time? arXiv preprint arXiv:1804.11188.
+Tian, Y.; Su, J.; Xu, H.; Diao, L.; Qian, Z.; Zhao, W.; Zhou, W.;
+Zhou, R.; and Wu, C. 2026. ReFlow: Replay-Driven Decoupling
+for Efficient RL Post-Training. arXiv preprint arXiv:2610.21640.
+Tikhonov,A.N.1952. Systemsofdifferentialequationscontaining
+smallparametersinthederivatives.Matematicheskiisbornik,73(3):
+575–586.
+Tsitsiklis, J.; Bertsekas, D.; and Athans, M. 1986. Distributed
+asynchronous deterministic and stochastic gradient optimization
+algorithms. IEEE transactions on automatic control, 31(9): 803–
+812.
+Tsitsiklis, J. N. 1994. Asynchronous stochastic approximation and
+Q-learning. Machine learning, 16(3): 185–202.
+Xu, H.; Su, J.; Tian, Y.; Diao, L.; Qian, Z.; and Wu, C. 2026.
+GAC: Stabilizing Asynchronous RL Training for LLMs via Gradi-
+ent Alignment Control. arXiv preprint arXiv:2603.01501.
+9
+
+=== PAGE 10 ===
+Appendices
+A Additional Results
+ThemainpaperfocusesonforwardODEconsistencyandthe
+sharp sparse-periodic realization law. This section records
+secondary consequences and extensions used to delineate
+the broader theorem boundary.
+Stochastic, Random, and Data-Dependent Updates
+Proposition A.1 (Unbiased random clocks satisfy averag-
+ing). Assume Assumptions 3.2–3.3. Suppose Ak is Fk+1-
+measurable, the clock coefficients satisfy
+E[aℓ,k(h) | Fk] = cℓ ∀ ℓ, k,
+and suppose there are deterministic vℓ,h(T ) such that
+E
+[︁
+(aℓ,k(h) − cℓ)2 | Fk ]︁ ≤ vℓ,h(T ).
+Then
+E[ηh(T )2] ≤ 4T hM 2 g
+L∑︂
+ℓ=1
+vℓ,h(T ).
+In particular, h ∑︁ ℓ vℓ,h(T ) → 0 implies ηh(T ) → 0 in L2
+and in probability.
+Interpretation. Independent random skipping is compat-
+ible with the same ODE when it preserves the mean clock
+and its fluctuations do not grow too quickly. For a Bernoulli
+clock with firing probability pℓ,h and amplification cℓ/pℓ,h,
+it is enough that h ∑︁ ℓ c2 ℓ/pℓ,h → 0. The probability may vanish, but very rare writes carry a larger sampling penalty.
+Relationtothemainresult. Thispropositionpermitsgen-
+eral unbiased random clocks selected before the current up-
+date. Corollary 4.4 handles context-dependent selection by
+inverse-probability correction and gives a minimax lower
+bound over all conditionally unbiased random clocks. Peri-
+odic schedules evade the square-root penalty by balancing
+cumulative mass deterministically.
+Direct Comparison of Two Implementations
+For two deterministic schedules a and ˜︁a, define
+Eℓ,h(T ) := sup
+m≤⌊T/h⌋
+⃓⃓⃓⃓⃓ m−1∑︂ k=0 h(aℓ,k − ˜︁aℓ,k) ⃓⃓⃓⃓⃓ ,
+Eh(T ) :=
+L∑︂
+ℓ=1
+Eℓ,h(T ).
+PropositionA.2(Directpairwiseclockequivalence). Under
+the deterministic globally Lipschitz setting of Theorem 4.5,
+let ¯θa h and ¯θ˜︁a h use the same drifts and initial state. If their
+cumulative clock masses satisfy Ah(T ) + ˜︁Ah(T ) ≤ A, then
+sup
+t∈[0,T ]
+⃦⃦⃦¯θa h(t) − ¯θ˜︁a h(t) ⃦⃦⃦ ≤ Cpair A Eh(T ), (S1)
+where the constant depends only on the common bounds.
+Constant unit drift gives the reverse bound with Eℓ,h(T ) on
+the left. Hence bounded-mass schedule families are equiv-
+alent for every globally Lipschitz system if and only if
+Eh(T ) → 0.
+Interpretation. Two clocks may disagree at every micro-
+step yet implement the same behavior if their cumulative
+differencevanishes.Thiscomparesimplementationsdirectly,
+without first identifying or solving an intermediate ODE.
+Fast-Level Elimination
+Theconsistencytheoremalsopermitsmodelreductionwhen
+one level is much faster than another. Consider two blocks
+θ = (x, y) with coefficients cx = 1/ε and cy = 1, so that
+˙xε(t) = ε−1gx(xε(t), yε(t)),
+˙yε(t) = gy(xε(t), yε(t)).
+Assume there is a C1 map ϕ with ∥Dϕ∥ ≤ Lϕ such that
+gx(ϕ(y), y) = 0, and assume the fast level is one-sided con-
+tractive:⟨︁
+x − ϕ(y), gx(x, y)
+⟩︁
+≤ −λ∥x − ϕ(y)∥2 , λ > 0.
+Let ¯y solve
+˙¯y(t) = gy(ϕ(¯y(t)), ¯y(t)), ¯y(0) = y0. (S2)
+Theorem A.3 (Fast-level elimination). Assume the above
+conditions hold on K, gy is bounded by My and Lipschitz
+withconstant Ly,andboth (xε(t), yε(t))and (ϕ(¯y(t)), ¯y(t))
+remainin Kon [0, T ].Let ¯θh = (¯xh, ¯yh)beanNLinterpola-
+tionsatisfyingTheorem4.1withODEsolution (xε, yε),and
+write
+δε h(T ) := sup
+t∈[0,T ]
+⃦⃦¯θh(t) − (xε(t), yε(t)) ⃦⃦ .
+If r0 := ∥x0 − ϕ(y0)∥ and
+Bε(T ) := exp
+(︁
+Ly(1 + Lϕ)T
+)︁
+Ly
+(︃εr0
+λ + εLϕMyT λ )︃ ,
+then
+sup
+t∈[0,T ]
+∥¯yh(t) − ¯y(t)∥ ≤ δε h(T ) + Bε(T ), (S3)
+sup
+t∈[τ,T ]
+∥¯xh(t) − ϕ(¯y(t))∥ ≤ δε h(T ) + e−λτ/εr0
++ εLϕMy
+λ + LϕBε(T ) (S4)
+for every τ ∈ [0, T ]. Consequently, after the fast transient,
+the discrete NL process follows the reduced slow ODE up to
+the consistency error and an O(ε) reduction error.
+Interpretation. The fast block forgets its initial mismatch
+in O(ε)timeandthenstaysclosetoitsequilibriumresponse
+ϕ(y). After that short boundary layer, the slow block can be
+simulatedwithoutexplicitlyretainingthefastdynamics,upto
+NLconsistencyerrorplus O(ε).Thetwolimitsplaydifferent
+roles: h controls the discrete-to-continuous approximation,
+while ε controls the fast-state reduction.
+B Detailed Proofs
+Write the full vector field as F (θ) :=(︁
+c1g1(θ), . . . , cLgL(θ)
+)︁
+. On the compact set K, As-
+sumption3.2impliesthefollowingconvenientupperbounds
+under the product Euclidean norm:
+∥F (θ) − F (θ′)∥ ≤ LF ∥θ − θ′∥ , ∥F (θ)∥ ≤ BF ,
+Here LF := Lg
+∑︁L
+ℓ=1 cℓ and BF := Mg
+∑︁L
+ℓ=1 cℓ.
+10
+
+=== PAGE 11 ===
+Proof of Theorem 4.1
+Let tm = mh and define em := θm − θ(tm) for 0 ≤ m ≤
+⌊T/h⌋. Summing (2) from k = 0 to m − 1 yields
+θm = θ0 +
+m−1∑︂
+k=0
+hF (θk) + Rh,m + Mh,m, (S5)
+where Rh,m and Mh,m were defined in (4) and (5).
+The ODE solution satisfies
+θ(tm) = θ0 +
+m−1∑︂
+k=0
+∫︂ tk+1
+tk
+F (θ(s)) ds. (S6)
+Subtracting (S6) from (S5) gives
+em =
+m−1∑︂
+k=0
+h
+(︁
+F (θk) − F (θ(tk))
+)︁
++ Rh,m + Mh,m
++
+m−1∑︂
+k=0
+(︃
+hF (θ(tk)) −
+∫︂ tk+1
+tk
+F (θ(s)) ds
+)︃
+. (S7)
+The first term is controlled by Lipschitz continuity:
+⃦⃦⃦⃦⃦ m−1∑︂ k=0 h (︁ F (θk) − F (θ(tk)) )︁ ⃦⃦⃦⃦⃦ ≤ LF h m−1∑︂ k=0 ∥ek∥ .
+For the last term, use the fundamental theorem of calculus
+and the bound on ˙θ:
+∥θ(s) − θ(tk)∥ ≤
+∫︂ s
+tk
+⃦⃦⃦ ˙θ(u) ⃦⃦⃦ du ≤ BF (s − tk) ≤ BF h.
+Hence ∥F (θ(s)) − F (θ(tk))∥ ≤ LF BF h, and therefore ⃦⃦⃦⃦⃦ m−1∑︂ k=0 (︃ hF (θ(tk)) − ∫︂ tk+1 tk F (θ(s)) ds )︃⃦⃦⃦⃦⃦
+≤
+m−1∑︂
+k=0
+∫︂ tk+1
+tk
+LF BF h ds ≤ LF BF T h. (S8)
+Combining (S7), (S8), and the definitions of ηh(T ) and
+Nh(T ) gives
+∥em∥ ≤ LF h
+m−1∑︂
+k=0
+∥ek∥ + ηh(T ) + Nh(T ) + LF BF T h.
+By the discrete Grönwall inequality,
+max
+0≤m≤⌊T/h⌋
+∥em∥ ≤
+(︁
+ηh(T ) + Nh(T ) + LF BF T h
+)︁
+eLF T .
+(S9)
+Itremainstopassfromgridpointstocontinuoustime.For
+t ∈ [tm, tm+1), ⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ ∥θm − θ(tm)∥ + ∥θ(tm) − θ(t)∥ .
+The second term is at most BF h. Together with (S9), this
+yields
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ eLF T(︁ ηh(T ) + Nh(T )
++ LF BF T h
+)︁
++ BF h,
+which is of the form (7). This proves the theorem.
+Clock-Only Verification of Remark 3.6
+For a fixed level, put nh = ⌊T/h⌋ and let
+Sℓ,m :=
+m−1∑︂
+k=0
+h(aℓ,k(h) − cℓ),
+Dℓ,h(T ) := sup
+m≤nh
+|Sℓ,m| .
+Summation by parts with uk = gℓ(θk) gives
+R(ℓ) h,m = Sℓ,mum−1 +
+m−2∑︂
+k=0
+Sℓ,k+1(uk − uk+1).
+Consequently, Assumption 3.2 implies
+⃦⃦⃦R(ℓ) h,m ⃦⃦⃦ ≤ Dℓ,h(T )
+⎛
+⎝Mg + Lg
+∑︂
+k<⌊T/h⌋
+∥θk+1 − θk∥
+⎞
+⎠ .
+Indeterministicmeanfield,Definition3.1andclocknonneg-
+ativity give ∑︁ k<nh ∥θk+1 − θk∥ ≤ MgAh(T ). Summing
+overlevelsproves(6).Moreover,if Sℓ,nh = ∑︁ k<nh h(aℓ,k−
+cℓ), then clock nonnegativity gives
+Ah(T ) =
+L∑︂
+ℓ=1
+(︁
+cℓnhh + Sℓ,nh
+)︁
+≤ T
+L∑︂
+ℓ=1
+cℓ + Dh(T ).
+This proves both claims in Remark 3.6.
+Proof of Theorem 4.5
+Let Cc := ∑︁L ℓ=1 cℓ and bk := h ∑︁L ℓ=1 aℓ,k(h). If Dh(T ) ≤ 1, the clock-mass bound in Remark 3.6 gives∑︂
+k<⌊T/h⌋
+bk = Ah(T ) ≤ T Cc + 1 =: Ac.
+Global Lipschitz continuity gives ∥gℓ(θ)∥ ≤ B + K ∥θ∥, so
+the deterministic recursion obeys
+∥θk+1∥ ≤ (1 + Kbk)∥θk∥ + Bbk.
+The weighted discrete Grönwall inequality therefore yields
+max
+k≤⌊T/h⌋
+∥θk∥ ≤
+(︁
+∥θ0∥ + BAc
+)︁
+eKAc. (S10)
+The ODE has an analogous bound with clock mass T Cc.
+Hence one compact ball contains both trajectories, and on
+this ball every drift is bounded by a constant M depending
+only on the quantities listed in the theorem. Applying (6) on
+that ball gives
+ηh(T ) ≤ Dh(T )M(1 + KAc).
+Theorem4.1,with Nh(T ) = 0,proves(12)afterfixedfactors
+are absorbed into Craw T .
+For necessity, fix ℓ, take gℓ ≡ v with ∥v∥ = 1, and set
+every other drift to zero. At tm = mh,
+θ(ℓ) m − θ(ℓ)(tm) =
+(︄m−1∑︂
+k=0
+h(aℓ,k(h) − cℓ)
+)︄
+v.
+Maximizing over m proves (13). Thus Dh → 0 is sufficient
+for every globally Lipschitz system, while universal consis-
+tency forces every Dℓ,h → 0 and hence their finite sum
+Dh → 0.
+11
+
+=== PAGE 12 ===
+Proof of Proposition A.2
+For the direct comparison, let em := θa m − θ˜︁a m and suppose
+Ah(T ) + ˜︁Ah(T ) ≤ A. Applying the argument in (S10) to
+each trajectory gives a common state bound and therefore a
+common drift bound MA. Subtracting the recursions yields
+em =
+m−1∑︂
+k=0
+h
+(︁
+aℓ,k[gℓ(θa k) − gℓ(θ˜︁a k)] )︁L ℓ=1 + Qm,
+Q(ℓ) m :=
+m−1∑︂
+k=0
+h(aℓ,k − ˜︁aℓ,k)gℓ(θ˜︁a k).
+Summation by parts, exactly as in the proof of Remark 3.6,
+gives
+max
+m≤⌊T/h⌋
+∥Qm∥ ≤ MA(1 + KA)Eh(T ).
+Moreover, with ba k = h ∑︁ ℓ aℓ,k,
+∥em∥ ≤ K
+m−1∑︂
+k=0
+ba k ∥ek∥ + MA(1 + KA)Eh(T ).
+Weighted discrete Grönwall and ∑︁ k ba k ≤ A prove (S1),
+with Cpair A = MA(1 + KA)eKA. Finally, for the same constant-drift system used above,
+θa,(ℓ) m − θ˜︁a,(ℓ) m =
+(︄m−1∑︂
+k=0
+h(aℓ,k − ˜︁aℓ,k)
+)︄
+v.
+Themaximumover mis Eℓ,h(T ),provingthereversebound.
+The upper and lower implications establish the pairwise if-
+and-only-if statement.
+Proof of Theorem 4.6
+Put ∆τ k := τ(tk+1)− τ(tk)andintroducethecommon-time
+reference schedule
+˜︁aℓ,k := cℓ∆τ k h .
+It is nonnegative because τ is nondecreasing, and its recur-
+sion can be written in stacked form as
+˜︁θk+1 = ˜︁θk + ∆τ kF (˜︁θk), F (θ) := (cℓgℓ(θ))L ℓ=1. (S11)
+The pairwise cumulative discrepancy between a and ˜︁a is
+exactly Dτ h(T ). Moreover, the reference schedule has total
+mass at most τ(T ) ∑︁ ℓ cℓ, while
+Ah(T ) ≤ τ(T )
+L∑︂
+ℓ=1
+cℓ + Dτ h(T ).
+Thus Dτ h(T ) ≤ 1 supplies the uniform mass bound required
+by Proposition A.2, which gives
+sup
+t∈[0,T ]
+⃦⃦⃦¯θh(t) − ¯˜︁θh(t) ⃦⃦⃦ ≤ C1Dτ h(T ). (S12)
+It remains to identify the limit of the reference recursion.
+Let sk := τ(tk) and let y solve y′ = F (y) in operational
+time. Equation (S11) is explicit Euler on the nonuniform
+grid 0 = s0 ≤ s1 ≤ ···.GlobalLipschitzcontinuityandthe
+boundedtotaloperationaltime τ(T )giveuniformboundson
+both y andthe reference iterates. On the resultingball, write
+LF and MF for a Lipschitz constant and drift bound. The
+one-step truncation error satisfies
+∥y(sk+1) − y(sk) − ∆τ kF (y(sk))∥
+≤
+∫︂ sk+1
+sk
+LF ∥y(u) − y(sk)∥ du ≤ LF MF 2 (∆τ k)2.
+Weighted discrete Gronwall therefore yields
+max
+m≤nh
+⃦⃦⃦˜︁θm − y(sm) ⃦⃦⃦ ≤ C2 ∑︂
+k<nh
+(∆τ k)2
+≤ C2τ(T ) max k<nh ∆τ k
+≤ C2τ(T )ωτ(h). (S13)
+For t ∈ [tm, tm+1), the target moves by at most MF ωτ(h)
+between y(τ(tm)) and y(τ(t)). Combining this observation
+with (S12) and (S13) proves (15).
+For necessity, activate only block ℓ and set gℓ ≡ v for a
+unit vector v. At every grid point,
+θ(ℓ) m − y(ℓ)(τ(tm)) = (︁ Aℓ,h(tm) − cℓτ(tm) )︁ v.
+Taking the maximum proves the reverse inequality in the
+corollary. Since τ is continuous, ωτ(h) → 0; the upper and
+lower bounds give the claimed if-and-only-if criterion.
+Finally, in the two-block unit-drift system the grid-
+point state is (A1,h(tm),A2,h(tm)). Both coordinates are
+nonnegative, so its Euclidean projection onto the ad-
+vertised orbit {(s, s) : s ≥ 0} is obtained at s =
+(A1,h(tm) + A2,h(tm))/2. The projection distance is
+|A1,h(tm) − A2,h(tm)| /
+√
+2. Maximizing over m proves
+(16).
+Proof of Theorem 4.3
+Define the vector martingale Zm := ∑︁m−1 k=0 hZk+1 and the
+predictable bias sum Bm := ∑︁m−1 k=0 hbk. Orthogonality of
+martingaledifferencesin L2,theproductnorm,andthecon-
+ditional moment bound give
+E
+⃦⃦Z⌊T/h⌋ ⃦⃦2 = h2 ∑︂
+k<⌊T/h⌋
+E∥Zk+1∥2 ≤ T hVh(T ).
+Doob’s maximal inequality therefore yields
+E max
+m≤⌊T/h⌋
+∥Zm∥2 ≤ 4T hVh(T ). (S14)
+The recursion can be written directly as
+θm = θ0 +
+m−1∑︂
+k=0
+hF (θk) + Bm + Zm.
+Repeating the proof of Theorem 4.1, with Rh,m + Mh,m
+replaced by Bm + Zm, gives the pathwise bound
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ CT (︃ h + max m≤⌊T/h⌋ ∥Bm∥
++ max
+m≤⌊T/h⌋
+∥Zm∥
+)︃
+.
+12
+
+=== PAGE 13 ===
+Taking L2 norms, using the definition of Bh(T ), and apply-
+ing (S14) proves (9).
+Proof of Corollary 4.4
+Because Gℓ(θk, Xk+1) and pℓ,k+1 are Hk+1-measurable,
+E
+[︃cℓΓℓ,k+1
+pℓ,k+1
+Gℓ(θk, Xk+1)
+⃓⃓⃓⃓Fk ]︃
+= cℓE
+[︃
+E
+[︃Γℓ,k+1
+pℓ,k+1
+⃓⃓⃓⃓Hk+1 ]︃ Gℓ(θk, Xk+1) ⃓⃓⃓⃓Fk ]︃
+= cℓgℓ(θk).
+Hence bk = 0. Conditional variance is bounded by condi-
+tional second moment, so
+E[
+⃦⃦⃦Z(ℓ) k+1 ⃦⃦⃦ 2 | Fk] ≤ c2 ℓE [︄ ∥Gℓ(θk, Xk+1)∥2 pℓ,k+1 ⃓⃓⃓⃓⃓Fk ]︄
+≤ c2 ℓM 2 G
+ph
+.
+Theorem 4.3 with Vh(T ) = M 2 G ∑︁ ℓ c2 ℓ/ph proves (10) after fixed factors are absorbed into the constant.
+For the scalar claim, put n := T/h and Ik+1 := 1{ak >
+0}. The centered clock increments ak − 1 are martingale
+differences, so orthogonality gives
+E|¯zh(T ) − T|2 = h2
+n−1∑︂
+k=0
+E[(ak − 1)2]. (S15)
+Conditional Cauchy–Schwarz and nonnegativity yield
+1 = E[Ik+1ak | Fk]2 ≤ pkE[a2 k | Fk].
+Because the conditional mean of ak is one,
+E[(ak − 1)2 | Fk] ≥ p−1 k − 1.
+Moreover, Cauchy–Schwarz followed by Jensen’s inequality
+gives
+n−1∑︂
+k=0
+E[p−1 k ] ≥ E
+[︄
+n2
+∑︁n−1
+k=0 pk
+]︄
+≥ n2
+Jh
+.
+Substitution into (S15) proves
+E|¯zh(T ) − T|2 ≥ h2
+(︃n2
+Jh
+− n
+)︃
+= T 2
+Jh
+− T h,
+which is (11). For constant ph = Jh/n and ak = Γk+1/ph
+with Bernoulli Γk+1, every displayed inequality is an equal-
+ity.If Jh = o(n),thelowerboundandthisconstructionhave
+root-mean-square order T/√Jh. Taking ph = hβ gives the
+claimed exponent.
+Proof of Proposition 4.2
+Take i.i.d. Rademacher variables {Xk}. Define G(θ, X) =
+X andthefreshclock ak = 21{Xk+1 = 1}.Then g(θ) = 0,
+E[ak | Fk] = 1, and E[G(θk, Xk+1) | Fk] = 0. How-
+ever, akG(θk, Xk+1) = 21{Xk+1 = 1}, so θm = θ0 +
+2h ∑︁m−1 k=0 1{Xk+1 = 1} at grid points. The centered in- crements 2h(1{Xk+1 = 1} − 1/2) form a martingale, and
+Doob’s inequality gives
+E max
+m≤⌊T/h⌋
+⃓⃓⃓⃓⃓2h m−1∑︂ k=0 (1{Xk+1 = 1} − 1/2) ⃓⃓⃓⃓⃓ 2 ≤ 4T h.
+Accountingforthe finalpartialgridintervalthereforeshows
+supt≤T
+⃓⃓¯θh(t) − (θ0 + t) ⃓⃓ → 0 in L2, hence in probabil-
+ity. The candidate drift obtained by separately averaging ak
+and G is instead zero. Equivalently, the accumulated noise
+processconvergesto t,so Nh(T ) → T ratherthanvanishing.
+Proof of Proposition A.1
+Let nh = ⌊T/h⌋ and define the martingale increments
+∆k+1 := h
+(︁
+(aℓ,k(h) − cℓ)gℓ(θk)
+)︁L
+ℓ=1.
+Because θk is Fk-measurable and E[aℓ,k(h) − cℓ | Fk] =
+0, we have E[∆k+1 | Fk] = 0. Moreover, the conditional
+variance bound and Assumption 3.2 imply
+E[∥∆k+1∥2 | Fk] ≤ h2M 2 g
+L∑︂
+ℓ=1
+vℓ,h(T ).
+The partial sums of these increments are exactly Rh,m. Or-
+thogonality of martingale differences in L2 gives
+E∥Rh,nh∥2 ≤
+nh−1∑︂
+k=0
+E∥∆k+1∥2 ≤ T hM 2 g
+L∑︂
+ℓ=1
+vℓ,h(T ).
+Doob’s maximal inequality therefore yields
+E
+[︁
+ηh(T )2]︁ = E max 0≤m≤nh ∥Rh,m∥2
+≤ 4E∥Rh,nh∥2 ≤ 4T hM 2 g
+L∑︂
+ℓ=1
+vℓ,h(T ).
+Thefinalconditionmakestheright-handsidevanish,proving
+L2 convergence and hence convergence in probability.
+Proof of Theorem 4.7: Periodic Upper Bound
+Assume the deterministic mean-field setting, so Mh,m = 0.
+For each level ℓ, abbreviate qℓ = qℓ(h) and rℓ = rℓ(h), and
+define
+bℓ,k := qℓ1{k ≡ rℓ (mod qℓ)} − 1, Sℓ,m :=
+m−1∑︂
+k=0
+bℓ,k.
+Because bℓ,k is periodic with mean zero over each block of
+length qℓ, one has
+|Sℓ,m| ≤ qℓ ∀ m ≥ 0. (S16)
+The level-ℓ contribution to Rh,m is
+R(ℓ) h,m = hcℓ
+m−1∑︂
+k=0
+bℓ,kgℓ(θk).
+13
+
+=== PAGE 14 ===
+Summation by parts yields
+m−1∑︂
+k=0
+bℓ,kuk = Sℓ,mum−1 +
+m−2∑︂
+k=0
+Sℓ,k+1(uk − uk+1),
+valid for any sequence {uk}. Taking uk = gℓ(θk) and using
+(S16),
+⃦⃦⃦R(ℓ) h,m ⃦⃦⃦ ≤ hcℓqℓMg + hcℓqℓ m−2∑︂
+k=0
+∥gℓ(θk+1) − gℓ(θk)∥
+≤ hcℓqℓMg + hcℓqℓLg
+m−2∑︂
+k=0
+∥θk+1 − θk∥ . (S17)
+Let Nj,m count the firings of block j before step m − 1.
+Since
+Nj,m ≤ T hqj + 1,
+the total variation of the periodic trajectory is bounded by
+m−2∑︂
+k=0
+∥θk+1 − θk∥ ≤ hMg
+L∑︂
+j=1
+qjcjNj,m
+≤ Mg
+L∑︂
+j=1
+cj(T + hqj)
+≤ MgCc(T + 1),
+where Cc := ∑︁L j=1 cj and the last line uses hqj ≤ ρh ≤ 1.
+Substitution into (S17) gives
+⃦⃦⃦R(ℓ) h,m ⃦⃦⃦ ≤ hcℓqℓMg (︁ 1 + LgCc(T + 1) )︁ .
+Using the triangle inequality across blocks and hqℓ ≤ ρh,
+ηh(T ) ≤ ρhMgCc
+(︁
+1 + LgCc(T + 1)
+)︁
+.
+Combining this estimate with Theorem 4.1 and Nh(T ) = 0
+gives
+sup
+t∈[0,T ]
+⃦⃦¯θh(t) − θ(t) ⃦⃦ ≤ Cper T (h + ρh),
+after absorbing constants. This proves (18).
+Proof of Theorem 4.7: Constructive Converse
+We first verify stability rather than assume it. Global Lip-
+schitz continuity gives ∥fℓ(z)∥ ≤ Kf ∥z∥ + B0 for con-
+stants Kf, B0 > 0. Let Iℓ,k = 1{k ≡ rℓ(h) (mod qℓ(h))}
+and βk = h ∑︁L ℓ=1 qℓ(h)Iℓ,k. The triangle inequality gives ∥zk+1∥ ≤ (1 + Kfβk)∥zk∥ + B0βk. Each block fires at
+most T/(hqℓ(h)) + 1 times, so for n ≤ ⌊T/h⌋ and all suffi-
+ciently small h,
+n−1∑︂
+k=0
+βk ≤
+L∑︂
+ℓ=1
+(︁
+T + hqℓ(h)
+)︁
+≤ L(T + 1),
+because ρh → 0. Discrete Grönwall gives the period-
+independent bound
+max
+0≤k≤⌊T/h⌋
+∥zk∥ ≤
+(︁
+∥z0∥+B0L(T +1)
+)︁
+exp
+(︁
+KfL(T +1)
+)︁
+.
+The exact solution is also bounded on [0, T ], so a compact
+convex ball K contains both trajectories uniformly in h. Ap-
+ply the periodic upper bound just proved on this ball with
+gℓ = fℓ and cℓ = 1. Its averaged field is (f1, . . . , fL),
+ηh(T ) ≤ ˜︁CT ρh, and Nh(T ) = 0. Theorem 4.1 yields
+sup
+t∈[0,T ]
+∥¯zh(t) − z(t)∥ ≤ CT
+(︁
+h + ˜︁CT ρh )︁ ,
+which is exactly (19) after renaming the constant.
+Proof of Theorem 4.7: Vanishing Density
+For q(h) = ⌈h−β⌉, a block fires on a fraction 1/q(h) +
+O(h) = Θ(hβ) of the O(1/h) micro-steps because β ∈
+(0, 1). Moreover,
+ρh = hq(h) = Θ(h1−β).
+Substitution into (19) proves the upper bound in (21). The
+matching lower rate follows from the argument below.
+Proof of Theorem 4.7: Matching Lower Bound
+Let ℓh beablockattaining qℓh(h) = maxℓ qℓ(h)andchoosea
+unitvector uℓ ineveryblock.FortheconstantODE ˙z(ℓ) = uℓ,
+coordinate ℓh of ¯zh changesonlywhenthatblockfires.Ithas
+at most
+Jh ≤ T hqℓh(h) + 1 = T ρh + 1
+jumps on [0, T ]. These jumps partition the interval into at
+most Jh+1subintervalsonwhichthiscoordinateisconstant.
+At least one such interval has length
+∆h ≥ T Jh + 1 ≥ T ρh T + 2ρh .
+On an interval of length ∆h, any constant differs from the
+unit-speedpathatoneofthetwolimitingendpointsbyatleast
+∆h/2. The product norm dominates the error of coordinate
+ℓh, so
+sup
+t∈[0,T ]
+∥¯zh(t) − z(t)∥ ≥ T ρh 2(T + 2ρh),
+which proves (20). The right-hand side tends to zero if and
+only if ρh → 0, proving universal necessity. For q(h) =
+⌈h−β⌉,itis Ω(h1−β),completingthesharpdensity–accuracy
+claim.
+Proof of Corollary 4.8
+The stability estimate in the constructive-converse proof
+makes the constant C′ T in (19) uniform over the ODE
+class specified in Corollary 4.8. For sufficiently small ϵ, set
+δ = ϵ/(2C′ T ),choose h ≤ δ/2,andtakethecommonperiod
+q = ⌊δ/h⌋. Then δ/2 ≤ hq ≤ δ, so (19) gives error at most
+C′ T (h + hq) ≤ 3ϵ/4. Each block fires at most
+T
+hq + 1 ≤ 2T δ + 1 = O(T/ϵ)
+times.
+For the lower bound, J writes divide [0, T ] into at most
+J + 1 intervals on which a held scalar state is constant.
+14
+
+=== PAGE 15 ===
+One interval has length at least T/(J + 1). Since the exact
+path z(t) = t changes by that interval length, the triangle
+inequality at its two limiting endpoints gives (22). Error at
+most ϵ therefore requires J ≥ T/(2ϵ) − 1, matching the
+upper order.
+Proof of Theorem A.3
+Let
+r(t) := xε(t) − ϕ(yε(t)), ρ(t) := ∥r(t)∥ .
+Since ϕ is C1 and ˙yε = gy(xε, yε),
+˙r(t) = ε−1gx(xε, yε) − Dϕ(yε)gy(xε, yε).
+When ρ(t) > 0, using the upper Dini derivative of ρ and the
+one-sided contraction assumption,
+D+ρ(t) ≤ ε−1 ⟨r(t), gx(xε(t), yε(t))⟩ ρ(t)
++ ∥Dϕ(yε(t))∥∥gy(xε(t), yε(t))∥
+≤ −λ ε ρ(t) + LϕMy,
+while if ρ(t) = 0 then gx(ϕ(yε(t)), yε(t)) = 0, so directly
+D+ρ(t) ≤ LϕMy and the same bound holds. Grönwall’s
+inequality gives
+ρ(t) ≤ e−λt/εr0 + εLϕMy λ ∀ t ∈ [0, T ]. (S18)
+It also gives the integral bound
+∫︂ T
+0
+ρ(s) ds ≤ εr0
+λ + εLϕMyT λ . (S19)
+Now let e(t) := yε(t) − ¯y(t). By Lipschitz continuity of
+gy and ϕ,
+D+ ∥e(t)∥ ≤ ∥gy(xε(t), yε(t)) − gy(ϕ(¯y(t)), ¯y(t))∥
+≤ Ly ∥xε(t) − ϕ(yε(t))∥
++ Ly ∥ϕ(yε(t)) − ϕ(¯y(t))∥
++ Ly ∥yε(t) − ¯y(t)∥
+≤ Lyρ(t) + Ly(1 + Lϕ)∥e(t)∥ .
+Since e(0) = 0, Grönwall’s inequality and (S19) imply
+sup
+t∈[0,T ]
+∥yε(t) − ¯y(t)∥ ≤ exp (︁ Ly(1 + Lϕ)T )︁ Ly
+×
+(︃εr0
+λ + εLϕMyT λ )︃ = Bε(T ).
+The slow-block estimate (S3) follows from the triangle in-
+equality:
+∥¯yh(t) − ¯y(t)∥ ≤ ∥¯yh(t) − yε(t)∥ + ∥yε(t) − ¯y(t)∥
+≤ δε h(T ) + Bε(T ).
+For the fast block, for any t ∈ [τ, T ],
+∥¯xh(t) − ϕ(¯y(t))∥
+≤ ∥¯xh(t) − xε(t)∥ + ∥xε(t) − ϕ(yε(t))∥
++ Lϕ ∥yε(t) − ¯y(t)∥
+≤ δε h(T ) + e−λτ/εr0
++ εLϕMy
+λ
++ LϕBε(T ),
+where we used (S18) and the slow-block bound. This proves
+(S4).
+C CMS and HOPE Specialization
+Equation 71 of the published NL paper assigns CMS level
+ℓ a chunk Bℓ,k of size Cℓ and, at a chunk boundary, sums
+the optimizer residuals fℓ over that chunk. Its parameter
+increment has the form
+θ(ℓ) k+1−θ(ℓ) k = −1{k ≡ rℓ (mod Cℓ)} ∑︂
+t∈Bℓ,k
+ηℓ,tfℓ(θt, Xt).
+Set ηℓ,t = h¯ηℓ,t and define the normalized chunk residual
+ˆ︁g(h) ℓ,k := 1 Cℓ ∑︂ t∈Bℓ,k ¯ηℓ,tfℓ(θt, Xt).
+Substitution gives
+θ(ℓ) k+1 = θ(ℓ) k − hCℓ1{k ≡ rℓ (mod Cℓ)}ˆ︁g(h) ℓ,k . (S20)
+Hence qℓ = Cℓ, aℓ,k = Cℓ1{k ≡ rℓ (mod Cℓ)}, and
+Gℓ = −ˆ︁g(h) ℓ . The context at the boundary records the chunk aggregate, including its within-chunk state history. Writing
+ˆ︁g(h) ℓ,k = gℓ(θk) + ξ(h) ℓ,k separates the periodic clock discrep-
+ancyfromallsampling,dependence,andwithin-chunkmean
+mismatchinAssumption3.5.Theorem4.7applieswhenthat
+residual vanishes cumulatively; periodic timing alone does
+not guarantee this condition.
+For a writable HOPE memory, suppress the block index
+and start from Equation 88 of the published NL paper:
+M + = M(αI − ηκκ⊤) − η∇ML(M; κ,ˆ︁v).
+With η = h˜︁η and α = 1 − hλ,
+M + − M = h [︁ −λM − ˜︁η (︁ Mκκ⊤ + ∇ML(M; κ,ˆ︁v) )︁]︁ ,
+(S21)
+Thekeys,targets,learningrates,andretentionratesaregener-
+atedbyotherwritablememories,sostackingthosememories
+makes the drift a coupled function of the augmented state.
+A chunkwise refresh multiplies the normalized chunk drift
+by the corresponding periodic clock. Lipschitz and stability
+conditions must still be verified on the trajectory of interest.
+Without the displayed rate scaling, the increments need not
+vanish with h, and Theorem 4.1 makes no claim about the
+production finite-step architecture.
+The retention-only scalar case shows that the retention
+scaling is necessary for a uniform ODE interpretation. Fix
+M0 ̸= 0and α ∈ (0, 1),andconsider Mk+1 = αMk.Forany
+continuous trajectory m with m(0) = M0, the piecewise-
+constantinterpolationsatisfies ¯Mh(h) = αM0,andtherefore
+lim inf
+h↓0
+sup
+t∈[0,T ]
+⃓⃓ ¯Mh(t) − m(t) ⃓⃓ ≥ lim h↓0 |αM0 − m(h)|
+= (1 − α)|M0| > 0.
+EveryODEtrajectoryiscontinuous,sofixedretentioncannot
+convergeuniformlytoanODEwiththesameinitialstate.The
+scaling α = 1 − hλ removes this one-step obstruction and
+produces the finite drift in (S21).
+15
+
+=== PAGE 16 ===
+memory trajectory
+Mk,11
+Mmem,22
+ODE
+fixed CMS
+growing CMS
+Bernoulli
+state sup error
+h
+log10 error
+0.04 0.01 0.0025
+readout sup error
+h
+log10 error
+0.04 0.01 0.0025
+Figure S1: Supplementary numerical illustration using six coupled 2 × 2 writable memories with scaled HOPE drift (S21).
+Left: an ODE trajectory and sparse realizations at h = 0.005. Center/right: state and retrieval-readout sup errors. For fixed
+CMS,growingCMS,andBernoulliclocks,stateslopesare 0.97/0.43/0.23andreadoutslopesare 0.97/0.41/0.22,closetothe
+respective predictions 1, 1/2, and 1/4.
+D Numerical Illustration Details
+The included ancillary Python 3 script regenerates Fig-
+ure S1. It instantiates the six writable HOPE memories,
+ordered as (k, v, q, η, α, mem), as 2 × 2 matrices Mu,
+u = 0, . . . , 5, with squared retrieval loss Lu(Mu; κu, vu) =
+1
+2 ∥Muκu − vu∥2. Writing u− and u+ for the cyclic neigh- boring blocks, the generated key and target are
+κu =
+(︁
+tanh(0.4 + 0.35Mu−,11 + 0.15Mu+,22),
+tanh(−0.3 + 0.25Mu−,21 − 0.20Mu+,12) )︁ ,
+vu =
+(︁
+tanh(0.2 + 0.40Mu+,11 − 0.10Mu−,22),
+tanh(−0.1 + 0.30Mu+,22 + 0.20Mu−,12) )︁ .
+We use λu = 0.15 + 0.02u and ˜︁ηu = 0.25 + 0.03u. Sub-
+stituting ∇MLu = (Muκu − vu)κ⊤ u into (S21) gives the
+simulated coupled matrix drift exactly.
+We use horizon T = 2, reference step 10−4, and
+tested steps h ∈ {0.04, 0.02, 0.01, 0.005, 0.0025}. The flat-
+tened state has 24 coordinates, initialized by zn(0) =
+0.28 sin(0.7(n + 1)) + 0.121{n ≡ 0 (mod 3)}. We re-
+port maximum gridwise stacked Frobenius state error and
+Euclidean error in the 12-dimensional retrieval readout
+ψ(z) := (Muκu)5 u=0.
+Fixed CMS clocks use periods (2, 3, 4, 5, 6, 7) and
+residues (0, 1, 2, 0, 3, 1). Growing clocks use qu =
+⌈h−1/2⌉ + (u mod 3) and residue u mod qu. Bernoulli
+clocks fire independently with probability ph = h1/2 and
+amplitude 1/ph.
+The displayed path uses h = 0.005 and seed 7; error
+bars are mean plus or minus one sample standard deviation
+over seeds 1000–1063. Ordinary least squares on the five
+log–log points gives state slopes 0.968, 0.432, and 0.225,
+and readout slopes 0.973, 0.411, and 0.216, for fixed CMS,
+growingCMS,andBernoulliclocks.WeusedPython3.9.12
+on a 10-core Apple M1 Max CPU, 32 GB memory, and
+macOS26.5.1,withnodataset,accelerator,externalpackage,
+or tuning.
+16

@@ -1,0 +1,1239 @@
+
+=== PAGE 1 ===
+RolloutSchedulingforChaoticNeuralODEs: CoverageGains,
+Computational Cost, and Predictive Accuracy
+Ajith Nayanananda anayananad@odu.edu
+Department of Mathematics and Statistics
+Old Dominion University, Norfolk, VA 23529
+Xuping Xie∗ xxie@odu.edu
+Department of Mathematics and Statistics
+Old Dominion University, Norfolk, VA 23529
+Abstract
+Training Neural Ordinary Differential Equations (Neural ODEs) on chaotic systems is
+difficult because small changes in model parameters can lead to rapidly growing differences
+in predictions. A rollout is a trajectory predicted by the model. Choosing its length from
+a single global Lyapunov time overlooks differences in local instability. We study rollout
+scheduling for training on one contiguous rollout per sampled state, asking whether adapting
+its length to local instability improves prediction. We find the schedule that uses the most
+trajectory data under an instability budget, a limit on how much instability any one rollout
+may accumulate. Under stated assumptions, we bound the resulting coverage gain and the
+coverage lost when the instability estimates are in error. Numerical checks illustrate the
+theory. Training experiments on Lorenz-63, Lorenz-96, and Kuramoto–Sivashinsky compare
+adaptive and constant schedules at the same instability budgets and maximum rollout
+lengths. The budgets are computed from the true system’s finite-time Lyapunov exponents.
+Across the tested settings, adaptive schedules increase trajectory coverage at additional
+computational cost, without showing a consistent improvement in prediction accuracy. On
+Lorenz-63, limiting adaptive rollouts to the horizon used to estimate instability improves
+prediction at the larger budgets. On Kuramoto–Sivashinsky, most configurations provide
+useful short-time predictions, while all tested long rollouts eventually fail. These findings
+show why coverage, prediction accuracy, and long-time behavior need separate evaluation,
+and why instability estimates should be checked over the windows used in training.
+1 Introduction
+Learning chaotic dynamics requires choosing how far into the future a model predicts during each training
+step. Neural Ordinary Differential Equations (Neural ODEs) (Chen et al., 2018) learn a vector field by
+integrating trajectories and comparing them with observations. We call each predicted trajectory a rollout
+and its duration the window length. Longer windows expose the model to more trajectory data, but require
+more computation and can make predictions more sensitive to changes in model parameters (Mikhaeil et al.,
+2022; Jiang et al., 2023; Park et al., 2024). This suggests using shorter windows where nearby trajectories
+separate quickly and longer windows where they separate more slowly. Finite-time Lyapunov exponents
+(FTLEs) measure how fast small differences in starting states can grow over a chosen time interval. These
+rates vary across the states of a chaotic system (Prasad & Ramaswamy, 1999; Shibata & Ishizaki, 1999; Ott,
+2002); under a common instability budget, that is, a shared limit on the integrated local growth rate that
+any single rollout may accumulate, this variation can allow a greater total trajectory length at each training
+update. We call that length coverage. It includes overlapping segments and does not measure independent
+information or model quality. Throughout, the budget constrains instability, not computation: schedules at
+the same budget can differ several-fold in solver work, and we report computational cost separately.
+∗Corresponding author.
+1
+arXiv:2611.28192v1  [stat.ML]  20 Nov 2026
+
+=== PAGE 2 ===
+We ask whether assigning a separate rollout length to each sampled state improves prediction enough to justify
+its additional cost, compared with constant windows that share the same instability budget, computed from
+the true system’s finite-time Lyapunov exponents, and the same horizon cap. We also test how performance
+changes when the cap extends beyond the FTLE measurement horizon. Our analysis finds the greatest
+coverage possible for schedules that train on one contiguous rollout per sampled state rather than on several
+penalty-coupled pieces. Letting each segment’s window grow until its integrated instability reaches the
+budget or the window reaches its maximum allowed length gives the greatest coverage within these limits
+(Theorem 2). When growth rates are constant within each window, a lower bound relates variation in the
+instability profiles to the coverage gain, provided no window is changed by the minimum or maximum length
+(Corollary 3). Additional bounds describe how instability affects gradients and how estimation errors affect
+coverage, under stated assumptions (Lemma 1, Proposition 4). Numerical checks on four systems illustrate
+these results without model training.
+A separate study of 305 runs on three systems, with five seeds per configuration, tests whether greater
+coverage improves prediction at shared budgets and caps. Adaptation uses more trajectory data at additional
+cost without showing a consistent improvement in prediction; the paired confidence intervals also do not
+show that the schedules give equal prediction accuracy. We also compare against fixed windows and a
+penalty-coupled baseline, which do show accuracy differences between schedules. The cap and long-time
+evaluations show further limits. A smaller cap removes the drop in prediction accuracy observed on Lorenz-63
+at the larger budgets when adaptive windows extend beyond the FTLE measurement horizon. Checks of the
+instability estimates suggest a possible explanation, but the cap also changes window lengths, loss weights,
+computation, and sampled starting states. Every tested long Kuramoto–Sivashinsky (KS) rollout fails despite
+useful short-time prediction for most configurations. These comparisons separate the amount of trajectory
+used in training from the quality of the resulting model.
+2 Background and related work
+A Neural ODE models ˙x =fθ(x) with learned flow xθ(t;x0). Its rollout loss is
+Lroll(θ;W ) =
+m∑
+j=0
+ωjℓ(xθ(tj;x0),x⋆(tj;x0)), (1)
+where x0 is the initial state, ℓ is a pointwise loss such as the squared error between the two states, and the
+nonnegative quadrature weights ωj and nodes 0 = t0 <···<tm≤W cover [0,W ] and x⋆ is the reference
+trajectory. Training may use a single rollout per sampled state, as studied here, or several shorter windows
+coupled by discontinuity penalties, which split the window into penalized pieces. The penalties add to the
+loss when the end of one predicted piece does not match the start of the next.
+The horizon also determines the interval over which instability affects the rollout. For a chaotic flow φt, the
+largest Lyapunov exponent λ1 > 0 defines the timescale Tλ = 1/λ1. Finite-window stretching is measured by
+λFTLE(x0,τ) = 1 τ logσmax(Dφτ(x0)). (2)
+Here Dφτ(x0) is the Jacobian of the time-τ flow map with respect to the initial state, the tangent matrix, and
+σmax denotes its largest singular value, so the logarithm measures the maximal stretching of an infinitesimal
+perturbation over the horizon τ. Its variation across the attractor motivates local scheduling (Prasad &
+Ramaswamy, 1999; Shibata & Ishizaki, 1999). Parameter sensitivities follow a variational equation; Lemma 1
+bounds their effect on the gradient through integrated growth and additional prefactors. The FTLE of the
+true system that generated the data supplies a measurable proxy for the learned model’s instability, whose
+relation to that learned-model bound requires separate assessment.
+Lyapunov-guided training horizons have established precedents. Mikhaeil et al. (2022) relate chaotic dynamics
+to gradient growth and choose sparse teacher-forcing intervals using the largest Lyapunov exponent. MP-
+NODE (Chakraborty et al., 2024a) couples short windows with discontinuity penalties, using a global
+Lyapunov estimate to choose their lengths; WP-NODE (Li et al., 2025) uses weak-form residuals on fixed
+partitions. Multiple shooting and homotopy methods also couple windows (Turan & Jäschke, 2022; Iakovlev
+2
+
+=== PAGE 3 ===
+et al., 2023; Ko et al., 2023), while recent approaches progressively merge them (Persson et al., 2026) or extend
+discontinuity penalties to neural PDE surrogates (Chakraborty et al., 2024b). These methods extend beyond
+the scope of our theory for the one-rollout-per-state setting studied here. Other approaches change the data
+or dynamics used in training. CCF (Vejendla, 2025) selects trajectories using global dynamical quantities,
+and generalized teacher forcing (Hess et al., 2023) mixes teacher and model samples at a fixed horizon.
+LyaNet (Rodriguez et al., 2022), stabilized NODE (Linot et al., 2023), and gradient flossing (Engelken, 2023)
+regularize dynamics; invariant-measure objectives target long-time statistics (Jiang et al., 2023; Park et al.,
+2024; Schiff et al., 2024). Related work uses FTLEs for post-hoc network analysis (Storm et al., 2024) or
+classifier robustness (Wöhrer & Kuehn, 2026), and evaluates forecasting curricula (Teutsch & Mäder, 2022).
+Rollout length also matters in neural PDE and weather prediction. GraphCast increases training unrolls
+from one to twelve steps (Lam et al., 2023); List et al. (2025) examine unrolling, gradient propagation,
+and distribution shift. The pushforward trick trains on model-generated inputs while stopping gradients
+through the preceding prediction (Brandstetter et al., 2022), whereas PDE-Refiner denoises within each
+temporal prediction (Lippe et al., 2023). Related choices include backpropagation truncation in recurrent
+chaotic forecasters (Vlachas et al., 2020) and prescribed forecast targets in horizon forcing (Zhuang et al.,
+2025). The hybridizable integrator of Kinch et al. (2026) obtains conditional gradient bounds through a
+structure-preserving discretization.
+Prior work establishes that rollout length affects training (Mikhaeil et al., 2022; List et al., 2025) and that
+short-time accuracy does not ensure correct long-time behavior (Park et al., 2024; Schiff et al., 2024). Our
+specific contribution is to formalize and evaluate state-dependent allocation under a common instability
+budget. Budgets computed from the true system’s FTLE, matched between schedules together with the
+horizon cap, set the conditions for the training comparison. We measure the resulting coverage, computational
+cost, and prediction accuracy. The cap comparison and measurements of trajectory growth also bear on
+whether instability measured over a short window describes what happens over the longer windows used in
+training.
+3 Instability-constrained rollout scheduling
+3.1 Setup and sensitivity bound
+Assume full-state training trajectories x⋆ n(t) are generated by an unknown chaotic system, and let si denote
+a sampled start time on one such trajectory. We train a Neural ODE on segments of variable duration
+Wi∈ [Wmin,Wmax], and we call the upper limit Wmax the horizon cap. For segment i, define
+L(i) roll(θ;Wi) =
+mi∑
+j=0
+ωi,jℓ
+(
+xθ(ti,j;x⋆ n(si)), x⋆ n(si +ti,j) ) , (3)
+with mi + 1 quadrature nodes 0 = ti,0 <···<ti,mi≤Wi and weights ωi,j. Let Si(t) = ∂θxθ(t; x⋆ n(si)) denote
+the parameter sensitivity matrix; it satisfies
+˙Si(t) =∂xfθ(xθ(t))Si(t) +∂θfθ(xθ(t)), Si(0) = 0. (4)
+Write Φi(t,s) for the state-transition matrix of the homogeneous variational equation ˙z(t) = ∂xfθ(xθ(t)) z(t),
+so that
+Si(t) =
+∫ t
+0
+Φi(t,s)∂θfθ(xθ(s))ds. (5)
+The following bound explains why we limit the instability accumulated during a rollout: it relates that
+instability to the gradient used in training. The bound alone does not determine whether adaptive windows
+improve prediction.
+Assumption 1 (Local growth and Lipschitz constants). For segment i the quadrature weights satisfy ωi,j ≥ 0,
+and there exist a measurable local growth-rate proxy µi : [0,Wi] → R≥0 and constants CΦ,Bθ,Bℓ > 0 such
+3
+
+=== PAGE 4 ===
+that, for all 0 ≤s≤t≤Wi and j = 0,...,mi, with ∥·∥ the operator norm induced by the Euclidean norm,
+∥Φi(t,s)∥≤CΦ exp
+(∫ t
+s
+µi(r)dr
+)
+, (6)
+∥∂θfθ(xθ(t))∥≤Bθ, (7)
+∥∂xℓ(xθ(ti,j),x⋆(ti,j))∥≤Bℓ. (8)
+Lemma 1 (Sensitivity bound). Under Assumption 1,
+‖‖∇θL(i) roll ‖‖ ≤ CΦBθBℓ mi∑
+j=0
+ωi,j
+∫ ti,j
+0
+exp
+(∫ ti,j
+s
+µi(r)dr
+)
+ds. (9)
+In particular, if Λi(Wi) :=
+∫Wi
+0 µi(r)dr≤β, then
+‖‖∇θL(i) roll ‖‖ ≤ CΦBθBℓ (mi∑
+j=0
+ωi,jti,j
+)
+eβ. (10)
+The proof is in Appendix A.
+Remark 1 (Recovery of the global heuristic). If µi(t) ≡ ¯λ is constant, then Λi(Wi) = ¯λWi, so the budget
+rule Λi(Wi) ≤β reduces to the familiar global constraint Wi≤β/¯λ. The original “window proportional to
+Lyapunov time” heuristic is the constant-µ special case of the present formulation.
+3.2 Coverage-optimal allocation
+ConsiderabatchofB sampledsegmentswithcumulativeinstabilityprofiles Λi(W ) =
+∫W
+0 µi(r) dr, i = 1,...,B.
+Each Λi is non-decreasing and continuous in W. Each profile records the local growth rate integrated over a
+window of length W, measured in nats (natural-log units); a budget β is an upper limit on this integrated
+quantity. A rollout schedule is a vector W = (W1,...,WB)∈ [Wmin,Wmax]B.
+Definition 1 (Coverage and integrated instability). For a schedule W,
+C(W ) :=
+B∑
+i=1
+Wi, G(W ) := max 1≤i≤B Λi(Wi).
+C(W ) is the total trajectory length the learner integrates over; G(W ) is the worst-case integrated instability
+across the batch and, by Lemma 1, enters the gradient bound through eG(W ), alongside the stated prefactors
+and quadrature terms.
+Definition 2 (Budget-feasible set). For β≥ 0, the budget-feasible set is
+F(β) :={W∈ [Wmin,Wmax]B :G(W )≤β}.
+Definition 3 (Saturating horizon). For each segment i and budget β, the segment-wise saturating horizon,
+the longest window whose integrated instability stays within the budget, is
+W⋆ i (β) := max{W∈ [Wmin,Wmax] : Λi(W )≤β}, (11)
+which exists by continuity of Λi. Set W⋆(β) := (W⋆ 1 (β),...,W⋆ B(β)).
+We assume β is large enough that Λi(Wmin) ≤β for all i, so the feasible set is nonempty; otherwise Wmin
+must be reduced or the budget increased to make it nonempty.
+Theorem 2 (Coverage optimality under an instability budget). Fix a budget β≥ 0. Then:
+(i) W⋆(β)∈F(β).
+4
+
+=== PAGE 5 ===
+(ii) W⋆(β) is the unique maximizer of C onF(β).
+(iii) For any global schedule Wg = (Wg,...,Wg) with Wg∈F(β),
+Wg≤W⋆ min(β) := min i W⋆ i (β), C(W⋆)−C(Wg) =
+B∑
+i=1
+(
+W⋆ i (β)−Wg ) ≥ 0,
+with equality if and only if W⋆ i (β) = Wg for every i. In particular, against the largest feasible global
+window Wg = W⋆ min(β) the gap is zero if and only if all saturating horizons coincide, and positive
+otherwise.
+Every allowed window satisfies Wi≤W⋆ i , so choosing these longest windows gives the greatest total coverage.
+Full proofs are in Appendix A. The adaptive rule covers more trajectory data than the largest allowed
+constant window exactly when the longest allowed windows differ. Different instability profiles can still give
+equal window lengths: they may reach the budget at the same time, or all windows may reach the maximum
+allowed length first.
+Corollary 3 (Heterogeneity gap). Let W max g := miniW⋆ i (β) be the largest feasible global window, and let 1
+denote the all-ones vector in RB, so that W max g 1 is the constant schedule. Then the relative coverage gain of
+the adaptive rule over W max g is
+R(β) := C(W⋆)−C(W max g 1) C(W maxg 1) = ¯W⋆−W max g W maxg , ¯W⋆ := 1 B ∑ i W⋆ i (β). (12)
+This ratio is non-negative and vanishes if and only if all saturating horizons agree. Suppose in addition that
+the profiles are linear on the relevant range, Λi(W ) = µiW with effective rates µi > 0, and that no horizon is
+clipped by [Wmin,Wmax], so that W⋆ i (β) =β/µi. Then
+R(β) ≥ CV2 eff, CVeff := stdi(µi) meani(µi), (13)
+where the statistics are taken over the batch. The bound is deterministic and holds for every finite batch.
+The proof is in Appendix A.3. The bound is one-sided: a large CVeff guarantees a large gap under these
+assumptions, but a small CVeff does not bound the gap from above. The identity R + 1 = maxiµi 1/µ shows
+that the gap depends on extreme rates. Here 1/µ = 1 B ∑ i 1/µi is the batch mean of the reciprocal rates. For
+the schedule using FTLEs, µi = max{ˆλFTLE,i,L} replaces the estimated FTLE ˆλFTLE,i of segment i by a
+positive floor L whenever the estimate is smaller; this floor is equivalently a cap Wmax = β/L. The inequality
+concerns this effective rate’s coefficient of variation (CV, the ratio of standard deviation to mean), not the
+raw FTLE CV; both are reported in the numerical checks.
+3.3 Robustness to estimation error
+Theorem 2 assumes exact profiles. With estimated profiles, Proposition 4 gives sufficient conditions for
+feasibility under the true instability budget and bounds the coverage loss relative to the oracle schedule, the
+schedule computed from exact profiles.
+Proposition 4 (Robustness of the adaptive rule to estimation error). Let ˆΛi : [Wmin,Wmax] → R≥0 be a
+non-decreasing continuous estimator of Λi, and suppose
+⏐⏐ˆΛi(W )− Λi(W ) ⏐⏐≤ϵ ∀W∈ [Wmin,Wmax], i = 1,...,B, (14)
+for some uniform error bound ϵ≥ 0. Define the ϵ-shrunken estimated schedule
+~Wi(β;ϵ) := max
+{
+W∈ [Wmin,Wmax] : ˆΛi(W )≤β−ϵ
+}
+, (15)
+and assume β≥ϵ + ˆΛi(Wmin) for all i so that ~Wi is well-defined. Then:
+5
+
+=== PAGE 6 ===
+(i) (Feasibility under the true budget.) ~W (β;ϵ)∈F(β); equivalently, Λi(~Wi)≤β for every i.
+(ii) (Coverage gap.) Suppose in addition that each profile is Li-strongly increasing on [Wmin,Wmax], in
+the sense that µi(t) ≥Li > 0 for almost every t. Then for every i, either ~Wi = Wmax (in which case
+W⋆ i (β) = ~Wi and the gap is zero) or
+0≤W⋆ i (β)−~Wi(β;ϵ)≤ 2ϵ Li , (16)
+and consequently
+C
+(
+W⋆(β) ) −C (~W (β;ϵ) ) ≤ 2ϵ B∑
+i=1
+1
+Li
+. (17)
+The proof is in Appendix A.4. The bound on lost coverage scales linearly with profile error and inversely
+with the lower growth rates Li. Applying it requires a uniform error bound, budget shrinkage, and the stated
+feasibility conditions; true-system estimates or a gradually increasing budget (the warm-up of Section 3.4)
+alone do not supply these conditions. Section 4.2 checks the proposition numerically on all four benchmark
+systems (Table 3).
+3.4 The schedule in practice
+The training study implements the one-rollout-per-state rule using estimated instability, window lengths
+rounded to whole model steps, and groups of windows with the same length. Throughout, the budget is
+computed from the FTLE of the true system that generated the data, which stands in for the learned model’s
+unknown instability. We call this value the nominal budget: it is the value the proxy assigns to a window,
+not a certified bound on the learned model’s sensitivity. The comparisons use the same nominal budgets
+and caps, rather than exact learned-model sensitivities or accuracy at fixed compute. Schedules that split
+the window into penalized pieces remain outside the theorem’s feasible set. For a sampled start x⋆ n(si) and
+estimated profile ˆµi(t), the ideal training horizon is
+Wi = max
+{
+W∈ [Wmin,Wmax] :
+∫ W
+0
+ˆµi(r)dr≤βk
+}
+, (18)
+where a budget warm-up raises the budget gradually with optimizer update k according to
+βk =βmin + (βmax −βmin)
+(
+1−e−k/k0 ) . (19)
+Here βk is the limit we choose at update k, while ˆµiWi is the estimated amount of instability used by a
+particular window. In the experiments, βmin = 0.25βmax and k0 is 10% of the update ceiling, the maximum
+number of training updates. The implemented step count is Ni = max{5,⌊Wi/∆tm⌋}, where ∆tm is the
+model step. Rounding down preserves feasibility when the ideal window is feasible; the five-step minimum
+can violate the budget, and those cases are audited. All training runs use the FTLE of the true system,
+ˆλFTLE,i(τ) = 1 τ logσmax ( Dφτ(x⋆ n(si)) ) , (20)
+computed by propagating the full tangent matrix with periodic scalar rescaling and taking its largest singular
+value at τ. This measures maximal endpoint stretch, unlike the stretch of one random tangent direction
+(Appendix B). We use ˆµi(t) = max{ˆλFTLE,i(τ),L}, where training sets L to the larger of 10−3 and the
+smallest positive training FTLE. The separate coverage checks use percentile floors. Appendix B.2 reports
+running endpoint stretches, and Appendix D describes an unevaluated model-based alternative.
+We fix the measurement horizon at τ = Tλ/2 so that the instability estimate can be computed before the
+window length is chosen. An estimate based on the start and end of this interval can miss larger growth
+within it, and its accuracy over longer windows is not guaranteed. It also describes the true system rather
+than the learned model. We therefore test different values of Wmax/τ. Neither keeping windows within
+6
+
+=== PAGE 7 ===
+τ nor observing a large variation in rates across starting states (a large CV) establishes the error bound
+required by Proposition 4. To limit the number of distinct window lengths in a batch, we sort the window
+lengths into q = 4 groups and use the shortest window in each group. This cannot increase the estimated
+instability of any segment. Using the mean length of each group instead gave a worst-case batch budget
+Λmax := maxi ˆµiWi = 2.6 at nominal β = 1 in a preliminary check. Each segment’s mean-squared rollout
+error is weighted by ¯W/Wi, where ¯W is the mean window length of the batch, reducing the relative weight of
+longer windows. An unweighted ablation assesses this choice, which does not cancel the sensitivity factors in
+Lemma 1. Algorithm 1 summarizes the smaller-cap implementation.
+4 Experiments
+Numerical checks first examine the coverage gain and the robustness to estimation error, under the stated
+assumptions, on four systems. Training experiments then measure coverage, cost, and prediction on three
+systems, with cap comparisons and long-time evaluation testing the scope of the findings.
+4.1 Setup
+We use Lorenz-63 (L63) (Lorenz, 1963), Rössler (Rössler, 1976), Lorenz-96 (L96) at N=40 (Lorenz, 1996), and
+Kuramoto–Sivashinsky (KS) at L=22, N=64. The four systems span an FTLE CV∈[0.11, 0.75] at τ = Tλ/2.
+The working reference values λref 1 in Table 1 define Tλ = 1/λref 1 and all normalized horizons. Rössler appears
+only in the numerical checks of the theory; the three training systems also have a data estimate of the
+asymptotic λ1 for comparison with the learned models.
+The coverage checks compare the adaptive schedule with the largest feasible constant window on 4000 attractor
+samples per system at three FTLE horizons, including a sweep of the instability floor. Separate checks
+inject bounded errors to test Proposition 4, use Gaussian errors as a stress test, and measure true-system
+endpoint stretch. These calculations involve no learned model (Appendix B). On Lorenz-63, Lorenz-96 and
+KS we fix the model and training protocol within each system and compare five schedule families, with
+five seeds per configuration. Constant windows of W∈{0.1, 0.25, 0.5, 1, 2}Tλ (up to 1 Tλ on KS) span the
+instability-budget axis. The constant window at the same budget uses W max g (β) = β/ maxi∈batch ˆµi, for
+β∈{0.5, 1, 2}, before clipping to the window bounds. When the minimum window is feasible, this gives the
+largest feasible constant window in Theorem 2(iii), subject to discretization. Here “constant” means that
+every segment in a batch uses the same window length. That length can change between training updates as
+the budget and the sampled states change. This differs from the constant windows of 0.1 to 2Tλ listed above,
+whose lengths stay the same throughout training. The adaptive rule W⋆ i (β) is run at the same three budgets
+with the same warm-up βk as its constant counterpart. Both rules are run with the maximum horizon Wmax
+set to the FTLE horizon τ = Tλ/2, so that the profile is never extrapolated, and on Lorenz-63 and Lorenz-96
+also with Wmax = 2Tλ, which extrapolates it four times beyond τ; every pair compared in this paper shares
+its budget, its warm-up and its Wmax.
+An ablation of the adaptive rule at Wmax = τ drops the inverse-window loss weighting of Section 3.4
+(“unweighted”). The global-Lyapunov ramp raises a constant window from 0.1 to 1 Tλ over training. MP-
+NODE (Chakraborty et al., 2024a) is run with K∈{2, 3, 5} chunks of a 1 Tλ window (K∈{3, 5} on KS),
+each chunk re-initialized from data with a unit-weight end-of-chunk discontinuity penalty. This is 24 schedules
+and 120 runs on each of Lorenz-63 and Lorenz-96 and 13 schedules and 65 runs on KS, where windows beyond
+1 Tλ and the extrapolated rules were not run because of computational limits. Every run logs the realized
+worst-case budget Λmax = maxi ˆµiWi of the batch and the pre-clipping gradient norm every ten updates
+and at the final update. We audit the fraction of logged batches whose worst segment exceeds the nominal
+budget, including violations caused by the five-step minimum (Section 4.3).
+For each system one long post-transient orbit is split into disjoint training, validation, reference, and test
+windows, and the true-system FTLE at τ = Tλ/2 is precomputed along the training window. The model
+is fixed across schedules within each system: a multilayer perceptron on Lorenz-63 and a periodic one-
+dimensional convolutional field on Lorenz-96 and KS, integrated with fixed-step RK4 at the data step (on KS
+at twice the data step, with the loss on every second data point, which halves the number of integration steps
+7
+
+=== PAGE 8 ===
+System λ1 (ref.) λ1 (data) Tλ CV at τ=Tλ/2 CV at τ=Tλ CV at τ=2Tλ
+Lorenz-63 0.866 0.907 1.155 0.754 0.559 0.400
+Rössler 0.066 – 15.152 0.532 0.413 0.423
+Lorenz-96 (N=40) 1.733 1.713 0.577 0.106 0.142 0.165
+Kuramoto–Sivashinsky (N=64, L=22) 0.057 0.054 17.544 0.118 0.184 0.227
+Table 1: FTLE heterogeneity from 4000 full-tangent-matrix samples per system. The working reference λ1
+defines Tλ and all normalized horizons. The data estimate uses 1000 time units of Benettin integration and
+differs from it by 1–5.3%; the shared reference rescales all schedules within a system equally. The listed CVs
+concern raw FTLEs; Table 2 reports the floored-rate CV used in Corollary 3. The heterogeneity ordering
+does not follow system dimension.
+for a rollout of the same duration). Training uses AdamW with the same settings for every schedule within a
+system and a minimum window Wmin of five model steps. The checkpoint with the best validation rollout
+loss over Tλ/2 is kept; training stops after a fixed number of validation checks without improvement, but not
+before a minimum number of updates, and evaluation uses the selected checkpoint. The test windows are
+not used for model selection. Window sizes, layer sizes, learning rates, batch sizes, and stopping counts are
+listed in Appendix E. Several L63 schedules and two KS runs reach the update ceiling, and L96 selects its
+checkpoints during warm-up (Section 4.4). One run takes 0.3–14 hours on an A100 shared by two to five
+runs, for about 880 hours of summed process time.
+Prediction error is the root-mean-square error over coordinates, each coordinate normalized by its standard
+deviation on the training trajectory (NRMSE; Appendix E gives the formula). Training losses average the
+same squared normalized errors over rollout steps and coordinates. Valid time is the first time this error
+exceeds 0.3 (also 0.5), evaluated at every model step over the 50 test windows of 15 Tλ and reported in units
+of Tλ; no rollout in the study reached the end of its window below the threshold, so no valid time is censored.
+Paired differences between the adaptive rule and the constant window at the same budget are computed seed
+by seed and reported with 95% confidence intervals from the t distribution on four degrees of freedom.
+Long-time behavior is measured separately on three 200 Tλ free rollouts per run. Failure is the first non-finite
+state or a state whose maximum absolute coordinate exceeds five times the maximum absolute coordinate
+of the reference trajectory. We report the failure fraction and first-failure time, the time at which a long
+rollout first meets this criterion. For a rollout that fails, we compute the MMD, power-spectrum error, and
+Lyapunov estimate defined below from the initial part ending 2Tλ before failure. This usable part must
+contain at least 20Tλ of data. We compute the marginal maximum mean discrepancy (MMD) to compare
+the distributions of state values. We use relative power-spectrum L2 error to compare how variability is
+distributed across frequencies. We also estimate the largest learned Lyapunov exponent using Benettin’s
+algorithm (Benettin et al., 1980) with autodiff Jacobian-vector products. The exponent is compared with the
+true-system estimate from the same algorithm. Statistics from the usable parts of the rollouts include the
+number of rollouts or runs that contributed.
+4.2 Heterogeneity and the coverage gap
+For each system we generated a long post-transient reference trajectory and computed λFTLE(x0,τ) at n=4000
+sampled points from the full tangent matrix (Section 3.4), sweeping τ∈{0.5, 1.0, 2.0}Tλ. Table 1 separates
+the heterogeneous L63 and Rössler systems from L96 and KS. At τ = Tλ/2, their CVs span 0.11–0.75. L63’s
+CV decreases to 0.40 at 2Tλ, where it is close to Rössler’s 0.42; L96 and KS remain between 0.11 and 0.23
+across the measured horizons. Thus the dependence of heterogeneity on measurement horizon differs across
+systems.
+To evaluate Corollary 3, set β = τ ¯λFTLE, where ¯λFTLE is the mean FTLE over the 4000 samples, so that the
+budget equals the mean stretch over one measurement horizon, and µi = max{ˆλFTLE,i,L}, with L at the
+10th percentile of positive FTLEs. This floor bounds the longest assigned window, Wmax = β/L, and handles
+non-positive rates, observed in 0.2% of L63 samples at τ = Tλ/2 and 2% of Rössler samples at τ = Tλ, with
+none elsewhere in this grid. We compare the realized gap R = ¯W⋆/W max g − 1, where W max g = miniW⋆ i , with
+the lower bound CV2 eff. The effective CV uses the floored rates, while the raw CV describes the measured
+8
+
+=== PAGE 9 ===
+Figure 1: Verification of Corollary 3. Realized relative coverage gap R = ¯W⋆/W max g − 1 (filled markers)
+vs. the raw FTLE coefficient of variation CV(ˆλFTLE) across four benchmark systems at three horizons each
+(τ∈{Tλ/2, Tλ, 2Tλ}, n=4000 attractor samples per cell, floor at the 10th percentile). Hollow markers show
+the proven lower bound CV2 eff for the same cell, evaluated at the effective (clipped) CV; the dashed line is
+CV2 as a function of the horizontal axis for reference. Every filled marker lies above its hollow counterpart.
+Across the twelve cells the gap increases with CV (Pearson r = 0.90).
+FTLE distribution. The inequality holds in all twelve cells (Table 2), with realized gaps 0.55–6.8, or 10–55
+times the lower bound. The adaptive-to-constant coverage ratio reaches 7.8 on L63 and 1.5–2.6 on L96 and
+KS. Across the pooled cells, R correlates with raw CV (r = 0.90; r = 0.93 for logR), but their ordering is not
+identical at every horizon. In particular, at 2Tλ L63 has a larger gap than Rössler despite a slightly smaller
+CV. The loose bound reflects the dependence of R + 1 = maxiµi 1/µ on extreme rates.
+The floor controls the magnitude of this opportunity (Table 6). At τ = Tλ/2, increasing its percentile from 1
+to 50 reduces L63’s gap from 9.2 to 3.3, but changes L96 and KS only from 0.56 to about 0.5. The bound and
+system ordering persist across this floor sweep. Thus the large gains on heterogeneous systems depend on the
+maximum window allowed on low-instability segments; they are not determined by CV alone. Section 4.3
+tests the cap’s effect on prediction.
+We also check Proposition 4 directly (Table 3). Starting from the true system’s FTLE table on each benchmark,
+we add a random error of size up to ϵ/Wmax to every rate, so that the accumulated instability over any
+allowed window is in error by at most ϵ, shrink the budget by ϵ as the proposition prescribes, and record
+whether every segment still respects the true budget and how much coverage is lost relative to the schedule
+computed from the exact rates. Across error sizes from about 1% to over 50% of the budget, all 26 cells remain
+feasible and the coverage loss is 50–54% of the proposition’s bound. Gaussian errors, whose accumulated
+error can exceed ϵ and so fall outside the proposition’s assumption, occasionally violate feasibility. These
+checks confirm the proposition’s arithmetic on linear true-system profiles; they do not establish the accuracy
+of any estimator or learned model. Separate endpoint-stretch measurements describe true-system growth, not
+9
+
+=== PAGE 10 ===
+Table 2: Numerical check of Corollary 3 on four benchmark systems at three measurement horizons each.
+Each cell uses 4000 sampled states; rates below the 10th percentile of positive FTLE values are raised to that
+floor. CV is the spread (coefficient of variation) of the raw FTLE values from Table 1, and CVeff the same
+spread after flooring. W max g is the longest constant window that the most unstable sampled state allows, ¯W⋆
+the mean window of the adaptive rule at the same budget, and the realized gap is their ratio minus one. The
+gap exceeds the proven lower bound CV2 eff in every cell. Horizons are in ODE time units.
+System τ/Tλ CV CVeff W max g ¯W⋆ realized gap bound CV2 eff
+L63 0.5 0.754 0.737 0.131 1.022 6.82 0.543
+1.0 0.559 0.534 0.230 1.465 5.37 0.286
+2.0 0.400 0.373 0.519 2.527 3.87 0.139
+Rössler 0.5 0.532 0.524 2.438 9.215 2.78 0.275
+1.0 0.413 0.341 6.785 16.326 1.41 0.116
+2.0 0.423 0.380 12.349 34.814 1.82 0.145
+L96 (N=40) 0.5 0.106 0.100 0.187 0.290 0.55 0.010
+1.0 0.142 0.134 0.340 0.584 0.72 0.018
+2.0 0.165 0.156 0.669 1.174 0.75 0.024
+KS (L=22) 0.5 0.118 0.116 5.681 8.858 0.56 0.014
+1.0 0.184 0.181 8.863 17.949 1.03 0.033
+2.0 0.227 0.224 14.098 36.479 1.59 0.050
+Table 3: Numerical check of Proposition 4 on four systems, 2000 sampled states each and 20 random error
+draws per cell. Each rate is perturbed by an error of size up to ϵ/Wmax, so that the accumulated instability
+over any allowed window is in error by at most ϵ, and the budget is shrunk by ϵ, as the proposition prescribes.
+Feasibility is the fraction of segments whose true instability stays within the budget, and the bound ratio is
+the realized coverage loss divided by the proposition’s bound 2ϵ∑ i 1/Li; both are reported over the range of
+ϵ tested. The last two columns repeat the test with Gaussian errors, whose accumulated error can exceed ϵ
+and therefore fall outside the proposition’s assumption. Appendix B.3 gives the full protocol.
+System β ϵ feasibility (bounded) bound ratio Gaussian, ϵ ≤ 0.4 Gaussian, ϵ ≥ 0.8
+L63 1.43 0.02–0.8 100% 51–54% 99.85–99.95% 100%
+Rössler 1.36 0.02–0.8 100% 51–53% 99.35–99.95% 100%
+L96 (N=40) 1.62 0.02–1.6 100% 50–52% 98.55–99.90% 100%
+KS (L=22) 2.54 0.02–1.6 100% 52–54% 98.40–99.80% 100%
+the learned-model gradient bound. Appendix B gives that diagnostic, the full robustness protocol, and the
+floor-sweep table.
+4.3 Coverage, compute, and accuracy at the same instability budget
+Table 4 presents the same-budget comparisons; Figure 2 and Appendix C place them in the full schedule
+grid. Within each pair, the seed-mean final-batch budgets agree to within 0.06 nats. Both schedules use the
+same rates, warm-up, and cap. The five-step minimum is the exception to nominal feasibility. On L63 at
+β = 0.5, it binds on 2–3% of segments, putting 3–7% of post-warm-up batches above budget by at most
+5.3%. No exceedance is observed at larger budgets or on L96 and KS in the available post-warm-up audits;
+L96 contributes only one update per run, and KS runs stopping before this phase contribute none. During
+warm-up, the minimum binds on up to 59% of batches at β = 0.5 and 9% at β = 1. These batches lie
+outside the theorem’s feasible set, so the training comparisons concern the same nominal budgets with this
+implementation exception.
+With Wmax = τ, adaptive-minus-constant valid-time differences on L63 are −0.10, +0.13, and +0.54Tλ at
+β = 0.5, 1, 2, with paired 95% confidence intervals [−0.69, 0.49], [−0.52, 0.78], and [−0.05, 1.13]. The KS
+differences are +0.09, +0.14, and −0.04Tλ, with interval half-widths 0.2–0.35; every L96 pair differs by at
+10
+
+=== PAGE 11 ===
+Table 4: Adaptive and constant schedules at the same budget. For each budget β, we compare the adaptive
+rule W⋆(β) with the largest constant window feasible for the worst segment of the batch, W max g (β), at the
+same budget and the same maximum horizon. Valid time is reported in units of Tλ as the mean ± standard
+deviation across five seeds, using an NRMSE threshold of 0.3. The displayed Λmax is the seed mean of the
+final training batch’s maximum budget; it is not a sensitivity measurement at the selected checkpoint. ∥∇L∥
+is the seed mean of the final pre-clipping gradient norm. On Lorenz-63 and Lorenz-96 both rules are run with
+Wmax at the FTLE horizon τ = Tλ/2 and extrapolated to 2Tλ, and the capped adaptive rule also without
+the inverse-window loss weighting (“unweighted”); on KS only Wmax = τ fit within the computational limits.
+Lorenz-63
+β schedule Λmax ∥∇L∥ tvalid/Tλ
+0.5 W max g (β=0.5), Wmax=0.5Tλ 0.46 9.2e−5 4.23± 0.38
+W⋆(β=0.5), Wmax=0.5Tλ, inverse-window weighted 0.49 8.5e−4 4.13± 0.09
+W⋆(β=0.5), Wmax=0.5Tλ, unweighted 0.49 7.0e−4 4.05± 0.35
+W max g (β=0.5), Wmax=2Tλ 0.46 1.1e−4 4.24± 0.14
+W⋆(β=0.5), Wmax=2Tλ, inverse-window weighted 0.49 6.9e−4 4.07± 0.41
+1 W max g (β=1), Wmax=0.5Tλ 0.95 3.3e−4 4.20± 0.19
+W⋆(β=1), Wmax=0.5Tλ, inverse-window weighted 0.99 2.2e−3 4.33± 0.51
+W⋆(β=1), Wmax=0.5Tλ, unweighted 0.98 2.2e−3 4.15± 0.32
+W max g (β=1), Wmax=2Tλ 0.95 3.6e−4 4.41± 0.09
+W⋆(β=1), Wmax=2Tλ, inverse-window weighted 0.97 6.5e−2 2.67± 0.16
+2 W max g (β=2), Wmax=0.5Tλ 1.96 7.1e−4 4.16± 0.37
+W⋆(β=2), Wmax=0.5Tλ, inverse-window weighted 1.96 5.0e−3 4.70± 0.45
+W⋆(β=2), Wmax=0.5Tλ, unweighted 1.95 4.1e−3 4.30± 0.15
+W max g (β=2), Wmax=2Tλ 1.93 1.1e−3 4.36± 0.30
+W⋆(β=2), Wmax=2Tλ, inverse-window weighted 1.96 9.8e−1 1.96± 0.17
+Kuramoto–Sivashinsky
+β schedule Λmax ∥∇L∥ tvalid/Tλ
+0.5 W max g (β=0.5), Wmax=0.5Tλ 0.47 2.5e−3 2.17± 0.21
+W⋆(β=0.5), Wmax=0.5Tλ, inverse-window weighted 0.48 9.4e−3 2.26± 0.12
+1 W max g (β=1), Wmax=0.5Tλ 0.96 1.8e−2 2.17± 0.17
+W⋆(β=1), Wmax=0.5Tλ, inverse-window weighted 0.97 4.7e−2 2.31± 0.10
+2 W max g (β=2), Wmax=0.5Tλ 1.96 4.5e−2 2.29± 0.13
+W⋆(β=2), Wmax=0.5Tλ, inverse-window weighted 1.94 1.3e−1 2.25± 0.18
+Lorenz-96 (N=40)
+β schedule Λmax ∥∇L∥ tvalid/Tλ
+0.5 W max g (β=0.5), Wmax=0.5Tλ 0.44 2.4e−3 1.37± 0.01
+W⋆(β=0.5), Wmax=0.5Tλ, inverse-window weighted 0.47 3.5e−3 1.37± 0.01
+W⋆(β=0.5), Wmax=0.5Tλ, unweighted 0.47 3.6e−3 1.37± 0.01
+W max g (β=0.5), Wmax=2Tλ 0.42 2.6e−3 1.39± 0.02
+W⋆(β=0.5), Wmax=2Tλ, inverse-window weighted 0.48 4.9e−3 1.39± 0.02
+1 W max g (β=1), Wmax=0.5Tλ 0.93 1.0e−2 1.39± 0.02
+W⋆(β=1), Wmax=0.5Tλ, inverse-window weighted 0.95 1.6e−2 1.38± 0.02
+W⋆(β=1), Wmax=0.5Tλ, unweighted 0.95 1.6e−2 1.37± 0.02
+W max g (β=1), Wmax=2Tλ 0.92 9.7e−3 1.38± 0.02
+W⋆(β=1), Wmax=2Tλ, inverse-window weighted 0.96 1.5e−2 1.37± 0.03
+2 W max g (β=2), Wmax=0.5Tλ 1.89 4.7e−2 1.37± 0.02
+W⋆(β=2), Wmax=0.5Tλ, inverse-window weighted 1.89 5.8e−2 1.38± 0.01
+W⋆(β=2), Wmax=0.5Tλ, unweighted 1.89 5.7e−2 1.38± 0.01
+W max g (β=2), Wmax=2Tλ 1.89 3.4e−2 1.37± 0.02
+W⋆(β=2), Wmax=2Tλ, inverse-window weighted 1.91 5.6e−2 1.38± 0.02
+most 0.01Tλ, with half-width at most 0.05. The unweighted L63 rule reaches 4.05, 4.15, and 4.30Tλ, within
+0.2Tλ of its constant counterpart. The smaller-cap comparisons establish no consistent advantage in five
+11
+
+=== PAGE 12 ===
+Figure 2: Prediction against the budget realized in the final training batch for every training schedule (mean
+± standard deviation over five seeds). Hollow markers use Wmax = τ = Tλ/2, filled markers Wmax = 2Tλ,
+and crosses omit inverse-window weighting. Thin lines connect adaptive and constant schedules at the same
+budget and cap. L63 shows poorer prediction for long single rollouts and large-cap adaptive runs at β≥ 1;
+its highest means occur for MP-NODE with K = 3, 5. Similar means elsewhere do not establish equivalence.
+seeds. Their intervals include zero but also permit meaningful gains, up to 1.13Tλ on L63 and 0.46Tλ on KS.
+Equivalence would require a prespecified practical margin and enough precision to assess it.
+The coverage gain is large. At Wmax = τ, adaptive-to-constant ratios of seed-mean final-batch horizons are
+4.3, 3.3, and 2.1 on L63 at β = 0.5, 1, 2, about 1.3 on KS, and 1.1–1.2 on L96. These implemented ratios
+reflect the grouping of windows by length (Section 3.4), discretization, and minimum-window exceptions and
+are not predicted by the CV bound alone. The nominal ungrouped L63 schedule would exceed the cap on
+20%, 43%, and 76% of sampled states; on L96 at β = 2, 47% of logged segments reach the cap, while no
+logged KS adaptive segment does so. Collecting this coverage requires 2.3–3.9 times as many model steps per
+optimizer update on L63 and 1.2–1.3 times on L96 and KS. Wall-clock cost per update rises by 3.6–4.7 times
+on L63 and KS and 2–4 times on L96, because unequal horizons require separate rollout groups. Thus the
+coverage gains incur additional work without a clear improvement in prediction accuracy under this training
+protocol.
+Increasing the L63 cap to 2Tλ changes the outcome. At β = 1, 2, adaptive-minus-constant valid-time
+differences are −1.74Tλ [−2.00,−1.48] and −2.40Tλ [−2.68,−2.11], with degradation in every seed. Final
+gradient norms are 0.07 and 1.0, versus 4 × 10−4 and 10−3 for the constant counterparts, despite nominal
+realized budgets of 0.97 and 1.96 nats. These gradients also depend on losses, parameters, and sensitivity
+prefactors and therefore do not measure the true instability budget. To investigate a possible role for proxy
+error, we compare the FTLE tables of Section 4.2, whose 4000 sample states are the same at every τ. On
+Lorenz-63 the rate of a segment over τ = Tλ/2 has correlation 0.26 with its rate over 2Tλ. The decile of
+segments with the lowest rate over Tλ/2, mean 0.29, has a rate over 2Tλ of 1.05, so a window of 2Tλ on those
+states has mean true-system endpoint stretch 2.41 nats, compared with the short-rate proxy’s mean 0.66 nats.
+The adaptive rule assigns exactly those segments its longest windows. On the nominal schedule computed on
+the same states, before grouping windows by length and separate from the window lengths recorded during
+training, the rule sends 43% of states beyond τ and 9% to the 2Tλ cap at β = 1, and 76% and 20% at β = 2.
+A complementary diagnostic evaluates rates over horizons covering the assigned windows. Choose the smallest
+saved horizon τ∗∈{Tλ/2,Tλ, 2Tλ} covering the assigned window and compute Wiˆλi(τ∗). For β = 1 and 2,
+this diagnostic has 95th percentiles 2.71 and 3.30 nats and maxima above 8. At the exact 2Tλ cap, the mean
+true-system endpoint stretches are 2.43 and 2.49 nats, compared with nominal means 0.60 and 1.12. For
+intermediate windows, multiplying a longer-horizon rate by Wi remains a proxy; it is not an exact endpoint
+measurement at Wi. At β = 0.5, only 3% of states reach the cap and the corresponding training comparison
+shows no clear degradation (4.07 versus 4.24). These discrepancies do not supply the learned-flow uniform
+error bound required by Proposition 4; its sufficient condition neither certifies feasibility here nor predicts
+failure when unverified.
+12
+
+=== PAGE 13 ===
+Table 5: Long-rollout behavior of every trained model. Each run integrates three 200 Tλ rollouts from different
+starting states. A rollout fails when it becomes non-finite or exceeds five times the largest reference amplitude.
+Entries show ranges across schedule means. Failure summaries use all five seeds. The time to first failure is
+the mean time at which a rollout fails; 200 indicates that no rollout failed during evaluation. The learned
+Lyapunov exponent error, marginal MMD (a distance between the learned and reference state distributions),
+and power-spectrum error are computed from complete rollouts when no failure occurs and usable initial parts
+when a rollout fails. For KS, only runs with a sufficiently long usable part contribute to these three statistics.
+The contributing seed counts are given in Appendix C. The two long constant windows on Lorenz-63 are
+listed separately because their rollouts stay bounded but settle on a different attractor from the true one.
+System
+schedules
+(runs)
+rollouts
+reaching 200Tλ
+time to first
+failure (Tλ) |ˆλ1 −λ1|
+marginal MMD
+(×10−3) power-spectrum error
+Lorenz-63 (valid time > 1Tλ) 22 (110) all 200 (none) 0.011–0.023 0.5–2.9 0.16–0.25
+Lorenz-63 (1, 2Tλ windows) 2 (10) all 200 (none) 1.24–1.62 196–376 0.72–0.99
+Lorenz-96 (N=40) 24 (120) all 200 (none) 0.068–0.222 1.7–2.5 0.08–0.12
+Kuramoto–Sivashinsky 13 (65) none 13–28 0.006–0.021 1.3–11.3 0.20–0.66
+Long constant L63 windows also perform poorly: W = 1, 2Tλ yield 0.54 ± 0.36 and 0.35 ± 0.16Tλ at final
+budgets of about 8 and 18 nats. On L96, large-cap adaptive configurations reach 1.37–1.39Tλ. Their nominal
+windows, computed on the 4000-sample FTLE tables of Section 4.2, do not reach the 2Tλ cap, and the mean
+long-horizon true-system rate is below the short-horizon mean. This does not certify conservative error for
+every state or explain the training outcome, which also reflects early checkpoint selection. The cap is the only
+configuration change between the two adaptive versions: budgets, warm-up, window grouping, and seeds are
+shared. Reducing it removes the observed L63 degradation at the larger budgets, but also changes window
+lengths, loss weighting, compute, and sampled starts. The experiment therefore supports the smaller cap
+for this setup without isolating profile extrapolation as the cause or establishing a general safety condition.
+The CV across starting states does not, by itself, show whether the estimates remain accurate over longer
+windows or whether training will fail.
+4.4 Broader schedule comparisons
+The wider grid shows effects that the paired adaptive comparisons do not resolve. On L63, constant windows
+of 0.1–0.5Tλ reach 4.05–4.72Tλ, the six same-budget constant windows reach 4.16–4.41Tλ, and the ramp
+reaches 4.41±0.33Tλ. The MP-NODE schedules reach 4.15±0.14, 5.08±0.24, and 5.13±0.16Tλ at K = 2, 3, 5.
+The latter two have the highest means, about 0.4Tλ above the best single-window result, at six times those
+constant windows’ cost per update. The K = 2, 3 runs and the 0.5Tλ constant window reach the update
+ceiling in every seed; K = 5 does so in three of five. Their validation-selected performance could change with
+further training.
+Two exploratory paired comparisons illustrate this variation. At the same nominal total window and
+approximately equal forward work, K = 3 exceeds K = 2 by 0.92Tλ [0.54, 1.30]. The 0.5Tλ constant window
+exceeds 0.1Tλ by 0.66Tλ [0.11, 1.21]. These nominal intervals, together with the poor long-window results,
+preclude a general conclusion that rollout allocation is unimportant. Most KS configuration means lie near
+2.2–2.4Tλ. The 1Tλ constant window reaches 2.16 ± 0.08Tλ with a final budget of 7 nats and gradient norm 3,
+taking 9–14 hours per seed. MP-NODE with K = 5 reaches 2.36 ± 0.10Tλ, while K = 3 reaches 1.80 ± 0.86Tλ,
+including one seed at 0.10Tλ. These means and seed variation do not establish equality across schedules.
+On L96, all schedules reach 1.37–1.39Tλ except the 2Tλ constant window at 1.30 ± 0.01Tλ. All 120 runs select
+checkpoints at steps 600–4,000 and stop at the 15,000-step minimum (Appendix E). Budgeted schedules are
+therefore evaluated at 34–66% of their target budgets, during a warm-up starting at 25%, rather than after
+the schedules reach their target budgets. Appendix C gives every configuration’s results at both prediction
+thresholds. The per-segment gradient diagnostics in Appendix B.4 are descriptive: their horizontal axis is the
+true-system FTLE proxy, which does not test the learned-model bound in Lemma 1.
+13
+
+=== PAGE 14 ===
+4.5 Long-time behavior beyond short-time prediction
+Table 5 summarizes the long-rollout statistics. On Lorenz-63 and Lorenz-96 every run with a valid time above
+1 Tλ produces 200 Tλ rollouts that remain finite and bounded under the evaluation criterion (five times the
+maximum absolute reference amplitude). Averaged over seeds per schedule, the learned Lyapunov exponent
+is within 0.01 to 0.023 of the true 0.907 on Lorenz-63 and within 0.07 to 0.14 of the true 1.71 on Lorenz-96
+(0.22 for the 2 Tλ window), the marginal MMD is 0.5 to 3 × 10−3, and the power-spectrum error is 0.16 to
+0.25 on Lorenz-63 and 0.08 to 0.12 on Lorenz-96. These configuration means are descriptive and do not
+establish equivalence of long-time statistics across schedules. The Lorenz-63 models trained with the 1 and
+2Tλ constant windows predict poorly but remain bounded. They settle on a different attractor from the true
+one, with power-spectrum errors of 0.7 to 1.0, MMDs of 0.2 to 0.4 and Lyapunov errors of 1.2 to 1.6.
+On KS, most configurations have mean valid times near two Lyapunov times, but all evaluated models
+eventually cross the long-rollout failure criterion: none of the 195 independently integrated rollouts survives
+the full 200 Tλ. Their first-failure times run from 3 to 66 Tλ with median 16 and mean 19, and the schedule
+means range from 13 (MP-NODE, K=3) to 28 Tλ (the 0.1 Tλ window), with seed-to-seed spreads as large
+as the differences between schedules (Table 10). Within a run the three rollouts, started from different
+states, cross the failure criterion within a median range of 1.6Tλ of one another. This describes variation over
+the three tested starts per run and does not establish independence from the starting state. For KS, the
+Lyapunov error, marginal MMD, and power-spectrum error are computed only from rollouts with sufficiently
+long usable data before failure. These results therefore describe a subset of the evaluated rollouts. For this
+subset, the schedule means give Lyapunov errors of 0.006 to 0.021 for a true exponent of 0.054, marginal
+MMDs of 1.3 to 11 × 10−3, and power-spectrum errors of 0.20 to 0.66. For KS, we integrated each rollout
+separately so that a failure in one rollout did not stop the others. The schedule-mean failure horizons should
+be interpreted alongside their seed variation, not as evidence that schedule effects are absent.
+5 Discussion and limitations
+5.1 Main findings
+The theory shows how to use more trajectory data while staying within a chosen instability limit. The
+training study achieves this greater coverage at additional cost, but whether it improves prediction remains
+uncertain. The paired confidence intervals still allow meaningful gains or losses in prediction accuracy, and
+comparisons with other schedules show differences in accuracy. The paired comparisons therefore do not show
+that the schedules give equal prediction accuracy or that the choice of window length is unimportant.
+Variation in instability across starting states does not indicate whether a rate measured over a short window
+also describes a longer one. The rate measurements and cap experiment help separate these questions. In
+the 4000-sample FTLE tables of Section 4.2, short/long-horizon rate correlations are 0.264 on L63, 0.356 on
+L96, and 0.042 on KS despite KS’s low short-horizon CV. Neither CV nor the correlation alone indicates
+whether an instability estimate is too small and will harm training. The smaller cap improves prediction in
+the tested L63 configurations, but also changes other parts of training, so the experiment does not establish
+which change explains the improvement. Instability estimates should therefore be checked over the window
+lengths actually used.
+The KS results show that useful short-time prediction can coexist with failure over longer times. The reported
+failure times apply to the tested models, starting states, and definition of failure. Evaluating a rollout schedule
+therefore requires measuring coverage, computational cost, and prediction accuracy for the model selected by
+validation, as well as testing long-time behavior when it matters.
+5.2 Limitations
+The study covers one model per system, one FTLE horizon (τ = Tλ/2), one budget warm-up, five seeds, and
+nominal budgets up to 2 nats. It does not test training with profiles measured over each assigned window
+or with a running tangent integral. The use of the true system’s FTLE as a proxy and minimum-window
+14
+
+=== PAGE 15 ===
+exceptions prevent interpreting the implemented budgets as certified learned-model sensitivity bounds. The
+available post-warm-up audits are especially sparse on L96 and KS (Section 4.3).
+Early checkpoint selection on L96 and runs that reach the update ceiling on L63 limit inferences about fully
+developed budgets and longer training (Section 4.4). Our MP-NODE baseline uses a fixed penalty in our
+own implementation, rather than reference code or a search for the published method’s best performance.
+Costs follow the stated stopping protocol, so the study does not rank accuracy at fixed compute. Memory
+constraints exclude KS windows beyond 1Tλ and the large-cap adaptive rules; the KS statistics computed
+before failure represent only runs with enough usable data.
+Comparisons at equal computational cost and with less training data would test when extra coverage has
+greater value. Profiles evaluated along the learned flow could assess the gap between the true-system proxy
+and the learned model, and the L63 MP-NODE results motivate extending the allocation framework. Long-
+time KS stability, model-based proxies, noise, partial observation, and statistical objectives remain open;
+weak-penalty methods offer a related direction for noisy training (Li et al., 2025).
+5.3 Conclusion
+The analysis shows how to cover the most trajectory data within a chosen instability budget. In the 305-run
+training study, adapting the window length to each starting state increases coverage and computational cost
+without showing a consistent improvement in prediction over constant windows at the same instability budget,
+computed from the true system’s FTLE, and the same horizon cap. On Lorenz-63, a smaller cap removes the
+drop in prediction accuracy seen when windows extend beyond the FTLE measurement horizon, although
+the reason for the improvement remains unresolved. The KS failures show that useful short-time prediction
+can coexist with poor long-time behavior. These findings support measuring coverage, computational cost,
+and prediction accuracy together, while reporting uncertainty in the results. They also support checking
+instability estimates over the windows used in training and testing long-time rollouts separately.
+Reproducibility
+The code for this study is available at https://github.com/xupingxie/node-rollout. The repository
+contains the dataset-generation, training, and post-processing scripts and the configuration files; the datasets
+are generated by these scripts. Section 4.1 and Appendix E list the data generation, model, and training
+settings, and every table reports the number of runs or seeds behind each statistic.
+Acknowledgments
+This research used resources of the National Energy Research Scientific Computing Center, a DOE Office of
+Science User Facility supported by the Office of Science of the U.S. Department of Energy under Contract
+No. DE-AC02-05CH11231 using NERSC award NERSC DDR-ERCAP0035032.
+References
+Giancarlo Benettin, Luigi Galgani, Antonio Giorgilli, and Jean-Marie Strelcyn. Lyapunov characteristic
+exponents for smooth dynamical systems and for Hamiltonian systems; a method for computing all of
+them. Part 1: Theory. Meccanica, 15(1):9–20, 1980.
+JohannesBrandstetter, DanielWorrall, andMaxWelling. MessagepassingneuralPDEsolvers. InInternational
+Conference on Learning Representations, 2022.
+Dibyajyoti Chakraborty, Seung Whan Chung, Troy Arcomano, and Romit Maulik. Divide and conquer:
+Learning chaotic dynamical systems with multistep penalty neural ordinary differential equations. Computer
+Methods in Applied Mechanics and Engineering, 432:117442, 2024a.
+Dibyajyoti Chakraborty, Seung Whan Chung, Ashesh Chattopadhyay, and Romit Maulik. Improved deep
+learning of chaotic dynamical systems with multistep penalty losses. arXiv:2410.05572, 2024b.
+15
+
+=== PAGE 16 ===
+Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David Duvenaud. Neural ordinary differential
+equations. In Advances in Neural Information Processing Systems, volume 31, 2018.
+Rainer Engelken. Gradient flossing: Improving gradient descent through dynamic control of Jacobians. In
+Advances in Neural Information Processing Systems, volume 36, pp. 10412–10439, 2023.
+Florian Hess, Zahra Monfared, Manuel Brenner, and Daniel Durstewitz. Generalized teacher forcing for
+learning chaotic dynamics. In Proceedings of the 40th International Conference on Machine Learning,
+volume 202 of PMLR, pp. 13017–13049, 2023.
+Valerii Iakovlev, Cagatay Yildiz, Markus Heinonen, and Harri Lähdesmäki. Latent neural ODEs with sparse
+Bayesian multiple shooting. In International Conference on Learning Representations, 2023.
+Ruoxi Jiang, Peter Y. Lu, Elena Orlova, and Rebecca Willett. Training neural operators to preserve invariant
+measures of chaotic attractors. In Advances in Neural Information Processing Systems, volume 36, 2023.
+Brooks Kinch, Xiaozhe Hu, Yilong Huang, Martine Dyring Hansen, Sunniva Meltzer, Nathaniel Donald
+Hamlin, David Sirajuddin, Eric C. Cyr, and Nathaniel Trask. A hybridizable neural time integrator for
+stable autoregressive forecasting. arXiv:2604.21101, 2026.
+Joon-Hyuk Ko, Hankyul Koh, Nojun Park, and Wonho Jhe. Homotopy-based training of NeuralODEs for
+accurate dynamics discovery. In Advances in Neural Information Processing Systems, volume 36, pp.
+64725–64752, 2023.
+Remi Lam, Alvaro Sanchez-Gonzalez, Matthew Willson, Peter Wirnsberger, Meire Fortunato, Ferran Alet,
+Suman Ravuri, Timo Ewalds, Zach Eaton-Rosen, Weihua Hu, Alexander Merose, Stephan Hoyer, George
+Holland, Oriol Vinyals, Jacklynn Stott, Alexander Pritzel, Shakir Mohamed, and Peter Battaglia. Learning
+skillful medium-range global weather forecasting. Science, 382(6677):1416–1421, 2023.
+Xuyang Li, John Harlim, Dibyajyoti Chakraborty, and Romit Maulik. A weak penalty neural ODE for
+learning chaotic dynamics from noisy time series. arXiv preprint arXiv:2511.06609, 2025.
+Alec J. Linot, Joshua W. Burby, Qi Tang, Prasanna Balaprakash, Michael D. Graham, and Romit Maulik.
+Stabilized neural ordinary differential equations for long-time forecasting of dynamical systems. Journal of
+Computational Physics, 474:111838, 2023.
+Phillip Lippe, Bastiaan S. Veeling, Paris Perdikaris, Richard E. Turner, and Johannes Brandstetter. PDE-
+Refiner: Achieving accurate long rollouts with neural PDE solvers. In Advances in Neural Information
+Processing Systems, volume 36, 2023.
+Bjoern List, Li-Wei Chen, Kartik Bali, and Nils Thuerey. Differentiability in unrolled training of neural
+physics simulators on transient dynamics. Computer Methods in Applied Mechanics and Engineering, 433:
+117441, 2025.
+Edward N. Lorenz. Deterministic nonperiodic flow. Journal of the Atmospheric Sciences, 20(2):130–141,
+1963.
+Edward N. Lorenz. Predictability: A problem partly solved. In ECMWF Seminar on Predictability, volume 1,
+pp. 1–18, 1996.
+Jonas M. Mikhaeil, Zahra Monfared, and Daniel Durstewitz. On the difficulty of learning chaotic dynamics
+with RNNs. In Advances in Neural Information Processing Systems, volume 35, 2022.
+Edward Ott. Chaos in Dynamical Systems. Cambridge University Press, second edition, 2002.
+Jeongjin Park, Nicole Yang, and Nisha Chandramoorthy. When are dynamical systems learned from time
+series data statistically accurate? In Advances in Neural Information Processing Systems, 2024.
+Sebastian Persson, Giacomo Fabrini, Branwen Snelling, and Fabian Fröhlich. Curriculum multiple shooting
+for robust training of neural and universal differential equations. arXiv:2608.05777, 2026.
+16
+
+=== PAGE 17 ===
+Awadhesh Prasad and Ramakrishna Ramaswamy. Characteristic distributions of finite-time Lyapunov
+exponents. Physical Review E, 60(3):2761–2766, 1999.
+Ivan Dario Jimenez Rodriguez, Aaron Ames, and Yisong Yue. LyaNet: A Lyapunov framework for training
+neural ODEs. In Proceedings of the 39th International Conference on Machine Learning, volume 162 of
+PMLR, pp. 18687–18703, 2022.
+Otto E. Rössler. An equation for continuous chaos. Physics Letters A, 57(5):397–398, 1976.
+Yair Schiff, Zhong Yi Wan, Jeffrey B. Parker, Stephan Hoyer, Volodymyr Kuleshov, Fei Sha, and Leonardo
+Zepeda-Núñez. DySLIM: Dynamics stable learning by invariant measure for chaotic systems. In Proceedings
+of the 41st International Conference on Machine Learning, volume 235 of Proceedings of Machine Learning
+Research, pp. 43649–43684, 2024.
+Hiroshi Shibata and Ryuji Ishizaki. Characterization of a system described by Kuramoto–Sivashinsky equation
+with Lyapunov exponent. Physica A: Statistical Mechanics and Its Applications, 269(2–4):314–321, 1999.
+Ludvig Storm, Hampus Linander, Jérémie Bec, Kristian Gustavsson, and Bernhard Mehlig. Finite-time
+Lyapunov exponents of deep neural networks. Physical Review Letters, 132:057301, 2024.
+Philipp Teutsch and Patrick Mäder. Flipped classroom: Effective teaching for time series forecasting.
+Transactions on Machine Learning Research, 2022.
+Evren M. Turan and Johannes Jäschke. Multiple shooting for training neural differential equations on time
+series. IEEE Control Systems Letters, 6:1897–1902, 2022.
+Harshil Vejendla. Learning to predict chaos: Curriculum-driven training for robust forecasting of chaotic
+dynamics. arXiv preprint arXiv:2510.04342, 2025.
+Pantelis R. Vlachas, Jaideep Pathak, Brian R. Hunt, Themistoklis P. Sapsis, Michelle Girvan, Edward
+Ott, and Petros Koumoutsakos. Backpropagation algorithms and reservoir computing in recurrent neural
+networks for the forecasting of complex spatiotemporal dynamics. Neural Networks, 126:191–217, 2020.
+Tobias Wöhrer and Christian Kuehn. Tracking finite-time Lyapunov exponents to robustify neural ODEs.
+arXiv preprint arXiv:2602.09613, 2026.
+Yong Zhuang, Matthew Almeida, Wei Ding, Shafiqul Islam, Zihan Li, and Ping Chen. Horizon forcing:
+Improving the recurrent forecasting of chaotic systems. ACM Transactions on Intelligent Systems and
+Technology, 16(5):120:1–120:22, 2025.
+17
+
+=== PAGE 18 ===
+A Detailed proofs
+A.1 Proof of Lemma 1
+Differentiating (3) with respect to θ gives
+∇θL(i) roll = ∑
+j
+ωi,j∂xℓ
+(
+xθ(ti,j),x⋆(ti,j) ) Si(ti,j).
+Using (5) and Assumption 1,
+∥Si(ti,j)∥≤CΦBθ
+∫ ti,j
+0
+exp
+(∫ ti,j
+s
+µi(r)dr
+)
+ds.
+Substitution and the bound ∥∂xℓ∥≤Bℓ yield (9). Bounding the inner exponential by eβ when Λi(Wi) ≤β
+gives (10). □
+A.2 Proof of Theorem 2
+Detailed proof. Recall Λi : [Wmin,Wmax] → R≥0 is non-decreasing and continuous, hence its level sets are
+closed intervals. Define W⋆ i (β) = max{W∈ [Wmin,Wmax] : Λi(W ) ≤β}. Existence of the maximum follows
+from continuity and compactness of the domain.
+(i) Feasibility of W⋆(β). Λi(W⋆ i (β)) ≤ β by construction, so G(W⋆(β)) = maxi Λi(W⋆ i (β)) ≤ β, hence
+W⋆(β)∈F(β).
+(ii) Pointwise optimality. Let W∈F(β) be arbitrary. Then Λi(Wi) ≤β for each i, so by definition of the
+saturating horizon Wi≤W⋆ i (β) for each i. Summing,
+C(W ) =
+B∑
+i=1
+Wi≤
+B∑
+i=1
+W⋆ i (β) =C(W⋆(β)).
+Hence W⋆(β) attains the supremum of C onF(β).
+Uniqueness needs no further assumption: if some W∈F(β) satisfies C(W ) = C(W⋆(β)), then ∑ i(W⋆ i−Wi) =
+0 together with Wi≤W⋆ i for every i forces Wi =W⋆ i for all i.
+(iii) Strict dominance over global rules. A global schedule Wg = (Wg,...,Wg) lies in F(β) iff Λi(Wg) ≤β
+for all i, equivalently Wg ≤ W⋆ i (β) for all i, equivalently Wg ≤ miniW⋆ i (β). Thus C(W⋆) −C(Wg) =∑
+i(W⋆ i −Wg) ≥ 0, a sum of non-negative terms, with equality iff W⋆ i = Wg for all i. For Wg = miniW⋆ i
+this says: zero gap iff all W⋆ i coincide.
+Remark 2 (When the gap vanishes). The gap in Theorem 2(iii) against the largest feasible global window is
+zero exactly when all saturating horizons coincide, which happens when the profiles cross the level β at a
+common horizon or are all clipped at Wmax. On the attractors of Section 4.1 the saturating horizons are
+spread and the gap is positive; Corollary 3 bounds it from below.
+A.3 Proof of Corollary 3
+Proof. The identity (12) is immediate from C(W⋆) = B ¯W⋆ and C(W max g 1) = BW max g . Non-negativity and
+the equality case follow from Theorem 2(iii).
+For the bound (13), assume Λi(W ) = µiW with µi > 0 and that β/µi ∈ [Wmin,Wmax] for every i, so
+that W⋆ i (β) = β/µi and W max g = miniβ/µi = β/ maxiµi. Write ¯µ = 1 B ∑ iµi, σ2 = 1 B ∑ iµ2 i − ¯µ2 and
+CVeff =σ/¯µ. Then
+R + 1 =
+¯W⋆
+W maxg =
+( 1
+B
+B∑
+i=1
+1
+µi
+)
+max
+i
+µi.
+18
+
+=== PAGE 19 ===
+The map x↦→ 1/x is convex on (0,∞), so by Jensen’s inequality 1 B ∑ iµ−1 i ≥ 1/¯µ. Since each µi ≥ 0,
+µ2 i ≤µi maxjµj, and averaging gives 1 B ∑ iµ2 i ≤ ¯µ maxjµj, i.e.
+max
+j
+µj ≥
+1
+B
+∑
+iµ2 i
+¯µ = ¯µ2 +σ2 ¯µ = ¯µ (1 + CV2 eff).
+Multiplying the two inequalities, R + 1 ≥ ¯µ−1 · ¯µ(1 + CV2 eff) = 1 + CV2 eff, which is (13). Both inequalities are
+equalities if and only if all µi are equal, in which case R = CVeff = 0; away from that case the bound is loose
+(two rates 1 and 2 with equal mass give R = 1/2 against CV2 eff = 1/9), and the experiments find it loose by
+an order of magnitude.
+Remark 3 (A stronger CV bound need not hold). The alternative bound R≥ CV/(1 + CV) fails even for a
+simple finite batch: 99 segments at µ = 1 and one at µ = 0.5 give R = 0.010 but CV/(1 + CV) = 0.048.
+A.4 Proof of Proposition 4
+Proof. Fix β≥ 0 and ϵ≥ 0 with β≥ϵ + ˆΛi(Wmin) for all i. By continuity and monotonicity of ˆΛi, the set
+{W∈ [Wmin,Wmax] : ˆΛi(W ) ≤β−ϵ} is a nonempty closed interval containing Wmin, so its supremum ~Wi is
+attained and ˆΛi(~Wi)≤β−ϵ.
+(i) Feasibility. For each i, the uniform error bound (14) gives
+Λi(~Wi) ≤ ˆΛi(~Wi) +ϵ ≤ (β−ϵ) +ϵ = β.
+Hence G(~W ) = maxi Λi(~Wi)≤β, so ~W∈F(β).
+(ii) Coverage gap. Fix i and consider two cases.
+Case 1: ~Wi = Wmax. Then ~Wi≤W⋆ i (β) ≤Wmax = ~Wi (the lower inequality follows from feasibility, since
+Λi(~Wi)≤β implies ~Wi is in the feasible set defining W⋆ i (β)). So W⋆ i (β)−~Wi = 0.
+Case 2: ~Wi <Wmax. Then the constraint in (15) is binding at ~Wi, so by continuity of ˆΛi,
+ˆΛi(~Wi) = β−ϵ. (21)
+The error bound (14) then gives
+Λi(~Wi) ≥ ˆΛi(~Wi)−ϵ = β− 2ϵ. (22)
+On the other hand, Λi(W⋆ i (β)) ≤β by the definition of W⋆ i (β). Feasibility (part (i)) gives ~Wi≤W⋆ i (β), so
+subtracting (22) from Λi(W⋆ i (β))≤β yields
+Λi(W⋆ i (β))− Λi(~Wi) ≤ β− (β− 2ϵ) = 2ϵ. (23)
+The strong-monotonicity hypothesis µi(t)≥Li a.e. gives
+Λi(W⋆ i (β))− Λi(~Wi) =
+∫ W⋆ i (β)
+~Wi
+µi(r)dr ≥ Li
+(
+W⋆ i (β)−~Wi ) .
+Combining with (23), Li(W⋆ i (β)−~Wi)≤ 2ϵ, i.e.,
+W⋆ i (β)−~Wi ≤ 2ϵ Li ,
+whichis(16). Summingover i = 1,...,B andcombiningthetwocasesyieldsthetotal-coveragebound (17).
+Remark 4 (Two-sided perturbation interpretation). The factor 2 in (16) combines budget shrinkage by ϵ
+with the lower bound Λi(~Wi)≥ˆΛi(~Wi)−ϵ at the estimated constraint boundary.
+19
+
+=== PAGE 20 ===
+Table 6: Sensitivity of the realized gap to the instability floor at τ = Tλ/2, computed from the saved FTLE
+tables. Columns give the percentile of positive FTLE values used as the floor L; entries are the realized gap
+R with the lower bound CV2 eff in parentheses. The last column gives the fraction of samples with non-positive
+FTLE.
+System L at 1% 5% 10% 25% 50% non-positive FTLE
+L63 9.16 (0.567) 7.83 (0.560) 6.82 (0.543) 5.01 (0.452) 3.31 (0.250) 0.2%
+Rössler 2.84 (0.282) 2.82 (0.280) 2.78 (0.275) 2.68 (0.261) 1.86 (0.127) 0.0%
+L96 (N=40) 0.56 (0.011) 0.55 (0.011) 0.55 (0.010) 0.53 (0.008) 0.49 (0.005) 0.0%
+KS (L=22) 0.56 (0.014) 0.56 (0.014) 0.56 (0.014) 0.55 (0.013) 0.53 (0.011) 0.0%
+If the estimator is one-sided, one application of the error bound is saved and the gap halves to ϵ/Li, but the
+shrinkage is still required in one of the two cases. If the estimator only overestimates, Λi≤ˆΛi≤ Λi + ϵ, the
+unshrunk rule ˆΛi(~Wi) ≤β satisfies the true budget without reducing β, since Λi(~Wi) ≤ˆΛi(~Wi) ≤β, and the
+binding case gives Λi(~Wi) ≥β−ϵ, hence W⋆ i −~Wi≤ϵ/Li. If it only underestimates, Λi−ϵ≤ˆΛi≤ Λi, the
+unshrunk rule can violate the true budget (with Λ(W ) = W and ˆΛ(W ) = max(W−ϵ, 0) it selects W = β + ϵ),
+the shrinkage by ϵ must be kept, and then Λi(~Wi) ≥ˆΛi(~Wi) = β−ϵ gives the same ϵ/Li gap. We have not
+measured the sign of the estimator error in training.
+B Supporting numerical diagnostics
+B.1 Coverage tables and measurement convention
+The full-matrix estimator in Section 3.4 measures maximal endpoint stretching, whereas a random tangent
+vector measures one direction. At τ = Tλ/2 on L63, the directional proxy has mean 1.09, CV 1.87, and
+32% non-positive values; the full-matrix estimator gives 2.47, 0.75, and 0.2%. Replacing directional stretch
+by maximal stretch also lowers CV from 1.40 to 0.53 on Rössler, 1.41 to 0.12 on KS, and 0.42 to 0.11 on
+L96, with no non-positive values on those systems at this horizon. Random orientation therefore contributes
+substantial variation that should not be interpreted as local instability heterogeneity. All FTLE-based results
+reported here use the full tangent matrix. Table 2 in Section 4.2 gives the coverage results and Table 6 the
+floor-sweep results, both for 4000 samples per system.
+B.2 True-system endpoint stretching
+The true-system endpoint stretch Λend(W ) = logσmax(DφW ), the log of the largest singular value of the
+tangent matrix of the true flow after time W, differs from the nonnegative, non-decreasing cumulative quantity
+in Lemma 1. For a flow satisfying Assumption 1,
+log∥Φi(W, 0)∥≤ logCΦ + Λi(W ).
+The prefactor cannot generally be omitted, and monotone endpoint growth does not imply equality. Endpoint
+stretch can be negative or decrease with horizon; every sampled L63 trajectory has at least one decrease.
+These true-system measurements therefore describe finite-time stretching without testing the learned-model
+bound. We integrate 20 joint state and tangent-matrix trajectories per system to 2Tλ and compare their
+means and standard deviations at six horizons with the reference line λref 1 W =W/Tλ (Table 7).
+Between Tλ and 2Tλ, mean stretch increases by 0.97, 0.67, 1.37, and 0.94 on L63, Rössler, L96, and KS,
+respectively, versus 1.0 for the reference line. The means remain above that line over the measured horizons
+(Figure 3); these finite-time increments and offsets neither establish asymptotic slopes nor isolate non-normality
+as a cause. At W = Tλ, the standard deviations are 1.15, 0.61, 0.35, and 0.63, respectively. This disjoint
+sample agrees with the CV ordering at its extremes, but not between Rössler and KS, whose similar spreads
+contrast with CVs of 0.53 and 0.12. With four systems, this is a descriptive comparison.
+20
+
+=== PAGE 21 ===
+Table 7: Endpoint tangent stretch on the true vector field: trajectory-mean Λend(W )± standard deviation
+across 20 attractor trajectories per system, with the system’s CV at τ = Tλ/2 in parentheses. The bottom
+row is the reference line λref 1 W =W/Tλ.
+System (CV) W/Tλ=0.1 0.25 0.5 1.0 1.5 2.0
+L63 (0.75) 0.37 ± 0.37 0.88 ± 0.66 1.38 ± 0.85 2.17 ± 1.15 2.56 ± 0.89 3.14 ± 1.07
+Rössler (0.53) 0.56 ± 0.75 0.83 ± 0.62 1.25 ± 0.62 1.86 ± 0.61 2.19 ± 0.72 2.53 ± 0.96
+L96 (N=40) (0.11) 0.43 ± 0.03 0.93 ± 0.07 1.63 ± 0.17 2.61 ± 0.35 3.31 ± 0.54 3.98 ± 0.53
+KS (L=22) (0.12) 1.00 ± 0.07 1.76 ± 0.10 2.43 ± 0.16 3.30 ± 0.63 3.79 ± 0.55 4.24 ± 0.93
+Reference line λref 1 W 0.10 0.25 0.50 1.00 1.50 2.00
+Figure 3: Endpoint tangent stretch on the true vector field: mean Λend(W ) across 20 attractor trajectories
+per system (points with ±1σ error bars) against the reference line λref 1 W (dashed). The finite-horizon slopes
+and offsets are descriptive; this figure does not test the learned-model sensitivity bound. All 20/20 trajectories
+integrated successfully under the joint state and tangent step.
+B.3 Robustness to FTLE estimation error
+We test Proposition 4 on all four benchmark systems. Starting from a true-system FTLE table at τ = Tλ/2
+(n=2000 attractor samples per system, floored at the 10th percentile of positive values as in Section 4.2,
+so that every effective rate satisfies µi ≥ L > 0), we treat the table as the true rate and set β = τ ¯λFTLE,
+which gives β = 1.43, 1.36, 1.62 and 2.54 on the four systems. Let Wmax = β/L be the largest horizon in the
+oracle schedule. We perturb each rate by an error drawn uniformly from [−ϵ/Wmax,ϵ/Wmax] and truncate
+the result below at L, so that the estimated profile ˆΛi(W ) = ˆµiW satisfies |ˆΛi(W ) − Λi(W )|≤ϵ for every
+admissible W, which is exactly the hypothesis of the proposition, and build the budget-shrunken schedule
+21
+
+=== PAGE 22 ===
+Figure 4: Verification of Proposition 4 under bounded error. Realized maximum coverage loss C(W⋆) −C(~W )
+(solid markers) vs. the uniform error bound ϵ, plotted alongside the theoretical bound 2ϵ∑ i 1/Li (dashed) on
+log–log axes, one panel per system. Realized loss is 50 to 54% of the bound at every error level on every
+system. Feasibility, annotated in the panel titles, is 100% in every cell.
+~Wi(β; ϵ). We measure (i) the fraction of segments that remain feasible under the true Λi (Λi(~Wi) ≤β), and
+(ii) the realized maximum coverage loss C(W⋆) −C(~W ) across 20 independent error realizations, against
+the bound 2ϵ∑ i 1/Li with Li = µi. We sweep ϵ∈{0.02, 0.05, 0.1, 0.2, 0.4, 0.8}, and 1.6 where it is below β,
+from about 1% to over 50% of the budget. As a stress test we repeat the sweep with Gaussian rate error of
+standard deviation ϵ/(2Wmax), followed by the same floor at L. Before flooring, the induced profile error at
+Wmax has standard deviation ϵ/2; thus ϵ is a two-sigma level rather than a uniform bound. The untruncated
+Gaussian perturbation exceeds this level in absolute value with probability about 4.6%.
+All 26 bounded-error cells remain feasible, and realized coverage loss is 50–54% of the bound, tracking its
+linear scaling in ϵ (Figure 4; Table 3 in Section 4.2 summarizes the results). In the Gaussian stress test,
+0.05–1.6% of segments violate the true budget at ϵ≤ 0.4, with more violations on the homogeneous systems,
+whose horizons cluster near Wmax. No violations occur at ϵ≥ 0.8, and the coverage-loss bound holds in every
+Gaussian cell. These checks verify the proposition on linear true-system profiles; they do not establish the
+accuracy of an estimator or a learned model.
+B.4 Per-segment gradient diagnostics
+The 95th-percentile gradient envelope rises at 1.04 per nat on L63, 0.55 on L96, and 1.12 on KS; medians
+rise more slowly, with several nats of spread at a fixed nominal budget (Figure 5). These slopes describe
+gradients across the included schedules. The horizontal axis is the true-system FTLE proxy ˆµiWi, whereas
+Lemma 1 uses learned-model integrated instability and additional prefactors. An envelope slope above or
+below one therefore neither confirms nor refutes that pointwise bound.
+22
+
+=== PAGE 23 ===
+Figure 5: Per-segment gradient norm against the nominal integrated instability Λi = ˆµiWi of the true-system
+profile, for every segment logged during the runs with validation valid time above 1 Tλ: 572,000 segments
+on Lorenz-63 (the constant windows of 1 and 2 Tλ excluded), 234,000 on Lorenz-96, 15,000 on KS. Orange:
+binned median; red: binned 95th percentile; dashed: least-squares slope of the 95th-percentile curve. The
+slopes describe how fast gradients grow with the nominal budget; they are not a test of Lemma 1.
+C Full training-study tables
+Tables 8–10 list every schedule of the training study, sorted by final gradient norm, with the realized worst-case
+budget Λmax, final pre-clipping gradient norm, valid time at both thresholds, first-failure time of 200 Tλ
+rollouts (the “First failure” column, equal to 200 when no failure occurs by the evaluation endpoint), and the
+error of the learned Lyapunov exponent. Lyapunov errors are computed from complete rollouts when no
+failure occurs, and from sufficiently long usable initial parts when a rollout fails. Entries with error bars report
+means ± population standard deviations across contributing seeds. Prediction and failure-time summaries
+use all five seeds. Lyapunov-error summaries use only seeds with a finite estimate from a rollout with a long
+enough usable part; in the KS table, n gives that metric’s contributing seed count. Its mean and population
+standard deviation are conditional on those seeds, and no standard deviation is reported when n = 1. Across
+KS, 47 eligible rollouts from 20 runs contribute.
+Compact schedule labels retain the budget and horizon information: Sw is a constant window W = wTλ; Cc β,
+Ac β, and Uc β denote the same-budget constant, inverse-window-weighted adaptive, and unweighted adaptive
+rules, respectively, at budget β and cap Wmax = cTλ. Thus c = 0.5 caps the horizon at τ, whereas c = 2
+permits extrapolation. MK uses K chunks of a total 1Tλ window, and R is the global-Lyapunov ramp from
+0.1 to 1Tλ.
+23
+
+=== PAGE 24 ===
+Table 8: Lorenz-63, all 24 schedules (120 runs).
+Schedule Λmax ∥∇L∥
+tvalid/Tλ
+(0.3)
+tvalid/Tλ
+(0.5)
+First failure
+T/Tλ |ˆλ1 −λ1|
+C0.5 0.5 0.46 9.2e−5 4.23± 0.38 4.68± 0.42 200 0.011± 0.005
+C2 0.5 0.46 1.1e−4 4.24± 0.14 4.64± 0.19 200 0.014± 0.009
+C0.5 1 0.95 3.3e−4 4.20± 0.19 4.66± 0.20 200 0.018± 0.007
+C2 1 0.95 3.6e−4 4.41± 0.09 4.82± 0.10 200 0.015± 0.010
+S0.1 0.87 4.6e−4 4.05± 0.35 4.50± 0.32 200 0.014± 0.007
+A2 0.5 0.49 6.9e−4 4.07± 0.41 4.51± 0.34 200 0.017± 0.005
+U0.5 0.5 0.49 7.0e−4 4.05± 0.35 4.47± 0.24 200 0.014± 0.013
+C0.5 2 1.96 7.1e−4 4.16± 0.37 4.79± 0.32 200 0.017± 0.005
+A0.5 0.5 0.49 8.5e−4 4.13± 0.09 4.77± 0.18 200 0.019± 0.015
+C2 2 1.93 1.1e−3 4.36± 0.30 4.85± 0.28 200 0.015± 0.006
+M5 2.24 1.3e−3 5.13± 0.16 5.59± 0.20 200 0.021± 0.003
+S0.25 2.15 1.6e−3 4.49± 0.17 4.89± 0.18 200 0.019± 0.008
+A0.5 1 0.99 2.2e−3 4.33± 0.51 4.80± 0.47 200 0.018± 0.002
+U0.5 1 0.98 2.2e−3 4.15± 0.32 4.66± 0.24 200 0.013± 0.006
+U0.5 2 1.95 4.1e−3 4.30± 0.15 4.73± 0.23 200 0.018± 0.005
+M3 3.48 4.2e−3 5.08± 0.24 5.56± 0.30 200 0.018± 0.014
+A0.5 2 1.96 5.0e−3 4.70± 0.45 5.17± 0.34 200 0.016± 0.009
+S0.5 4.69 8.6e−3 4.72± 0.22 5.05± 0.22 200 0.018± 0.008
+M2 4.98 4.6e−2 4.15± 0.14 4.64± 0.19 200 0.018± 0.010
+A2 1 0.97 6.5e−2 2.67± 0.16 3.09± 0.17 200 0.020± 0.009
+R 5.33 9.3e−2 4.41± 0.33 4.94± 0.37 200 0.023± 0.005
+A2 2 1.96 9.8e−1 1.96± 0.17 2.33± 0.17 200 0.011± 0.006
+S1 8.07 2.5e+0 0.54± 0.36 0.99± 0.58 200 1.239± 1.195
+S2 17.73 1.0e+2 0.35± 0.16 0.64± 0.16 200 1.622± 0.443
+Table 9: Lorenz-96 (N=40), all 24 schedules (120 runs).
+Schedule Λmax ∥∇L∥
+tvalid/Tλ
+(0.3)
+tvalid/Tλ
+(0.5)
+First failure
+T/Tλ |ˆλ1 −λ1|
+S0.1 0.39 2.4e−3 1.39± 0.02 1.96± 0.02 200 0.095± 0.030
+C0.5 0.5 0.44 2.4e−3 1.37± 0.01 1.94± 0.02 200 0.093± 0.041
+C2 0.5 0.42 2.6e−3 1.39± 0.02 1.96± 0.02 200 0.091± 0.031
+A0.5 0.5 0.47 3.5e−3 1.37± 0.01 1.94± 0.02 200 0.097± 0.047
+U0.5 0.5 0.47 3.6e−3 1.37± 0.01 1.94± 0.02 200 0.079± 0.037
+A2 0.5 0.48 4.9e−3 1.39± 0.02 1.96± 0.02 200 0.085± 0.047
+C2 1 0.92 9.7e−3 1.38± 0.02 1.95± 0.02 200 0.068± 0.036
+C0.5 1 0.93 1.0e−2 1.39± 0.02 1.95± 0.01 200 0.078± 0.044
+S0.25 1.10 1.3e−2 1.37± 0.02 1.97± 0.02 200 0.101± 0.057
+A2 1 0.96 1.5e−2 1.37± 0.03 1.95± 0.04 200 0.109± 0.048
+A0.5 1 0.95 1.6e−2 1.38± 0.02 1.95± 0.02 200 0.081± 0.034
+U0.5 1 0.95 1.6e−2 1.37± 0.02 1.97± 0.02 200 0.093± 0.031
+M5 0.87 2.1e−2 1.37± 0.03 1.94± 0.02 200 0.099± 0.029
+R 1.64 3.1e−2 1.38± 0.01 1.96± 0.02 200 0.124± 0.034
+C2 2 1.89 3.4e−2 1.37± 0.02 1.95± 0.02 200 0.074± 0.029
+S0.5 2.19 3.8e−2 1.39± 0.01 1.95± 0.02 200 0.081± 0.017
+C0.5 2 1.89 4.7e−2 1.37± 0.02 1.95± 0.02 200 0.098± 0.038
+M3 1.49 5.6e−2 1.38± 0.02 1.96± 0.02 200 0.103± 0.038
+A2 2 1.91 5.6e−2 1.38± 0.02 1.97± 0.03 200 0.099± 0.042
+U0.5 2 1.89 5.7e−2 1.38± 0.01 1.96± 0.04 200 0.122± 0.033
+A0.5 2 1.89 5.8e−2 1.38± 0.01 1.98± 0.01 200 0.108± 0.060
+M2 2.20 1.1e−1 1.39± 0.02 1.97± 0.01 200 0.119± 0.059
+S1 4.46 1.5e−1 1.38± 0.01 1.94± 0.01 200 0.142± 0.047
+S2 9.00 9.0e−1 1.30± 0.01 1.87± 0.02 200 0.222± 0.061
+24
+
+=== PAGE 25 ===
+Table 10: Kuramoto–Sivashinsky, all 13 schedules (65 runs). The “First failure” column gives the first-failure
+time, the mean time at which the 200 Tλ rollouts first cross the amplitude/non-finite failure criterion; n in
+the final column counts contributing seeds for the Lyapunov error computed from the usable parts of rollouts
+before failure.
+Schedule Λmax ∥∇L∥
+tvalid/Tλ
+(0.3)
+tvalid/Tλ
+(0.5)
+First failure
+T/Tλ |ˆλ1 −λ1|
+C0.5 0.5 0.47 2.5e−3 2.17± 0.21 2.65± 0.24 17± 7 0.021 (n = 1)
+S0.1 0.70 7.3e−3 2.21± 0.13 2.73± 0.13 28± 19 0.011± 0.004 (n = 2)
+A0.5 0.5 0.48 9.4e−3 2.26± 0.12 2.70± 0.12 18± 8 0.016 (n = 1)
+C0.5 1 0.96 1.8e−2 2.17± 0.17 2.67± 0.26 18± 9 0.011 (n = 1)
+S0.25 1.75 3.5e−2 2.21± 0.24 2.77± 0.34 25± 16 0.013± 0.001 (n = 2)
+C0.5 2 1.96 4.5e−2 2.29± 0.13 2.79± 0.16 17± 7 0.012 (n = 1)
+A0.5 1 0.97 4.7e−2 2.31± 0.10 2.83± 0.07 19± 9 0.014 (n = 1)
+M5 1.48 7.5e−2 2.36± 0.10 2.88± 0.12 17± 5 0.013± 0.004 (n = 2)
+A0.5 2 1.94 1.3e−1 2.25± 0.18 2.73± 0.17 19± 10 0.010± 0.008 (n = 2)
+M3 2.47 1.4e−1 1.80± 0.86 2.25± 1.03 13± 5 0.010 (n = 1)
+S0.5 3.54 2.4e−1 2.30± 0.13 2.80± 0.18 19± 8 0.016± 0.005 (n = 3)
+R 3.44 3.1e−1 2.31± 0.13 2.89± 0.16 21± 12 0.006± 0.006 (n = 2)
+S1 7.21 2.9e+0 2.16± 0.08 2.59± 0.09 19± 14 0.011 (n = 1)
+25
+
+=== PAGE 26 ===
+D Model-based proxy and bootstrapping alternatives
+When the true dynamics are unknown, local growth could instead be estimated from the learned vector field,
+ˆµi(tj) = 1 ∆t logσmax(I + ∆t∂xfθ(ˆxi(tj))), (24)
+where ˆxi(tj) is the model state along the rollout, I is the identity, and σmax is obtained from a few power
+iterations on Jacobian-vector products, detached from the computational graph. Early in training fθ is
+uninformative, so the proxy needs an initial phase that uses the true system’s FTLE or a switch based on
+validation error, as described below. Proposition 4 says how to use it once its error is bounded. This proxy is
+not evaluated here.
+One alternative to that initial phase blends true-system and model estimates as ˆµi = (1 −αk)ˆµtrue i + αk ˆµmodel i ,
+with αk increasing from 0 to 1. This requires access to the true system. When the dynamics are unknown,
+one could initially use a schedule based on the global Lyapunov exponent. Once the one-step validation
+error falls below a chosen threshold, the schedule could use estimates from the learned model. None of these
+alternatives was tested in this study; every training run uses true-system FTLEs throughout.
+E Training details
+For each system one long post-transient orbit is sliced into disjoint windows separated by gaps of 5 Tλ: a
+200 Tλ training window, a 20 Tλ validation window, a 200 Tλ reference window for long-time statistics, and
+50 test windows of 15 Tλ each. The data step is ∆t = 0.01 on L63 and L96 and 0.05 on KS. The training,
+validation, reference, and test windows were checked for identical rows when the data were generated. The
+true-system FTLE at τ = Tλ/2 is computed at every fifth training point (every tenth on KS) and interpolated.
+Lorenz-63 uses a 4-layer MLP of width 128 with SiLU activations; Lorenz-96 and KS use a periodic one-
+dimensional convolutional field (5 layers, 64 channels, kernel 5) to model periodic spatial coupling. A dense
+MLP failed to learn Lorenz-96 at the same budget in preliminary experiments.
+Training uses AdamW with initial learning rate 10−3, weight decay 10−5, batches of 64 segments (96 on KS),
+and a minimum window Wmin of five model steps (5∆t; 10∆t on KS). The validation rollout loss over Tλ/2 is
+evaluated every 100 updates (250 on KS), and a checkpoint is replaced when this loss improves by more than
+1% relative to the saved value. PyTorch’s ReduceLROnPlateau scheduler uses the same relative threshold,
+patience 5 validation checks (4 on KS), reduction factor 0.5, and learning-rate floor 10−5. Training stops
+after 40 non-improving validation checks (20 on Lorenz-96, 12 on KS), but not before 20,000 updates (15,000
+on Lorenz-96, 8,000 on KS), with a ceiling of 60,000 (50,000; 30,000). Beyond the L63 schedules discussed in
+Section 4.4, 15 further runs across nine schedules reach the ceiling in one to three seeds; the two KS runs
+that do so use W = 1Tλ.
+The reported KS results use separate integration of each rollout. In an earlier evaluation, all three rollouts from
+a run stopped when one failed. Repeating the evaluation with separate integration changed schedule-mean
+failure times by at most 2.14Tλ. Short-time valid times were unchanged, and every tested KS rollout still
+failed before 200Tλ. For L63 and L96, the rollouts were evaluated together, and no long-rollout failure was
+recorded.
+For state dimension d, the normalized root-mean-square error is
+NRMSE(t) =
+[
+1
+d
+d∑
+a=1
+(xθ,a(t)−x⋆ a(t)
+sa
+)2]1/2
+, sa = stdtrain(xa) + 10−8,
+where the standard deviation uses the training trajectory and the population convention. Algorithm 1
+summarizes one training run of the adaptive rule.
+26
+
+=== PAGE 27 ===
+Algorithm 1 Adaptive instability-budget training with the smaller cap.
+Require: Training and validation trajectories; precomputed true-system FTLEs at τ = Tλ/2; floor L; model
+step ∆tm; Wmin = 5∆tm, Wmax = τ; update ceiling K; batch size B; validation and stopping settings
+listed above
+1: Initialize Neural ODE parameters θ and saved validation loss vbest ←∞
+2: for k = 0,...,K− 1 do
+3: Compute βk via (19)
+4: Sample B segment start points{(ni,si)}B i=1
+5: for i = 1 to B do
+6: Read the interpolated true-system FTLE and set ˆµi← max{ˆλFTLE,i(τ),L}
+7: Wi← min{Wmax, max{Wmin,βk/ˆµi}}
+8: end for
+9: Group the Wi into q = 4 quantile groups; assign each group its minimum Wi
+10: Ni← max{5,⌊Wi/∆tm⌋}, Wi←Ni∆tm, ¯W←B−1 ∑ iWi
+11: Audit maxi ˆµiWi against βk, including minimum-window violations
+12: Roll out groups with equal Ni; setL(i) roll to each segment’s mean normalized squared error
+13: Lroll ← 1 B ∑B i=1( ¯W/Wi)L(i) roll
+14: Update θ using AdamW
+15: if validation is due then
+16: Evaluate validation rollout loss v over Tλ/2 and update the learning-rate scheduler
+17: if v is finite and v < 0.99vbest then
+18: (vbest,θbest)← (v,θ); reset the stopping counter
+19: else
+20: Increment the stopping counter
+21: end if
+22: end if
+23: if the minimum update count and stopping patience are reached then
+24: break
+25: end if
+26: end for
+27: return θbest
+27

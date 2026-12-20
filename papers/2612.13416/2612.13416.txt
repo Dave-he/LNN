@@ -1,0 +1,1265 @@
+
+=== PAGE 1 ===
+PREPRINT 1
+PANDEN: Physics-Aware Neural Differential
+Equations for Network Diffusion
+Shuyang Zhang, Yang Yang, and Xiaojing Ye
+Abstract—Continuous-time network diffusion arises in appli-
+cations such as epidemic forecasting, information propagation,
+and cascading-failure analysis. In practice, the underlying trans-
+mission network is often unobserved, and available data contains
+repeated cascades represented by their source nodes and infection
+times. We propose Physics-Aware Neural Differential Equations
+for Network Diffusion (PANDEN), a continuous-time framework
+that jointly recovers latent transmission structure and forecasts
+influence. PANDEN introduces a physics-aware bounded state-
+and history-dependent neural correction to represent higher-
+order correlation effects neglected by the mean-field approxi-
+mation. By constraining this correction to modulate the mean-
+field propagation rate, PANDEN preserves progressive diffusion
+and maintains node-wise infection probabilities within their valid
+range without post-hoc clipping. The resulting dynamics are
+formulated as a neural ordinary differential equation (Neural
+ODE), which supports arbitrary or irregular observation times
+and memory-efficient adjoint-based training. We evaluate PAN-
+DEN with comparisons to several state-of-the-art methods on a
+variety of synthetic networks of different structures and densities
+as well as on the real-world social network Weibo data. Across
+the settings where comparisons are available, PANDEN more
+accurately recovers the latent transmission matrix and generally
+achieves lower influence-forecasting error than the baselines. Its
+performance remains robust as network size and density increase
+while preserving valid infection probabilities.
+Index Terms—Continuous-time diffusion, influence estimation,
+network inference
+I. INTRODUCTION
+N
+ETWORK diffusion models are widely used to describe
+how information, behaviors, failures, and infections
+propagate through social, technological, and biological sys-
+tems. Accurately characterizing these propagation dynamics is
+important for many real-world decisions, such as forecasting
+epidemic outbreaks, tracking the spread of misinformation,
+and assessing the risk of cascading failures in infrastructure
+systems. In these applications, effective prediction and inter-
+vention depend not only on understanding how far a diffusion
+process may spread, but also on identifying the underlying
+transmission relationships that drive the propagation. In prac-
+tice, however, the transmission network is often unobserved.
+Instead, we observe repeated spreading events, represented
+by their source nodes and infection times. From these ob-
+servations, two fundamental tasks arise: structure recovery,
+S. Zhang and Y. Yang are with the Department of Computational Math-
+ematics, Science and Engineering, Michigan State University, East Lansing,
+MI, USA.
+E-mail: {zhan2204, yangy5}@msu.edu
+X. Ye is with the Department of Mathematics and Statistics, Georgia State
+University, Atlanta, GA, USA.
+E-mail: xye@gsu.edu
+which seeks to infer the latent transmission network, and
+influence forecasting, which predicts how the diffusion process
+evolves over time for a given source set. Because cascade
+observations record only the infected nodes and infection
+times, neither the transmission pathways nor the expected
+propagation dynamics can be directly observed. This motivates
+the development of a framework that can infer interpretable
+transmission relationships from repeated observations while
+also learning how the diffusion process evolves continuously
+over time, thereby supporting more reliable prediction and
+intervention in real-world systems.
+A. Literature Review
+Existing approaches to network diffusion can be broadly
+organized into three paradigms: model-based, data-driven,
+and hybrid methods. Model-based methods begin with an
+explicit mathematical description of the spreading mechanism.
+Early deterministic models, such as the susceptible-infected-
+recovered (SIR) model of Kermack and McKendrick [1],
+describe the evolution of population-level states through pre-
+scribed dynamical equations, while stochastic epidemic mod-
+els account for variability in individual transmission events
+[2]–[5]. While these models provide interpretable descriptions
+of diffusion dynamics, their prescribed mechanisms can be
+restrictive when the underlying interaction structure and trans-
+mission behavior are unknown.
+Model-based statistical methods infer latent transmission
+relationships by fitting probabilistic diffusion models to ob-
+served cascades [6]–[11]. In particular, Gomez-Rodriguez et
+al. proposed NetRate [8], which formulates network inference
+in continuous time and jointly estimates network connectivity
+and pairwise transmission rates from cascade timestamps.
+Other methods estimate the expected influence of a source
+set when the network structure and transmission parameters
+are available [12]–[14]. More recently, Huang et al. proposed
+FIM [15], a scalable continuous-time diffusion framework
+that supports both network inference and influence estima-
+tion. These approaches retain clear statistical or mechanistic
+interpretations, but their performance depends on prescribed
+transmission models or available network information. FIM,
+like the theoretical development in this paper, uses expo-
+nentially distributed edge-transmission times; many influence-
+estimation methods additionally require the underlying graph
+to be supplied [12]–[14].
+Another significant category, data-driven approaches, learns
+propagation patterns directly from observations or graph data
+without explicitly deriving the dynamics from a mechanistic
+arXiv:2612.13416v1  [cs.SI]  8 Dec 2026
+
+=== PAGE 2 ===
+PREPRINT 2
+diffusion equation [16]–[21]. These approaches learn represen-
+tations of nodes or propagation histories for influence estima-
+tion and cascade prediction, including continuous-time popu-
+larity prediction using neural differential equations [22], [23].
+As an example, InfluLearner [16] learns influence functions
+from observed cascades using randomized basis functions
+for a specified prediction time point, but does not recover
+the underlying transmission network. Representation-learning
+approaches provide another strategy by encoding diffusion
+behavior into learned node representations [18], [21], [24]–
+[27]. IMINFECTOR (short for Influence Maximization with
+INFluencer vECTORs) [21] learns source representations that
+characterize cascade-generating capacity and target representa-
+tions that characterize susceptibility, and uses their compatibil-
+ity to estimate diffusion probabilities for influence estimation
+and maximization. Within this broader representation-learning
+framework, graph neural network (GNN)-based methods ag-
+gregate information over graph-structured inputs [18]–[20],
+[28]–[35]. Specifically, graph convolutional networks [36]
+provide a general architecture for aggregating neighborhood
+information. Diffusion-specific GNN methods use graph rep-
+resentations for diffusion prediction [18]–[20] and influence
+estimation [30], [37]. These approaches provide considerable
+flexibility in learning complex propagation patterns; however,
+they either learn influence without explicitly recovering the
+transmission network or rely on a given graph structure, often
+together with a prescribed diffusion mechanism.
+Seeking to combine the advantages of the two classes
+above, hybrid model-based and data-driven methods seek to
+preserve the interpretability of mechanistic diffusion models
+while using learning components to capture dynamics that are
+difficult to specify analytically [38]–[41]. Neural mean-field
+(NMF) [41] is particularly related to our setting. It starts from
+an interpretable mean-field approximation and introduces a
+learned memory correction to represent dependencies omitted
+by the mean-field closure, and this allows network structure
+and diffusion dynamics to be learned from cascade obser-
+vations . However, the inference network induced by NMF
+does not impose physical constraint on its estimates and the
+predicted probabilities may be out of the range[0, 1] without
+proper hard thresholding.
+Overall, model-based methods retain interpretable diffusion
+mechanisms but are often constrained by prescribed trans-
+mission assumptions, whereas data-driven methods provide
+greater flexibility but may rely on known network structure or
+sacrifice explicit mechanistic structure. Hybrid approaches par-
+tially bridge this gap, but existing formulations such as NMF
+do not enforce the physical probability and progressiveness
+constraints of the diffusion process. These limitations motivate
+a framework that preserves interpretable network dynamics
+while learning unresolved stochastic effects from data within
+a unified continuous-time formulation.
+B. Our Contributions
+Unconstrained diffusion models may violate the progressive
+nature of diffusion or produce node-wise infection probabili-
+ties outside the valid range[0, 1]. To address this issue while
+jointly recovering latent transmission structure and forecasting
+continuous-time diffusion, we propose PANDEN (Physics-
+Aware Neural Differential Equations for Network Diffusion),
+a continuous-time implementation of memory-aware diffusion
+dynamics for network inference and influence forecasting. The
+main contributions of this work are summarized as follows:
+• Physics-aware state- and history-dependent neural
+correction. We introduce a bounded state- and history-
+dependent neural correction to account for unresolved
+higher-order correlation effects neglected by the mean-
+field approximation. The proposed formulation constrains
+the learned correction to modulate the mean-field propa-
+gation rates while preserving the progressive nature of the
+diffusion process. This design ensures that the predicted
+node-wise infection probabilities remain within the valid
+range [0, 1] throughout the diffusion trajectory without
+requiring post-hoc clipping.
+• Adaptive Neural ODE implementation of the diffusion
+dynamics. PANDEN represents the mean-field, history,
+and neural-correction dynamics as a Neural ODE. This
+formulation is not tied to a prescribed temporal grid and
+allows predictions at arbitrary or irregular observation
+times. It also permits adaptive-step ODE solvers, which
+adjust their internal integration steps according to the
+numerical requirements of the evolution. When memory
+is limited, PANDEN can additionally employ the adjoint
+method to compute gradients without storing every in-
+termediate state of the forward ODE solve, reducing the
+memory required for training.
+II. PROBLEM FORMULATION
+A. Continuous-Time Diffusion Network Model
+A continuous-time diffusion network model operates on a
+static directed graph𝐺 =(𝑉,𝐸), with node set𝑉 ={1,...,𝑛}
+and edge set 𝐸 ⊂ 𝑉×𝑉. An ordered pair(𝑗,𝑖)∈ 𝐸 means
+that node 𝑗 can transmit the information to node 𝑖. We write
+[𝑛] :={1,...,𝑛} and denoteN𝑖 :={𝑗∈𝑉 :(𝑗,𝑖)∈ 𝐸} be the
+neighborhood of node 𝑖, that is, this set of nodes can infect
+𝑖 directly. Self-edges are excluded, so(𝑖,𝑖) ∉ 𝐸 for all 𝑖. In
+this paper, 𝑡∈[0,∞) denotes the global time of the diffusion
+process, so that the propagation of information begins at𝑡 = 0.
+For each edge(𝑗,𝑖)∈ 𝐸, let𝛼𝑗𝑖 > 0 denote the transmission
+rate from node 𝑗 to node𝑖. Throughout the paper, we assume
+that the corresponding transmission waiting time 𝜏𝑗𝑖 ≥ 0
+follows an exponential distribution with density
+𝑝(𝜏;𝛼𝑗𝑖)=𝛼𝑗𝑖𝑒−𝛼𝑗𝑖𝜏, 𝜏≥ 0.
+Notice that the expectation of 𝜏𝑗𝑖 is 1/𝛼𝑗𝑖. Thus, a larger 𝛼𝑗𝑖
+corresponds to a shorter expected transmission waiting time.
+If node 𝑗 is infected at time 𝑡𝑗, it proposes the infection time
+𝑡𝑗+𝜏𝑗𝑖 to node𝑖; node𝑖 is infected at the earliest proposal from
+its infected in-neighbors. We collect the transmission rates in
+the entry-wise nonnegative transmission matrix 𝐴 =[𝐴𝑖𝑗]∈
+R𝑛×𝑛, where
+𝐴𝑖𝑗 =
+{
+𝛼𝑗𝑖, (𝑗,𝑖)∈ 𝐸,
+0, (𝑗,𝑖)∉𝐸. (1)
+
+=== PAGE 3 ===
+PREPRINT 3
+In particular, 𝐴𝑖𝑖 = 0 because self-edges are excluded. There-
+fore, the support of 𝐴 determines the directed transmission
+structure, while its nonzero entries represent the corresponding
+transmission rates.
+Although the derivation in this paper assumes exponentially
+distributed edge-transmission waiting times 𝜏𝑗𝑖, continuous-
+time diffusion processes can also be modeled using other
+transmission-time distributions, such as Rayleigh and Weibull
+distributions [8], [13]. The proposed learning framework can
+in principle be applied to cascade data generated under such
+alternative transmission mechanisms.
+B. Stochastic Jump Process
+We model network diffusion as a stochastic jump process.
+Given a source set 𝑆, that is, a collection of nodes from
+which the propagation begins, let 𝜒𝑆 ∈ {0, 1}𝑛 denote its
+indicator vector. In the reminder of this section, 𝜒𝑆 is fixed
+and is omitted for notation simplicity, e.g., 𝑋𝑖(𝑡;𝜒𝑆) is written
+as 𝑋𝑖(𝑡), when no ambiguity arises. The infection state of
+node 𝑖 at time 𝑡 for a diffusion process initialized from 𝑆 is
+𝑋𝑖(𝑡)∈{0, 1}, where 𝑋𝑖(𝑡;) = 1 means that node 𝑖 has been
+infected by time 𝑡, whereas 𝑋𝑖(𝑡;) = 0 means that it remains
+susceptible. The initial state is 𝑋(0;) = 𝜒𝑆. We collect the
+node states into
+𝑋(𝑡;)=(𝑋1(𝑡;),...,𝑋𝑛(𝑡;))⊤∈{0, 1}𝑛. (2)
+We assume the diffusion process is progressive, or equiva-
+lently, follows a susceptible-infection (SI) model, that is, once
+a node becomes infected, it remains infected. The transmission
+waiting times associated with distinct edges are assumed to
+be independent. Hence, the randomness of a cascade arises
+from the random transmission times along the edges. When
+an uninfected node is exposed to multiple infected neighbors,
+its infection time is determined by the first successful trans-
+mission.
+The state process 𝑋𝑖(𝑡) is random and determined by the
+historyH𝑡, which is the realization of cascade initiated by 𝑆
+up to time 𝑡−. In particular, under the exponential model, the
+conditional intensity of𝑋𝑖(𝑡) depends on the past only through
+the infection states of node 𝑖 and its neighbors immediately
+before time 𝑡, i.e., 𝑁𝑖(𝑡−) :={𝑋𝑗(𝑡−) : 𝑗∈N𝑖∪{𝑖}}. More
+precisely, the conditional infection intensity of node 𝑖 is
+𝜆∗ 𝑖(𝑡|H𝑡) := lim Δ𝑡→0+ 1 Δ𝑡 E [𝑋𝑖(𝑡+Δ𝑡)−𝑋𝑖(𝑡)|H𝑡]. (3)
+Equivalently, the progressive process satisfies the small-time
+relation
+Pr(𝑋𝑖(𝑡+Δ𝑡)= 1, 𝑋𝑖(𝑡;)= 0|H𝑡)
+=𝜆∗ 𝑖(𝑡|H𝑡;)Δ𝑡+𝑜(Δ𝑡), (4)
+where 𝑜(Δ𝑡)/Δ𝑡 → 0 as Δ𝑡 → 0+. Thus, 𝜆∗ 𝑖(𝑡 | H𝑡) is
+the instantaneous infection rate of node 𝑖, conditional on the
+cascade historyH𝑡. Averaging over all possible histories gives
+𝑥′ 𝑖(𝑡)= E [ 𝜆∗ 𝑖(𝑡|H𝑡) ] , (5)
+where the expectation is taken with respect toH𝑡.
+Under the exponential transmission model, the memoryless
+property of the exponential distribution implies that every
+currently infected neighbor 𝑗 ∈ N𝑖 independently transmits
+toward node𝑖 at rate 𝛼𝑗𝑖. The minimum of these independent
+exponential waiting times is exponentially distributed with
+total rate ˝ 𝑗∈N𝑖𝛼𝑗𝑖𝑋𝑗(𝑡) [41]. Therefore, the conditional
+probability that a susceptible node 𝑖 becomes infected during
+the short interval(𝑡,𝑡+Δ𝑡] is
+Pr(𝑋𝑖(𝑡+Δ𝑡)= 1, 𝑋𝑖(𝑡)= 0|H𝑡)
+= (1−𝑋𝑖(𝑡))  1− exp'› « −Δ𝑡 ∑︁ 𝑗∈N𝑖 𝛼𝑗𝑖𝑋𝑗(𝑡)“ﬁ ‹  . (6)
+Dividing by Δ𝑡 and taking Δ𝑡→ 0+ yields
+𝜆∗ 𝑖(𝑡|H𝑡)= (1−𝑋𝑖(𝑡)) ∑︁
+𝑗∈N𝑖
+𝛼𝑗𝑖𝑋𝑗(𝑡)
+= (1−𝑋𝑖(𝑡)) 𝑛∑︁
+𝑗=1
+𝐴𝑖𝑗𝑋𝑗(𝑡).
+(7)
+The factor 1− 𝑋𝑖(𝑡) ensures that only a susceptible node
+𝑖 can become infected, while the sum gives the total in-
+stantaneous transmission rate contributed by the infected in-
+neighbors.
+Equation (7) is exact under the exponential transmission
+model. For non-exponential transmission-time distributions,
+the process is generally non-Markovian and the infection inten-
+sity may additionally depend on the elapsed times associated
+with previous infections, and Equation (7) acts as an effective
+approximation [8].
+C. Data
+In practice, diffusion data are commonly observed as cas-
+cades rather than complete transmission pathways. For exam-
+ple, when a post spreads through an online social network,
+one may observe the original poster and the times at which
+other users repost the content, while the specific user-to-user
+transmission responsible for each repost is generally unknown.
+We therefore represent each observed diffusion event by its
+source set and node infection times.
+The observed dataset is
+D ={𝐶𝑘}𝐾 𝑘=1, (8)
+where the 𝐾 cascades are independent realizations and
+𝐶𝑘 =
+(
+𝑆𝑘,𝜏(𝑘)
+)
+, 𝜏(𝑘) = ( 𝜏(𝑘) 1 ,...,𝜏(𝑘) 𝑛 ) ∈[0,∞]𝑛. (9)
+Here, 𝑆𝑘 is the source set of cascade 𝑘, and 𝜏(𝑘) 𝑖 :=
+inf
+{
+𝑡≥ 0 : 𝑋𝑖(𝑡;𝜒𝑆𝑘)= 1
+}
+denotes the time node 𝑖 becomes
+infected. All cascades are assumed to be generated from the
+same (unknown latent transmission matrix 𝐴.
+Cascades are observed over a finite window[0,𝑇], and a
+node that has not been infected by time 𝑇 is recorded with
+𝜏(𝑘) 𝑖 =∞. To compare a cascade against a model prediction,
+we evaluate it at the 𝑀+ 1 observation times 0 = 𝑡0 < 𝑡1 <
+··· < 𝑡𝑀 = 𝑇, indexed by 𝑚∈{0,...,𝑀}, and ask, at each
+of them, which nodes had already been infected:
+ˆ𝑥(𝑘) 𝑖 (𝑡𝑚) := 1 { 𝜏(𝑘) 𝑖 ≤𝑡𝑚 } , ˆ𝑥(𝑘)(𝑡𝑚)∈{0, 1}𝑛. (10)
+A cascade is therefore stored as the pair 𝐶𝑘 =(𝑆𝑘,𝜏(𝑘)).
+
+=== PAGE 4 ===
+PREPRINT 4
+D. Quantities of Interest
+For a source set 𝑆, we consider the expected infection
+probability,
+𝑥𝑖(𝑡;𝜒𝑆) := Pr{𝑋𝑖(𝑡;𝜒𝑆)= 1}= E[𝑋𝑖(𝑡;𝜒𝑆)],
+𝑥(𝑡;𝜒𝑆)= E[𝑋(𝑡;𝜒𝑆)]∈[0, 1]𝑛, (11)
+and the influence
+𝜎(𝑡;𝑆) := E
+[ 𝑛∑︁
+𝑖=1
+𝑋𝑖(𝑡;𝜒𝑆)
+]
+= 1⊤𝑥(𝑡;𝜒𝑆), (12)
+and it is the expected number of nodes infected by time𝑡. The
+expectations in (11) and (12) are again with respect toH𝑡.
+Neither the transmission matrix 𝐴 nor the edge set 𝐸 is
+observed; the available data consist only ofD. GivenD, our
+goal is the following two:
+1) structure recovery: recover the support of 𝐴 and the
+corresponding transmission rates; and
+2) influence forecasting: estimate 𝜎(𝑡;𝑆) at arbitrary 𝑡 ∈
+[0,𝑇], including for source sets 𝑆 not observed during
+training.
+III. METHODOLOGY
+This section develops PANDEN from the continuous-time
+stochastic diffusion process described above. We first derive
+the exact evolution of the marginal infection probabilities. We
+then introduce the mean-field approximation and show that its
+vector field provides a natural upper bound on the exact pro-
+gressive dynamics. Next, we use the Mori–Zwanzig formalism
+to motivate a finite-dimensional history representation for un-
+resolved higher-order effects. Based on these observations, we
+construct a physics-aware neural correction and formulate the
+resulting dynamics as a Neural ODE. Finally, we describe the
+training procedure for jointly learning the diffusion dynamics
+and latent transmission structure.
+A. Exact Evolution of the Infection Probabilities
+Recall the conditional infection intensity in Equation (7)
+and the expected infection probability 𝑥𝑖(𝑡;𝜒𝑆) defined in
+Equation (11). Taking expectation in Equation (7) and using
+Equation (5) gives
+𝑥′ 𝑖(𝑡)= E
+ (1−𝑋𝑖(𝑡)) ∑︁ 𝑗∈N𝑖 𝛼𝑗𝑖𝑋𝑗(𝑡) 
+=
+∑︁
+𝑗∈N𝑖
+𝛼𝑗𝑖E
+[
+𝑋𝑗(𝑡)−𝑋𝑖(𝑡)𝑋𝑗(𝑡)
+]
+=
+∑︁
+𝑗∈N𝑖
+𝛼𝑗𝑖
+(𝑥𝑗(𝑡)−𝑥𝑖𝑗(𝑡))
+=
+𝑛∑︁
+𝑗=1
+𝐴𝑖𝑗
+(𝑥𝑗(𝑡)−𝑥𝑖𝑗(𝑡)) , (13)
+where the second line exchanges expectation and the finite
+sum by linearity, the third uses Equation (11) together with
+𝑥𝑖𝑗(𝑡) := E[𝑋𝑖(𝑡)𝑋𝑗(𝑡)] = Pr{𝑋𝑖(𝑡)= 1,𝑋𝑗(𝑡)= 1} (14)
+for the pairwise joint infection probability, and the last rewrites
+the neighborhood sum as a full sum using the transmission
+matrix 𝐴, whose𝑖th row contains the transmission rates of the
+edges entering node 𝑖.
+Equation (13) is exact but not closed: the evolution of the
+first moments 𝑥𝑖 depends on the second moments 𝑥𝑖𝑗, whose
+evolution in turn depends on higher-order moments, ultimately
+yielding a moment hierarchy with up to 2𝑛 dimensions.
+B. Mean-Field Approximation
+To make the discarded dependence explicit, define
+𝑒𝑖𝑗(𝑡) :=𝑥𝑖𝑗(𝑡)−𝑥𝑖(𝑡)𝑥𝑗(𝑡)= Cov(𝑋𝑖(𝑡),𝑋𝑗(𝑡)) . (15)
+For the SI model,
+𝑒𝑖𝑗 =𝑥𝑖𝑗(𝑡)−𝑥𝑖(𝑡)𝑥𝑗(𝑡)
+= E[𝑋𝑖(𝑡)𝑋𝑗(𝑡)]− E[𝑋𝑖(𝑡)]E[𝑋𝑗(𝑡)]
+= Pr(𝑋𝑖(𝑡)= 1,𝑋𝑗(𝑡)= 1)− Pr(𝑋𝑖(𝑡)= 1) Pr(𝑋𝑗(𝑡)= 1)
+= Pr(𝑋𝑖(𝑡)= 1|𝑋𝑗(𝑡)= 1) Pr(𝑋𝑗(𝑡)= 1)
+− Pr(𝑋𝑖(𝑡)= 1) Pr(𝑋𝑗(𝑡)= 1)
+= (Pr(𝑋𝑖(𝑡)= 1|𝑋𝑗(𝑡)= 1)− Pr(𝑋𝑖(𝑡)= 1)) Pr(𝑋𝑗(𝑡)= 1)
+≥ 0,
+where the third equation is due to 𝑋𝑖(𝑡) can only be 1 or 0 for
+any𝑖 at any𝑡, and the inequality is from Pr(𝑋𝑖(𝑡)= 1|𝑋𝑗(𝑡)=
+1)≥ Pr(𝑋𝑖(𝑡) = 1) since the probability of the node 𝑖 being
+infected at time 𝑡 conditioning on its parent node 𝑗 being
+also infected is no smaller than the unconditioned probability
+Pr(𝑋𝑖(𝑡)= 1). Equivalently,
+E[𝑋𝑖(𝑡)𝑋𝑗(𝑡)]≥ E[𝑋𝑖(𝑡)]E[𝑋𝑗(𝑡)], (16)
+Substituting 𝑥𝑖𝑗(𝑡) = 𝑥𝑖(𝑡)𝑥𝑗(𝑡)+𝑒𝑖𝑗(𝑡) into Equation (13)
+gives the exact decomposition [41]
+𝑥′ 𝑖(𝑡)=[𝑓(𝑥(𝑡);𝐴)]𝑖−
+𝑛∑︁
+𝑗=1
+𝐴𝑖𝑗𝑒𝑖𝑗(𝑡), (17)
+where the mean-field vector field is
+𝑓(𝑥;𝐴) := 𝐴𝑥− diag(𝑥)𝐴𝑥=(1−𝑥)⊙ 𝐴𝑥, (18)
+or componentwise,
+[𝑓(𝑥;𝐴)]𝑖 =
+∑︁
+𝑗∈N𝑖
+𝛼𝑗𝑖𝑥𝑗(𝑡)(1−𝑥𝑖(𝑡)). (19)
+Here, diag(𝑥) denotes the diagonal matrix whose diagonal
+entries are the components of 𝑥, 1 is the all-ones vector, and
+⊙ denotes componentwise multiplication.
+The mean-field approximation neglects higher-order statis-
+tical dependencies by approximating the pairwise moments
+as products of the corresponding first moments, 𝑥𝑖𝑗(𝑡) ≈
+𝑥𝑖(𝑡)𝑥𝑗(𝑡), or equivalently,𝑒𝑖𝑗(𝑡)≈ 0 [41]. The exact dynamics
+are then approximated by
+𝑥′ 𝑖(𝑡)≈[𝑓(𝑥(𝑡);𝐴)]𝑖. (20)
+Since 𝐴𝑖𝑗 ≥ 0 and 𝑒𝑖𝑗(𝑡)≥ 0, the correction term in (17) is
+nonnegative. Therefore,
+𝑥′ 𝑖(𝑡)≤[𝑓(𝑥(𝑡);𝐴)]𝑖. (21)
+
+=== PAGE 5 ===
+PREPRINT 5
+Moreover, because the diffusion process is progressive,
+𝑥′ 𝑖(𝑡)= E[𝜆∗ 𝑖(𝑡|H𝑡)]≥ 0. (22)
+Combining these two properties gives
+0≤𝑥′ 𝑖(𝑡)≤[𝑓(𝑥(𝑡);𝐴)]𝑖. (23)
+Equation (23) shows that the exact infection-probability
+growth rate is bounded between zero and the corresponding
+mean-field rate, while neglecting the pairwise correlations
+entirely recovers the dynamics defined by classical mean-field
+theory.
+C. Memory Representation via Mori–Zwanzig (MZ) Formal-
+ism
+The correction to the mean-field dynamics is not determined
+by𝑥(𝑡) alone: the discarded covariances 𝑒𝑖𝑗(𝑡) are themselves
+dynamic variables driven by the past evolution of the process.
+Let 𝑧(𝑡) := [𝑥(𝑡);𝑒(𝑡)] denote the full moment state. Then
+𝑧(𝑡) follows a nonlinear differential equation 𝑧′(𝑡) = ¯𝑓(𝑧)
+where ¯𝑓(𝑧)∈ R2𝑛 [41, Theorem 1], which is computational
+intractable due to the curse of dimensionality. To overcome
+this issue , we define the Liouville operator L such that
+L[𝑔](𝑧) := ¯𝑓(𝑧)·∇𝑧𝑔(𝑧) for any real-valued function 𝑔 of
+𝑧. Let 𝑒𝑡L be the Koopman operator associated withL such
+that 𝑒𝑡L𝑔(𝑧(0)) = 𝑔(𝑧(𝑠)). ThenL is known to satisfy the
+semi-group property for all 𝑔, i.e., 𝑒𝑡L𝑔(𝑧) = 𝑔(𝑒𝑡L𝑧). Now
+consider the projection operatorP as the truncation such that
+(P𝑔)(𝑧)=(P𝑔)([𝑥;𝑒])=𝑔([𝑥; 0]) for any 𝑧=[𝑥;𝑒], and its
+orthogonal complement asQ = 𝐼−P where 𝐼 is the identity
+operator. See [41] for details.
+Applying the Mori–Zwanzig (MZ) projection to the resolved
+variables𝑥 gives the exact generalized Langevin equation [41,
+Theorem 2]
+𝑥′(𝑡)= 𝑓(𝑥(𝑡);𝐴)+
+∫ 𝑡
+0
+𝑘(𝑡−𝑠,𝑥(𝑠))𝑑𝑠, (24)
+where the memory kernel 𝑘 summarizes the influence of
+unresolved higher-order moments. This equation follows from
+the classical Mori–Zwanzig formalism [42], [43]. However,
+(24) suggests a viable approximation of the integral by a
+convolved history of 𝑥(𝑡).
+Because the exact memory kernel is unavailable, we ap-
+proximate its dependence on past states using the matrix-
+exponential kernel adopted in [41, Theorem 3], 𝐾(𝜏) :=˝𝐿
+ℓ=1 𝐵ℓ𝑒−𝐶ℓ𝜏, and {(𝐵ℓ,𝐶ℓ) : ℓ ∈ [𝐿]} consists of the
+weight and decay rate matrices to be learned from cascade
+data. Notice that, for each ℓ, we require 𝐵ℓ,𝐶ℓ ∈ R𝑛×𝑛 to
+satisfy the commutativity condition:
+𝐵ℓ𝐶ℓ =𝐶ℓ𝐵ℓ. (25)
+Then we parameterize ℎℓ as
+ℎℓ(𝑡) :=
+∫ 𝑡
+0
+𝐵ℓ𝑒−𝐶ℓ(𝑡−𝑠)𝑥(𝑠)𝑑𝑠, (26)
+Here, ℓ indexes the memory channels, and 𝐿 controls the
+number of exponential modes used to summarize the past
+diffusion trajectory.
+Differentiating (26) using the Leibniz integral rule gives
+ℎ′ ℓ(𝑡)= 𝐵ℓ𝑥(𝑡)+
+∫ 𝑡
+0
+𝜕
+𝜕𝑡
+[
+𝐵ℓ𝑒−𝐶ℓ(𝑡−𝑠)𝑥(𝑠) ] 𝑑𝑠
+= 𝐵ℓ𝑥(𝑡)−
+∫ 𝑡
+0
+𝐵ℓ𝐶ℓ𝑒−𝐶ℓ(𝑡−𝑠)𝑥(𝑠)𝑑𝑠
+= 𝐵ℓ𝑥(𝑡)−𝐶ℓ
+∫ 𝑡
+0
+𝐵ℓ𝑒−𝐶ℓ(𝑡−𝑠)𝑥(𝑠)𝑑𝑠
+= 𝐵ℓ𝑥(𝑡)−𝐶ℓℎℓ(𝑡), (27)
+We collect the history channels as
+ℎ(𝑡) :=[ℎ1(𝑡);... ;ℎ𝐿(𝑡)]. (28)
+The exponential representation converts the convolutional
+memory term into a finite-dimensional ODE for ℎ(𝑡).
+D. Physics-Aware Neural Correction
+Equation (17) shows that the exact first-moment dynamics
+differ from the mean-field vector field through the correlation
+term ˝𝑛 𝑗=1 𝐴𝑖𝑗𝑒𝑖𝑗(𝑡). From (23), this unresolved contribution is
+bounded. Modeling the covariances 𝑒𝑖𝑗(𝑡) directly is imprac-
+tical: there areO(𝑛2) pairwise terms, and their evolution de-
+pends on third- and higher-order moments. PANDEN therefore
+learns the effect of these unresolved higher-order correlations
+through a bounded state- and history-dependent correction to
+the mean-field dynamics.
+We first consider
+𝑥′(𝑡)= 𝑓(𝑥(𝑡);𝐴)⊙ [ 1−𝜀𝜂(𝑥(𝑡),ℎ(𝑡)) ] , (29)
+where 𝜀𝜂(𝑥,ℎ) is a neural network with trainable parameters
+𝜂 whose output is constrained to 𝜀𝜂(𝑥,ℎ) ∈ [0, 1]𝑛. In our
+implementation, the output constraint is enforced using a
+sigmoid activation.
+To allow the correction for each node to incorporate infor-
+mation from multiple nodes, we further introduce a trainable
+weight matrix 𝑊∈ R𝑛×𝑛 and define
+~𝑓(𝑥,ℎ;𝐴,𝑊,𝜂) := 𝑓(𝑥;𝐴)⊙ [ 1−𝑊𝜀𝜂(𝑥,ℎ) ] . (30)
+The matrix 𝑊 is constrained to be nonnegative with each
+row summing to one. Consequently, each row of 𝑊 defines a
+convex combination of the bounded neural correction signals.
+These constraints ensure that 𝑊𝜀𝜂(𝑥,ℎ) ∈ [0, 1]𝑛, which is
+required to preserve the rate bound in Equation (23). Let 𝑤⊤ 𝑖
+denote the 𝑖th row of 𝑊. Since 𝑤𝑖 ≥ 0, 1⊤𝑤𝑖 = 1, and
+𝜀𝜂(𝑥,ℎ)∈[0, 1]𝑛, we have
+0≤
+⟨
+𝑤𝑖,𝜀𝜂(𝑥,ℎ)
+⟩
+≤ 1. (31)
+Therefore, the corrected dynamics of node 𝑖 satisfy
+𝑥′ 𝑖(𝑡)=[𝑓(𝑥(𝑡);𝐴)]𝑖 [ 1− ⟨ 𝑤𝑖,𝜀𝜂(𝑥(𝑡),ℎ(𝑡)) ⟩] . (32)
+For 𝑥(𝑡)∈[0, 1]𝑛 and 𝐴 is nonnegative, the mean-field term
+satisfies
+[𝑓(𝑥(𝑡);𝐴)]𝑖 =
+∑︁
+𝑗∈N𝑖
+𝛼𝑗𝑖𝑥𝑗(𝑡)(1−𝑥𝑖(𝑡))≥ 0. (33)
+Equations (31) and (33) therefore show that the proposed
+dynamics satisfies the same rate bound as the exact dynamics
+
+=== PAGE 6 ===
+PREPRINT 6
+in (23). Thus, the learned correction preserves the structural
+bound derived from the exact dynamics rather than introducing
+an unconstrained perturbation to the mean-field model.
+This structure also guarantees that the predicted infection
+probabilities remain in their valid range. At the upper boundary
+𝑥𝑖(𝑡) = 1, the factor 1−𝑥𝑖(𝑡) in (33) gives 𝑥′ 𝑖(𝑡) = 0. At the
+lower boundary 𝑥𝑖(𝑡) = 0, (23) gives 𝑥′ 𝑖(𝑡)≥ 0. Therefore, if
+𝑥(0)∈[0, 1]𝑛, the domain[0, 1]𝑛 is positively invariant under
+the proposed dynamics. The learned correction thus preserves
+the progressive diffusion structure and maintains valid node-
+wise infection probabilities without post-hoc clipping.
+Combining the corrected mean-field dynamics with the
+history dynamics in (27) gives the proposed PANDEN system:
+[𝑥′(𝑡)
+ℎ′ ℓ(𝑡)
+]
+=
+[
+𝑓(𝑥(𝑡);𝐴)⊙
+[
+1−𝑊𝜀𝜂(𝑥(𝑡),ℎ(𝑡))
+]
+𝐵ℓ𝑥(𝑡)−𝐶ℓℎℓ(𝑡)
+]
+, (34)
+The initial conditions are
+𝑥(0)= 𝜒𝑆, ℎℓ(0)= 0, ℓ= 1,...,𝐿.
+where we collect the 𝐿 history channels into ℎ(𝑡) :=
+[ℎ1(𝑡);... ;ℎ𝐿(𝑡)]. The trainable parameter set is 𝜃 =
+(𝐴,𝑊,𝐵,𝐶,𝜂), where 𝐵 :=(𝐵ℓ)𝐿 ℓ=1 and𝐶 :=(𝐶ℓ)𝐿 ℓ=1. Notice
+that 𝐴 can be omitted when the transmission network is
+known.
+E. Neural ODE Training
+A Neural Ordinary Differential Equation (Neural ODE)
+represents a time-evolving state as the solution of an initial-
+value problem whose vector field contains trainable compo-
+nents [44]. In our model, define 𝜁(𝑡) :=[𝑥(𝑡);ℎ(𝑡)].
+The system in Equation (34) can then be written as
+𝜁′(𝑡)=𝐹(𝜁(𝑡);𝜃), 𝜁(0)=[𝜒𝑆; 0], (35)
+where
+𝐹(𝜁;𝜃) :=
+[
+𝑓(𝑥(𝑡);𝐴)⊙
+[
+1−𝑊𝜀𝜂(𝑥(𝑡),ℎ(𝑡))
+]
+𝐵ℓ𝑥(𝑡)−𝐶ℓℎℓ(𝑡)
+]
+,
+𝜃 =(𝐴,𝑊,𝐵,𝐶,𝜂).
+(36)
+Thus, Neural ODE can be applied to Equation (36). Neural
+ODEs offer three generic advantages. First, it defines the dif-
+fusion dynamics continuously in time, and allows predictions
+at arbitrary time points without retraining the model. Second,
+the same parameters are shared over the entire trajectory rather
+than assigning different parameters to different discrete time
+steps. Third, numerical ODE solvers naturally accommodate
+cascade observations collected at irregular times. In the pro-
+posed PANDEN, the mean-field dynamics provides an inter-
+pretable mechanistic structure, the history state represents the
+unresolved memory effects, and the neural network provides
+a flexible correction for the higher-order correlations omitted
+by the mean-field approximation.
+At observation time 𝑡𝑚
+𝜁𝜃(𝑡𝑚)=𝜁(0)+
+∫ 𝑡𝑚
+0
+𝐹(𝜁𝜃(𝑠);𝜃)𝑑𝑠
+= ODESolve (𝐹,𝜁(0), 0,𝑡𝑚;𝜃).
+(37)
+The first 𝑛 components of 𝜁𝜃(𝑡𝑚) give the predicted infection
+probabilities 𝑥𝜃(𝑡𝑚). The continuous-time formulation allows
+predictions at arbitrary or irregular observation times and
+shares the same parameters over the entire trajectory.
+Let Str collect the distinct source sets in the training
+data. For each 𝑆 ∈ Str, let I𝑆 = {𝑘 : 𝑆𝑘 = 𝑆} be the
+observed cascades initialized from 𝑆. The empirical infection
+probabilities are obtained by averaging their states:
+¯𝑥𝑆(𝑡𝑚)= 1 |I𝑆| ∑︁ 𝑘∈I𝑆 ˆ𝑥(𝑘)(𝑡𝑚). (38)
+These empirical probabilities serve as the training targets in
+Algorithm 1. Let 𝑅 =|Str| be the number of distinct source
+sets in the training data. The mean-squared error between the
+predicted and empirical infection probabilities is defined as
+LMSE(𝜃)= 1 𝑅(𝑀+ 1)𝑛 ∑︁ 𝑆∈Str 𝑀∑︁ 𝑚=0 ∥𝑥𝜃(𝑡𝑚;𝑆)− ¯𝑥𝑆(𝑡𝑚)∥2 2 , (39)
+where 𝑥𝜃(𝑡𝑚;𝑆) denotes the predicted infection probability
+vector at time 𝑡𝑚 for source set 𝑆. Here, 𝑀+ 1 is the number
+of observation times, including 𝑡0 = 0. The loss averages the
+squared errors over source sets, observation times, and nodes.
+The model is trained by minimizing the regularized objec-
+tive
+J(𝜃)=LMSE(𝜃)+𝜆𝐴∥𝐴∥1, (40)
+where𝜆𝐴> 0 is a manually chosen regularization weight and
+∥𝐴∥1 = ˝ 𝑖,𝑗|𝐴𝑖𝑗| promotes sparsity in 𝐴.
+F. Differentiation Through the Neural ODE
+Training requires differentiating J(𝜃) through the ODE
+solution in (37). The gradients can be computed by direct
+differentiation through the numerical solver or by the con-
+tinuous adjoint method [44]. Define 𝑎(𝑡) := 𝜕J 𝜕𝜁(𝑡). Given
+the observation-time grid (𝑡𝑚)𝑀 𝑚=0, the adjoint is integrated
+backward in time and, on each open interval 𝑡∈(𝑡𝑚−1,𝑡𝑚),
+satisfies
+𝑎′(𝑡)=−
+[𝜕𝐹
+𝜕𝜁 (𝜁(𝑡);𝜃)
+]⊤
+𝑎(𝑡), (41)
+with terminal value𝑎(𝑇)= 𝜕J 𝜕𝜁(𝑇) obtained from (37). At each
+observation time, the adjoint incorporates the corresponding
+loss contribution. This permits 𝐴, 𝑊, 𝐵, 𝐶, and 𝜂 to be
+trained jointly using gradient-based optimization. When the
+adjoint method is used, gradients are computed by solving
+the adjoint ODE (41) backward in time without storing every
+intermediate state of the forward numerical solver, thereby
+reducing memory usage [44]. Algorithm 1 summarizes the
+PANDEN training and inference procedure.
+IV. EXPERIMENTS
+In all experiments, we use a single memory channel, 𝐿= 1.
+The history dynamics therefore reduce to ℎ′(𝑡) = 𝐵𝑥(𝑡)−
+𝐶ℎ(𝑡).
+
+=== PAGE 7 ===
+PREPRINT 7
+Algorithm 1 PANDEN training for network inference and
+influence estimation
+Input: D ={𝐶𝑘}𝐾 𝑘=1,{𝑡𝑚}𝑀 𝑚=0, regularization weight 𝜆𝐴, learning rate 𝜅, and batch size 𝑏
+Output: Learned parameters 𝜃★
+1: Group cascades by their distinct source sets to obtainStr
+2: for each unique source set 𝑆 do
+3: Compute ¯𝑥𝑆(𝑡𝑚) for 𝑚= 0,...,𝑀 using (38)
+4: Initialize 𝜃 =(𝐴,𝑊,𝐵,𝐶,𝜂)
+5: for each training epoch do
+6: ShuffleStr and divide it into mini-batches of at most𝑏 source
+sets
+7: for each mini-batchB do
+8: for each source set 𝑆∈B do
+9: Set 𝜁𝑆(0)=[𝜒𝑆; 0]
+10: Solve (35) at{𝑡𝑚}𝑀 𝑚=0 to obtain 𝑥𝜃(𝑡𝑚;𝑆)
+11: EvaluateJ(𝜃) using (39) and (40), withStr replaced by
+B and 𝑅 by|B|
+12: Compute∇𝜃J(𝜃) (optionally using (41))
+13: Update 𝜃←𝜃−𝜅∇𝜃J(𝜃)
+A. Synthetic Experiment
+The goal of this experiment is to evaluate the performance
+of PANDEN in recovering the latent transmission matrix 𝐴
+from synthetic diffusion cascades. We compare PANDEN with
+several other methods including NetRate1 [8], FIM2 [15], and
+NMF3 [41]. NetRate is a widely used baseline that infers
+network structure from observed diffusion cascades using a
+continuous-time diffusion model. FIM is a statistical frame-
+work that assumes exponentially distributed edge transmission
+times and infers the network from observed cascades. NMF
+models diffusion dynamics using the mean-field assumption
+through a structured RNN.
+We consider three synthetic network structures: random,
+hierarchical, and core-periphery. Each graph is generated using
+the Kronecker graph generator implemented in the Stan-
+ford Network Analysis Platform (SNAP))4 [45]. Specifically,
+the Kronecker initiator matrices in SNAP are defined as
+[0.5, 0.5; 0.5, 0.5] for the random network,[0.9, 0.1; 0.1, 0.9]
+for the hierarchical network, and [0.9, 0.5; 0.5, 0.3] for the
+core-periphery network. The entries of these matrices deter-
+mine the edge-generation probabilities in the Kronecker graph
+construction. For the 128-node setting, each graph contains
+813 directed edges. Infection times along edges follow an
+exponential distribution. Specifically, the transmission time𝜏𝑗𝑖
+on the edge (𝑗,𝑖) ∈ 𝐸 follows Exp(1/𝑏𝑗𝑖), where 𝑏𝑗𝑖 ∼
+Uniform(1, 10).
+We generate 1,000 source sets by randomly selecting 1 to
+10 nodes as the source set 𝑆, and for each source set we
+generate 10 cascades. For each network structure, we generate
+five independent network instances and report the average
+recovery performance across the five networks. Then, we
+evaluate structure recovery using the correlation between the
+ground-truth transmission matrix 𝐴 and the recovered matrix
+1https://people.tuebingen.mpg.de/manuelgr/netrate/
+2https://github.com/kkhuang81/FIM
+3https://github.com/ShushanHe/neural-mf
+4https://snap.stanford.edu/
+ˆ𝐴:
+Corr(𝐴, ˜𝐴)= tr(( ˜𝐴)𝑇𝐴)
+∥ ˜𝐴∥𝐹∥𝐴∥𝐹 .
+This metric measures the normalized similarity between the
+recovered and ground-truth transmission matrices, with larger
+values indicating better agreement.
+Table I reports the results on the 128-node networks.
+PANDEN achieves correlations of 0.9590, 0.9635, and 0.9122
+on the random, hierarchical, and core-periphery networks,
+respectively, and outperforms NetRate across all three network
+structures. Figure 1 further shows that PANDEN more closely
+recovers the hierarchical structure of the ground-truth trans-
+mission matrix.
+We further evaluate structure recovery as the network size
+and density increase. Using the same Kronecker parameters
+and cascade-generation settings, we generate hierarchical and
+core-periphery networks with 512 and 1024 nodes. The 512-
+node graphs contain 15,360 directed edges, and the 1024-
+node graphs contain 30,720 directed edges, corresponding to
+an average directed degree of 30. NetRate is omitted from
+these larger experiments because of its high computational
+cost: after 48 hours, it had completed edge transmission-rate
+estimation for only approximately 9% of the nodes. Therefore,
+PANDEN is compared with FIM and NMF in these settings.
+For each network type and size, we conduct five independent
+experiments and report the mean correlation in Table II.
+PANDEN achieves the highest correlation in every setting
+for which all methods return results. Its advantage remains
+clear as the network size increases to 1024 nodes. For NMF
+on the 1024-node core-periphery graph, only one of the five
+runs completed successfully; the other four failed because the
+model outputs violated the [0, 1] input requirement of the
+loss function. Therefore, the value marked by† corresponds
+to the single successful run rather than the mean over five
+runs and should therefore be interpreted with caution. FIM,
+on the other hand, relies on an exponential assumption for
+edge transmission times. In dense networks, many competing
+transmission pathways can explain the same observed cascade,
+so the exponential distribution assumption alone may not be
+sufficient to distinguish the underlying edge structure.
+Overall, these experiments highlight several advantages of
+PANDEN. Compared with NetRate, PANDEN achieves higher
+structure-recovery accuracy across all three 128-node network
+structures. Compared with FIM, PANDEN provides greater
+modeling flexibility beyond a fixed exponential transmission-
+time assumption and achieves more accurate recovery on dense
+networks. Finally, unlike NMF, which exhibits numerical insta-
+bility for certain network structures, PANDEN avoids invalid
+probability values by design and remains stable and accurate
+as the network size and density increase.
+B. Synthetic Future Prediction
+This experiment is designed to evaluate the future pre-
+diction performance of PANDEN on synthetic diffusion net-
+works. We compare PANDEN with NMF [41], FIM [15], and
+InfluLearner5 [16]. InfluLearner directly estimates influence
+5https://dunan.github.io/InfluLearner.html
+
+=== PAGE 8 ===
+PREPRINT 8
+0 32 64 96 127
+0
+32
+64
+96
+127
+Ground truth A
+0 32 64 96 127
+0
+32
+64
+96
+127
+NetRate ̂A
+0 32 64 96 127
+0
+32
+64
+96
+127
+PANDEN ̂A
+0.0
+0.2
+0.4
+0.6
+0.8
+transmission rate αij
+Fig. 1. Recovered ˆ𝐴 matrices on the 128-node, 813-edge hierarchical network (∼5% edge density): ground-truth 𝐴 (left), NetRate’s ˆ𝐴 (center), and PANDEN’s
+ˆ𝐴 (right).
+0.0 0.3 0.6 0.9 1.2
+Time t
+0
+100
+200
+300
+400
+500Influence MAE (nodes)
+Hierarchical
+0.0 0.3 0.6 0.9 1.2
+Time t
+0
+100
+200
+300
+400
+Core-periphery
+0.0 0.3 0.6 0.9 1.2
+Time t
+0
+100
+200
+300
+400
+500
+600
+Random
+PANDEN NMF FIM InfluLearner
+Fig. 2. Test-set influence MAE on the 1024-node benchmark (five networks per network structure; mean±1 SD).
+TABLE I
+813-EDGE NETWORK (∼5% EDGE DENSITY)
+Network Method Corr
+Random NETRATE 0.4596 PANDEN 0.9590
+Hierarchical NETRATE 0.3816 PANDEN 0.9635
+Core-periphery NETRATE 0.1378 PANDEN 0.9122
+TABLE II
+RECOVERED 𝐴 CORRELATION ON DENSE SYNTHETIC NETWORKS
+Network Method 512 nodes 1024 nodes
+Hierarchical
+FIM 0.6416 0.6159
+NMF 0.6998 0.2995
+PANDEN 0.8116 0.7404
+Core-periphery
+FIM 0.4152 0.1148
+NMF 0.2748 0.1730†
+PANDEN 0.5289 0.3612
+from source sets and does not recover the underlying trans-
+mission matrix ˆ𝐴; therefore, it was not included in the previous
+structure-recovery experiment.
+We use SNAP to generate hierarchical, core-periphery, and
+random networks with exponential transmission using the
+same parameters as the preceding experiments. Each graph
+contains 1024 nodes and 30,720 edges. We generate 200
+source sets by randomly selecting 1 to 10 nodes as the source
+set 𝑆, and for each source set we produce 100 cascades. For
+each network structure, we generate five network instances.
+The data are split into 80% training, 10% validation, and
+10% testing. Cascades are simulated to 𝑇 = 3 in SNAP.
+We report the diffusion process before cascade saturation; by
+𝑡 = 1.2, approximately 85%–94% of the diffusion process has
+completed.
+Future prediction is evaluated using influence mean absolute
+error (MAE) over time on the test set, defined as MAE(𝑡) =
+1
+|Ste |
+˝
+𝑆∈Ste |𝜎𝜃(𝑡;𝑆)− ¯𝜎𝑆(𝑡)|, whereSte contains the distinct
+test source sets, and 𝜎𝜃(𝑡;𝑆) and ¯𝜎𝑆(𝑡) are the predicted and
+empirical mean cascade sizes, respectively. Figure 2 reports the
+mean and standard deviation across the five network instances
+for each network structure. Figure 2 shows that PANDEN
+achieves the lowest mean influence MAE at most reported time
+steps across all three network structures. It also exhibits less
+
+=== PAGE 9 ===
+PREPRINT 9
+variation across network instances than FIM and InfluLearner.
+NMF is the strongest baseline on the hierarchical and
+random networks and captures the overall diffusion shape,
+although its error remains above PANDEN’s at time steps other
+than 𝑡 = 0.3. NMF behaves differently on the core-periphery
+networks, and this indicates that NMF has larger sensitivity
+in training in this network structure for its lack of physics
+awareness property.
+Other baseline methods exhibit different limitations in
+these experiments. FIM has relatively large errors and wide
+standard-deviation bands on the hierarchical and random net-
+works, even though the synthetic transmission times follow
+the exponential distribution assumed by FIM. Its weaker
+performance therefore cannot be explained by a mismatch
+in the waiting-time distribution. A potential limitation is the
+difficulty of estimating edge-level transmission parameters in
+these dense 1024-node networks. With 30,720 edges, multiple
+possible infectors can explain each activation, making the
+underlying transmission structure difficult to identify from a
+limited number of cascades. Errors in the recovered trans-
+mission structure can subsequently propagate into influence
+forecasts.
+InfluLearner performs better than FIM at the earliest time
+point on the hierarchical and random networks, but its er-
+ror increases at the intermediate time steps. One potential
+limitation is that InfluLearner performs fixed-time influence
+estimation, which means that it requires a separate model
+trained for each prediction time. Thus, predictions at different
+times are produced independently rather than being linked
+by a shared continuous-time process. In addition, although
+the experiment contains 200 source sets, each set includes
+only 1–10 of the 1024 nodes. The space of possible source
+combinations therefore remains sparsely sampled, which may
+limit its ability to generalize to unseen test source sets.
+Across all three network structures, including the challeng-
+ing core-periphery case, PANDEN maintains relatively low
+and stable MAE. PANDEN also avoids by design the out-
+of-bound probability behavior observed for NMF in the core-
+periphery setting, which is consistent with its more stable per-
+formance in this network structure. Overall, PANDEN captures
+the diffusion dynamics more consistently and provides stable
+future predictions across all three network structures.
+C. Experiments on Real-World Social Network Data
+The last experiment is to evaluate the cascade forecasting
+performance of PANDEN on real-world diffusion data. We
+use the Weibo dataset introduced in the DeepHawkes study
+by Cao et al [38]. Weibo is a microblogging platform whose
+information propagation mechanism is similar to Twitter/X.
+The dataset contains 119,313 messages recorded on June 1,
+2016. From an initial set of 1,193,113 cascades, we first
+remove 104,428 self-infected cascades to establish a source-
+clean dataset. We then rank the remaining cascades by pop-
+ularity and pool user frequencies across the 1,000 most-
+retweeted messages, selecting the 1,000 most frequent users.
+User frequency is computed across the selected cascades by
+counting each user once for every cascade they initiate and
+once for every occurrence in a recorded retweet path. Re-
+peated occurrences of the same user across paths are counted
+separately. The source-clean data are filtered to retain the
+4,500 cascades rooted at one of these top-1,000 users, and the
+observed retweet events in each cascade are restricted to this
+user subset. Cascades containing fewer than two nodes after
+filtering are removed. This procedure yields a final dataset
+of 784 cascades involving 698 active nodes, where an active
+node is a user appearing as a source or retweeter in at
+least one retained cascade, which is divided into an 80/10/10
+split consisting of 627 training, 78 validation, and 79 testing
+cascades. We evaluate future prediction using influence MAE
+at the final time step.
+Then, we compare PANDEN with NMF [41], FIM [15], In-
+fluLearner [16] and IMINFECTOR6 [21]. For IMINFECTOR,
+it has influence estimation component other than the influence
+maximization part, and it considers only a single source node,
+which is suitable for the Weibo dataset. Thus it is not included
+in the previous multi-source node synthetic experiment.
+Figure 3 reports the results on the complete test set and
+cascade test subsets in longer length. PANDEN achieves the
+lowest final time MAE across all four cascade-size testing
+subsets. FIM is competitive on the complete test set, but
+its error increases substantially for larger cascades. NMF
+remains competitive, while InfluLearner and IMINFECTOR
+show larger prediction errors as the cascade size increases.
+The baseline methods exhibit different possible limitations
+in this real-world setting. The increasing error of FIM on
+longer cascades suggests that its exponential transmission-time
+assumption is less flexible for the heterogeneous propagation
+behavior of large real-world cascade data. The lack of physics
+awareness property in NMF causes challenges in stability
+and effectiveness during parameter training. InfluLearner es-
+timates influence at a fixed time point and must be trained
+independently for different prediction times; therefore, it does
+not enforce a consistent diffusion trajectory across time and
+depends strongly on adequate source-set coverage. IMINFEC-
+TOR similarly predicts influence primarily from the cascade
+source sets. It neither conditions on the observed cascade nor
+models the evolving diffusion state, and its embeddings cannot
+directly represent sources absent from training. This limitation
+is particularly important in the long cascade subset, where only
+three of eight source nodes were observed during training.
+Overall, PANDEN provides the most consistent forecasting
+performance as cascade size increases while using a single
+continuous-time model across the full prediction-time range.
+V. CONCLUSION
+This study examined whether physics-aware continuous-
+time learning can jointly recover latent transmission struc-
+ture and forecast future cascade growth from source-set
+and infection-time observations. Across random, hierarchical,
+and core-periphery benchmarks, PANDEN achieved stronger
+transmission-matrix recovery than the evaluated alternatives,
+including on dense networks with 1024 nodes. It also produced
+lower forecasting errors at most tested synthetic time points
+6https://github.com/geopanag/IMINFECTOR
+
+=== PAGE 10 ===
+PREPRINT 10
+All ≥ 3 ≥ 5 ≥ 10
+Test cascade final size
+0
+2
+4
+6
+8
+10
+12
+14
+16Influence MAE
+PANDEN
+NMF
+FIM
+InfluLearner
+IMINFECTOR
+Fig. 3. Influence MAE of five methods on the full test set (All) and subsets
+containing cascades with at least 3, 5, and 10 nodes.
+and the lowest final-time error across all evaluated Weibo
+cascade-size subsets. Moreover, its constrained dynamics re-
+mained stable in settings where NMF produced out-of-range
+probability values. These findings support the use of struc-
+turally constrained continuous-time learning for both network
+inference and influence forecasting.
+The current formulation assumes progressive SI diffusion on
+static directed networks with time-invariant transmission rates.
+Future work may extend PANDEN to recovery processes and
+evolving networks and evaluate it under broader transmission-
+time distributions. For extremely large social networks, PAN-
+DEN may be combined with compartment modeling to aggre-
+gate nodes of similar features into communities for influence
+prediction with much lower computational cost. The PANDEN
+framework also indicates the potential of further improvements
+by incorporating useful diffusion properties into the modeling.
+ACKNOWLEDGMENT
+The research of S. Zhang is partially supported by the
+Jenison Fund of the Michigan State University. The research
+of Y. Yang is partially supported by the NSF grants DMS-
+2237534 and DMS-2220373. The research of X. Ye is partially
+supported by the NSF grants DMS-2409868, DMS-2510830.
+REFERENCES
+[1] W. O. Kermack and A. G. McKendrick, “A contribution to the mathemat-
+ical theory of epidemics,” Proceedings of the Royal Society of London.
+Series A, Containing papers of a mathematical and physical character,
+vol. 115, no. 772, pp. 700–721, 1927.
+[2] N. T. J. Bailey, “The total size of a general stochastic epidemic,”
+Biometrika, vol. 40, no. 1-2, pp. 177–185, 1953.
+[3] D. G. Kendall, “Deterministic and stochastic epidemics in closed popula-
+tions,” in Proceedings of the Third Berkeley Symposium on Mathematical
+Statistics and Probability, vol. 4. Berkeley, Calif.: University of
+California Press, 1956, pp. 149–165.
+[4] M. S. Bartlett, “Deterministic and stochastic models for recurrent
+epidemics,” in Proceedings of the Third Berkeley Symposium on Math-
+ematical Statistics and Probability, vol. 4. Berkeley, Calif.: University
+of California Press, 1956, pp. 81–109.
+[5] N. T. J. Bailey, The Mathematical Theory of Epidemics. London, U.K.:
+Charles Griffin & Co., Ltd., 1957.
+[6] M. Gomez-Rodriguez, J. Leskovec, and A. Krause, “Inferring networks
+of diffusion and influence,” in Proceedings of the 16th ACM SIGKDD
+International Conference on Knowledge Discovery and Data Mining.
+ACM, 2010, pp. 1019–1028.
+[7] S. A. Myers and J. Leskovec, “On the convexity of latent social network
+inference,” in Advances in Neural Information Processing Systems,
+vol. 23. Curran Associates, Inc., 2010, pp. 1741–1749.
+[8] M. Gomez-Rodriguez, D. Balduzzi, and B. Sch¨olkopf, “Uncovering the
+temporal dynamics of diffusion networks,” in Proceedings of the 28th
+International Conference on Machine Learning, ser. ICML, 2011, pp.
+561–568.
+[9] N. Du, L. Song, A. J. Smola, and M. Yuan, “Learning networks of
+heterogeneous influence,” in Advances in Neural Information Processing
+Systems, vol. 25, 2012, pp. 2789–2797.
+[10] M. Gomez-Rodriguez, J. Leskovec, and B. Sch¨olkopf, “Modeling infor-
+mation propagation with survival theory,” in International Conference
+on Machine Learning, vol. 28, 2013, pp. 666–674.
+[11] S. Huang, Y. Yuan, and A. B. Adeel, “Diffusion network inference for
+cross-layer cascades,” in Advances in Neural Information Processing
+Systems, vol. 38, 2025, pp. 73 370–73 393.
+[12] M. Gomez-Rodriguez and B. Sch¨olkopf, “Influence maximization in
+continuous time diffusion networks,” in Proceedings of the 29th In-
+ternational Conference on Machine Learning. Omnipress, 2012, pp.
+313–320.
+[13] N. Du, L. Song, M. Gomez-Rodriguez, and H. Zha, “Scalable influ-
+ence estimation in continuous-time diffusion networks,” in Advances in
+Neural Information Processing Systems, vol. 26, 2013, pp. 3147–3155.
+[14] Y. Zhu, J. Tang, X. Tang, S. Wang, and A. Lim, “2-hop+ sampling:
+Efficient and effective influence estimation,” IEEE Transactions on
+Knowledge and Data Engineering, vol. 35, no. 2, pp. 1088–1103, 2023.
+[15] K. Huang, R. Gao, B. Cautis, and X. Xiao, “Scalable continuous-time
+diffusion framework for network inference and influence estimation,”
+in Proceedings of the ACM Web Conference 2024. Association for
+Computing Machinery, 2024, pp. 2660–2671.
+[16] N. Du, Y. Liang, M.-F. Balcan, and L. Song, “Influence function
+learning in information diffusion networks,” in Proceedings of the 31st
+International Conference on Machine Learning, ser. Proceedings of
+Machine Learning Research, vol. 32, no. 2. PMLR, 2014, pp. 2016–
+2024.
+[17] M. R. Islam, S. Muthiah, B. Adhikari, B. A. Prakash, and N. Ramakr-
+ishnan, “DeepDiffuse: Predicting the ‘who’ and ‘when’ in cascades,” in
+2018 IEEE International Conference on Data Mining (ICDM), 2018,
+pp. 1055–1060.
+[18] J. Qiu, J. Tang, H. Ma, Y. Dong, K. Wang, and J. Tang, “DeepInf: Social
+influence prediction with deep learning,” in ACM SIGKDD International
+Conference on Knowledge Discovery and Data Mining, 2018, pp. 2110–
+2119.
+[19] X. Chen, F. Zhou, K. Zhang, G. Trajcevski, T. Zhong, and F. Zhang,
+“Information diffusion prediction via recurrent cascades convolution,” in
+2019 IEEE 35th International Conference on Data Engineering (ICDE),
+2019, pp. 770–781.
+[20] Q. Cao, H. Shen, J. Gao, B. Wei, and X. Cheng, “Popularity prediction
+on social platforms with coupled graph neural networks,” in Proceedings
+of the 13th ACM International Conference on Web Search and Data
+Mining, 2020, pp. 70–78.
+[21] G. Panagopoulos, F. D. Malliaros, and M. Vazirgiannis, “Multi-task
+learning for influence estimation and maximization,” IEEE Transactions
+on Knowledge and Data Engineering, vol. 34, no. 9, pp. 4398–4409,
+2022.
+[22] X. Jing, Y. Jing, Y. Lu, B. Deng, S. Yang, and D. Yang, “On your
+mark, get set, predict! Modeling continuous-time dynamics of cascades
+for information popularity prediction,” IEEE Transactions on Knowledge
+and Data Engineering, vol. 37, no. 9, pp. 5436–5451, 2025.
+[23] S. Yang, Z. Zhao, Z. Chen, H. Zhang, T. Xu, and M. Zhu, “Continuous
+dynamic modeling via neural ODEs for popularity trajectory prediction,”
+in Database Systems for Advanced Applications (DASFAA 2025), ser.
+Lecture Notes in Computer Science, vol. 15987. Springer, 2026, pp.
+683–692.
+[24] N. Chen, X. Chen, Z. Zhong, and J. Pang, “A tale of two roles: Exploring
+topic-specific susceptibility and influence in cascade prediction,” Data
+Mining and Knowledge Discovery, vol. 38, no. 1, pp. 79–109, 2024.
+[25] J. Wang, V. W. Zheng, Z. Liu, and K. C.-C. Chang, “Topological recur-
+rent neural network for diffusion prediction,” in 2017 IEEE International
+Conference on Data Mining (ICDM). IEEE, 2017, pp. 475–484.
+[26] Y. Zhao, N. Yang, T. Lin, and P. S. Yu, “Deep collaborative embedding
+for information cascade prediction,” Knowledge-Based Systems, vol.
+193, Art. no. 105502, 2020.
+[27] H. Zhou, S. Xu, Z. Fu, G. de Melo, Y. Zhang, and M. Kapadia, “HID: Hi-
+erarchical multiscale representation learning for information diffusion,”
+in Proceedings of the Twenty-Ninth International Joint Conference on
+
+=== PAGE 11 ===
+PREPRINT 11
+Artificial Intelligence (IJCAI-20). International Joint Conferences on
+Artificial Intelligence Organization, 2020, pp. 3385–3391.
+[28] Z. Xu, M. Qian, X. Huang, and J. Meng, “CasGCN: Predicting future
+cascade growth based on information diffusion graph,” 2020, arXiv
+preprint arXiv:2009.05152.
+[29] C. Yuan, J. Li, W. Zhou, Y. Lu, X. Zhang, and S. Hu, “DyHGCN:
+A dynamic heterogeneous graph convolutional network to learn users’
+dynamic preferences for information diffusion prediction,” in Machine
+Learning and Knowledge Discovery in Databases (ECML PKDD 2020),
+ser. Lecture Notes in Computer Science, vol. 12459. Springer, 2021,
+pp. 347–363.
+[30] F. Santos, A. Stephens, P.-N. Tan, and A.-H. Esfahanian, “Influence
+propagation for linear threshold model with graph neural networks,”
+in 2023 IEEE International Conference on Data Mining Workshops
+(ICDMW). IEEE, 2023, pp. 1141–1148.
+[31] D. Wang, W. Zhou, and S. Hu, “Information diffusion prediction with
+graph neural ordinary differential equation network,” in Proceedings of
+the 32nd ACM International Conference on Multimedia. Association
+for Computing Machinery, 2024, pp. 9699–9708.
+[32] Y. Wang, X. Wang, Y. Ran, R. Michalski, and T. Jia, “CasSeqGCN:
+Combining network structure and temporal sequence to predict infor-
+mation cascades,” Expert Systems with Applications, vol. 206, Art. no.
+117693, 2022.
+[33] Z. Chen, J. Wei, S. Liang, T. Cai, and X. Liao, “Information cascades
+prediction with graph attention,” Frontiers in Physics, vol. 9, Art. no.
+739202, 2021.
+[34] X. Chen, F. Zhang, F. Zhou, and M. Bonsangue, “Multi-scale graph
+capsule with influence attention for information cascades prediction,”
+International Journal of Intelligent Systems, vol. 37, no. 3, pp. 2584–
+2611, 2022.
+[35] Y. Wang, X. Wang, and T. Jia, “CCasGNN: Collaborative cascade
+prediction based on graph neural networks,” in 2022 IEEE 25th Interna-
+tional Conference on Computer Supported Cooperative Work in Design
+(CSCWD), 2022, pp. 810–815.
+[36] T. N. Kipf and M. Welling, “Semi-supervised classification with graph
+convolutional networks,” in International Conference on Learning Rep-
+resentations (ICLR), 2017.
+[37] J. Ko, S. Kim, K. Lee, S. Kang, D. Hwang, K. Shin, and N. Park,
+“Inductive influence estimation and maximization over unseen social
+networks under two diffusion models,” Data Mining and Knowledge
+Discovery, vol. 39, no. 5, Art. no. 55, 2025.
+[38] Q. Cao, H. Shen, K. Cen, W. Ouyang, and X. Cheng, “DeepHawkes:
+Bridging the gap between prediction and understanding of information
+cascades,” in Proceedings of the 2017 ACM on Conference on Informa-
+tion and Knowledge Management. New York, NY, USA: Association
+for Computing Machinery, 2017, pp. 1149–1158.
+[39] D. Yu, Y. Zhou, S. Zhang, W. Li, M. Small, and K.-K. Shang,
+“Information cascade prediction of complex networks based on physics-
+informed graph convolutional network,” New Journal of Physics, vol. 26,
+no. 1, Art. no. 013031, 2024.
+[40] G. Wan, Z. Liu, X. Shan, M. S. Lau, B. A. Prakash, and W. Jin,
+“EARTH: Epidemiology-aware neural ODE with continuous disease
+transmission graph,” in Proceedings of the 42nd International Con-
+ference on Machine Learning, ser. Proceedings of Machine Learning
+Research, vol. 267. PMLR, 2025, pp. 61 929–61 941.
+[41] S. He, H. Zha, and X. Ye, “Network diffusions via neural mean-field
+dynamics,” in Advances in Neural Information Processing Systems,
+vol. 33, 2020, pp. 2171–2183.
+[42] H. Mori, “Transport, collective motion, and Brownian motion,” Progress
+of Theoretical Physics, vol. 33, no. 3, pp. 423–455, 1965.
+[43] R. Zwanzig, “Ensemble method in the theory of irreversibility,” The
+Journal of Chemical Physics, vol. 33, no. 5, pp. 1338–1341, 1960.
+[44] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, and D. K. Duvenaud, “Neu-
+ral ordinary differential equations,” in Advances in Neural Information
+Processing Systems, vol. 31. Curran Associates, Inc., 2018, pp. 6571–
+6583.
+[45] J. Leskovec and R. Sosiˇc, “SNAP: A general-purpose network analysis
+and graph-mining library,” ACM Transactions on Intelligent Systems and
+Technology (TIST), vol. 8, no. 1, pp. 1:1–1:20, 2016.
+Shuyang Zhang received the B.S. degree with a double major in applied
+mathematics and cognitive science from the University of California, San
+Diego, CA, USA, in 2022. She is currently working toward the Ph.D. degree
+in computational mathematics, science, and engineering at Michigan State
+University, East Lansing, MI, USA. Her research interests include network
+diffusion and computational modeling of brain dynamics.
+Yang Yang received his bachelor’s degree in mathematics from Zhejiang
+University, Hangzhou, China in 2009, and Ph.D. degree in mathematics in
+2014 from University of Washington, Seattle, USA. He was a Golomb Visiting
+Assistant Professor at the Department of Mathematics, Purdue University,
+West Lafayette, USA from 2014 to 2017. He is currently an Associate
+Professor at the Department of Computational Mathematics, Science and
+Engineering, Michigan State University, East Lansing, USA. His research
+interests include inverse problems, mathematical modeling, and machine
+learning.
+Xiaojing Ye received his bachelor’s degree in mathematics from Peking
+University, Beijing, China in 2005, his master’s degree in statistics in 2009 and
+Ph.D. degree in mathematics in 2011 from University of Florida, Gainesville,
+Florida, USA. He was a Visiting Assistant Professor at School of Math,
+Georgia Institute of Technology, Atlanta, Georgia, USA from 2011 to 2013.
+He is currently a Professor at the Department of Mathematics and Statistics,
+Georgia State University, Atlanta, Georgia, USA. His research interests are in
+applied and computational mathematics, including optimization and optimal
+control, scientific computing, and deep learning.

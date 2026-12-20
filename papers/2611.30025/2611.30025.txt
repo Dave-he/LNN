@@ -1,0 +1,1000 @@
+
+=== PAGE 1 ===
+Damped Atomic Wave Integration Neurons (DAWIN):
+A Universal Primitive for Continuous-Time
+Spatiotemporal Learning
+A Preprint
+Byunggu Yu and Justin Kim
+Department of Computer Science and Information Technology
+University of the District of Columbia
+Washington, DC, USA
+{byu, junwhan.kim}@udc.edu
+Code & Benchmarks: https://github.com/yumakemore/DAWIN
+Abstract
+Conventional artificial neurons compute memoryless affine projections followed by static pointwise
+activations, decoupling spatial feature aggregation from continuous physical time. When observa-
+tions arrive irregularly, existing continuous-time paradigms rely on expensive numerical differential
+equation solvers, separable linear state-space projections, or task-specific sequence blocks that
+cannot serve as universal replacements for standard linear layers. We introduce the Damped
+Atomic Wave Integration Neuron (DAWIN), a continuous-time primitive that directly
+replaces the conventional artificial neuron across neural architectures whenever observations are
+associated with elapsed physical intervals ∆t. A DAWIN unit is atomic because it combines spatial
+projection (k⊤ mxi) and Zero-Order Hold (ZOH) interval scaling (αm(∆ti)) into an indivisible
+spatiotemporal wave packet, and integrative because it embeds this wave directly into a local
+complex state governed by a continuous-time damper evolution operator exp(−(γm + iωm)∆ti).
+We prove that DAWIN strictly generalizes static sinusoidal neurons (γm → ∞) as well as mem-
+oryless wave neurons on interval-augmented inputs, derive closed-form backpropagation rules,
+and establish uniform Bounded-Input Bounded-Output (BIBO) stability for any γm > 0. By
+proving exact associativity of atomic wave integration, we construct a paired-real Triton parallel
+prefix-scan kernel (DAWINLinear) with FP32 accumulation that executes in O(log L) parallel
+depth, eliminating serial recurrence bottlenecks. Across 11 parameter-matched tasks spanning
+irregular oscillators, MuJoCo continuous control, ETH/UCY + JAAD pedestrian trajectories,
+and PhysioNet Challenge 2012 clinical sequences on NVIDIA B200 GPUs, drop-in DAWINLinear
+integration achieves best overall accuracy on dense clinical dynamics (0.9126 NRMSE, 10/10 seed
+wins, p < 0.01) and competitive mortality discrimination (0.7800 AUROC), outperforms Neural
+CDE on all 11/11 tasks and ReLU-MLP on 9/11 tasks, and demonstrates causal reliance on
+physical ∆t (+36.6%– + 77.4% physical-dynamics intervention sensitivity vs. +0.06% on negative
+controls). Simultaneously, it accelerates inference by up to 2,620× over serial wave recurrence and
+up to 21.7×, 58.3×, and 802.1× over S5, Mamba, and Neural CDE while reducing peak VRAM
+by up to 97.6%.
+Keywords: Continuous-Time Neural Networks, Irregular Time Series, State Space Models, Parallel Associa-
+tive Scan, Triton Kernels
+1
+arXiv:2611.30025v3  [cs.LG]  2 Dec 2026
+
+=== PAGE 2 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+1 Introduction
+Modern deep learning architectures—spanning multi-layer perceptrons (MLPs), Transformers, and graph
+neural networks (GNNs)—share a single foundational computational unit: the static artificial neuron
+y = σ(w⊤x + b) [13]. While expressive on static or uniformly sampled data, this primitive fundamentally
+decouplesspatialfeatureaggregationfromcontinuousphysicaltime. Whenobservationsarriveasynchronously—
+as in autonomous motion tracking, irregular clinical records, event-driven sensors, and continuous physical
+control—conventional neurons lack an intrinsic mechanism to represent how a latent response should evolve
+across an arbitrary elapsed interval ∆ti = τi − τi−1. Practitioners must instead inject ∆ti as an auxiliary
+input feature, rely on discrete positional indices, or wrap static layers inside specialized macro-architectures.
+Existing continuous-time paradigms address irregular sampling at the trajectory or sequence-layer level
+rather than at the atomic neuron level:
+• Differential Equation Solvers (Neural ODEs & Neural CDEs): Continuous-time differential
+equation models evolve hidden states between observations via numerical integration [2, 9]. Although
+mathematically principled, adaptive step-size solvers impose substantial sequential latency, compli-
+cate backpropagation, and require bespoke solver pipelines that cannot serve as lightweight drop-in
+replacements for standard linear layers.
+• Structured State Space Models (S4, S5, LRU, Mamba): Modern SSMs discretize continuous
+linear generators into diagonal or selective recurrences amenable to parallel prefix scans [6, 17, 5].
+However, SSMs separate linear spatial input projections (Bxi) from temporal state transitions ( ¯Ahi−1),
+preventing spatial features and elapsed intervals from coupling multiplicatively within an atomic wave
+packet.
+• Prior Wave Formulations (WFB & WSP): Wave Function Backpropagation (WFB) introduced a
+differentiable wave neuron A cos(k⊤x−ω∆t−θ) that couples spatial input and elapsed time inside a single
+phase, but its feed-forward formulation is stateless across observations [19]. Wave State Propagation
+(WSP) introduced persistent complex recurrence over measured intervals, yet it decoupled content-
+conditioned wave injection from layer-level propagation, required rank-reduced conditioning networks,
+and relied on serial execution that lagged behind parallel Transformers in large-batch throughput [10].
+We resolve these limitations at the level of the individual computational unit. When observations arrive
+with associated physical intervals ∆ti, we introduce the Damped Atomic Wave Integration Neuron
+(DAWIN) as a drop-in replacement for the conventional artificial neuron across deep architectures. DAWIN
+is built on two unifying principles:
+1. Atomic Spatiotemporal Wave Excitation: Each DAWIN unit combines spatial wave phase
+(k⊤ mxi − θm) and ZOH envelope modulation (αm(∆ti) = 1 − e−γm∆ti for ∆ti > 0, with αm(0) = 1) into
+an indivisible (atomic) complex wave packet ui,m = Amαm(∆ti) exp(i(k⊤ mxi − θm)).
+2. State Integration via Damper Activation: Instead of emitting this wave memorylessly, DAWIN
+integrates ui,m directly into a local complex state ψi,m, governed by a continuous-time damper evolution
+operator Dm(∆ti) = exp(−(γm + iωm)∆ti) that rotates and exponentially attenuates prior wave history
+across ∆ti.
+Contributions.
+• An Architecture-Agnostic Continuous-Time Neuron Primitive: We formalize DAWIN and
+its layer-level interface (DAWINLinear) for ∆t-indexed observation streams, proving that it strictly
+generalizes static sinusoidal neurons (γm → ∞) and memoryless wave neurons on interval-augmented
+inputs, while propagating paired-real quadratures that drop seamlessly into Pre-Norm residual MLPs,
+Transformers, and dynamic GNNs.
+• Closed-Form Gradients & BIBO Stability Guarantees: We derive closed-form backpropagation
+rules through irregular intervals and prove uniform Bounded-Input Bounded-Output (BIBO) stability
+for any strictly positive damping rate γm > 0, ensuring resilience against spatial outliers (∥xi∥ → ∞)
+and arbitrary observation dropouts without requiring normalization inside the recurrence.
+2
+
+=== PAGE 3 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+• Multi-Block Fused Parallel Associative Scan Kernel: We prove exact associativity of atomic wave
+integration and implement a three-stage chunked Triton prefix-scan kernel that evaluates DAWINLinear
+in O(log L) parallel depth across arbitrarily long sequences (L > 4096), eliminating the serial throughput
+bottleneck of WSP.
+• Cross-Backbone Empirical Validation: We establish a standardized 10-seed evaluation proto-
+col across irregular MuJoCo physical dynamics, ETH/UCY + JAAD pedestrian trajectories, and
+dense/mask-aware PhysioNet Challenge 2012 clinical sequences, demonstrating consistent accuracy and
+throughput gains over static baselines, prior wave models, Neural CDEs, and S5/Mamba under strict
+parameter parity.
+2 Related Work
+2.1 Continuous-Time Neural Differential Equations
+Neural differential equations model irregular time series by parameterizing continuous latent trajectories
+with ordinary or controlled differential equations. GRU-D introduces heuristic exponential decay on hidden
+states and missing inputs [1], whereas Neural ODEs and Latent ODEs evolve latent vectors continuously
+between observations using numerical ODE solvers [2, 12]. GRU-ODE-Bayes and Liquid Time-Constant
+(LTC) networks integrate continuous flows with recurrent observation updates [4, 8], while Neural Controlled
+Differential Equations (Neural CDEs) drive latent dynamics via continuous interpolation paths of incoming
+measurements [9]. ContiFormer extends this paradigm to self-attention by integrating continuous ODE
+trajectories inside attention keys and values [3]. All numerical ODE/CDE methods require iterative solver
+steps across each inter-observation gap, incurring heavy sequential overhead and numerical discretization
+error. DAWIN achieves exact continuous-time evolution in O(1) closed-form operations per event without
+numerical solvers, operating as an elementary neuron rather than a trajectory-level ODE wrapper.
+2.2 Structured and Selective State Space Models
+Structured State Space Models (S4, S4D, S5, and Linear Recurrent Units) demonstrate that continuous-time
+linear time-invariant (LTI) systems ˙h(t) = Ah(t) + Bx(t) can be discretized via zero-order hold (ZOH)
+or bilinear transforms into parallelizable diagonal recurrences [6, 7, 17, 11]. Oscillatory variants such as
+UnICORNN and LinOSS further constrain state matrices to second-order harmonic dynamics [14, 15], while
+Mamba introduces input-dependent selectivity over discretization steps and transition matrices [5]. While
+the decay-rotation operator exp(−(γm + iωm)∆ti) shares the mathematical structure of a diagonal complex
+SSM transition, standard SSMs rely on separable input projections (Bxi) followed by temporal discretization.
+In contrast, DAWIN’s atomic wave excitation couples spatial projection k⊤ mxi and ZOH interval scaling
+αm(∆ti) inside an indivisible atomic wave packet ui,m = Amαm(∆ti)ei(k⊤ mxi−θm) while evolving phase via
+Dm(∆ti) = e−(γm+iωm)∆ti, enabling constructive and destructive interference directly at the neuron level.
+2.3 Periodic Representations, WFB, and WSP
+Periodic activations such as Fourier Features and SIREN establish that sinusoidal functions compactly
+represent high-frequency spatial fields and their analytical derivatives [18, 16], but they treat time either as
+a static coordinate or via fixed frequency encodings. Wave Function Backpropagation (WFB) introduced
+learnable wave parameters (A, k, ω, θ) whose phase explicitly incorporates ∆t, demonstrating strong parameter
+efficiency in feed-forward trajectory prediction [19], yet lacking an internal state across observations. Wave
+State Propagation (WSP) addressed persistence by introducing a complex carry recurrence over measured
+intervals [10], but was formulated as a specialized sequence-modeling block with low-rank conditioning
+networks and serial execution. DAWIN unifies WFB and WSP into a single atomic neuron primitive
+(DAWINLinear) with formal BIBO stability guarantees, a fused parallel associative scan kernel, and drop-in
+applicability across MLPs, Transformers, and GNNs for interval-associated observation streams (Table 1).
+3
+
+=== PAGE 4 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+Table 1: Structural comparison between the conventional artificial neuron, prior wave formulations (WFB,
+WSP), and our proposed DAWIN primitive.
+Feature Conventional Neuron WFB [19] WSP [10] DAWIN (Ours)
+Computational Role Static spatial filter Memoryless wave layer Macro sequence block Atomic drop-in neuron
+Spatial–Temporal Coupling Separated (w⊤x + b) Coupled, stateless Decoupled injection/flow Indivisible wave state
+Internal Neuron State None (stateless) None (recomputed) Layer-level carry ψ Neuron-local state ψi,m
+Role of Damping None None External multiplier Intrinsic damper activation
+Execution Complexity O(1) pointwise O(1) pointwise O(L) serial loop O(log L) fused Triton scan
+Architectural Scope Universal FFN only Standalone sequence Universal across backbones
+3 The DAWIN Primitive
+Conventional artificial neurons decouple spatial aggregation from temporal dynamics, computing a memoryless
+static response yi,m = σ(w⊤ mxi + bm) that is invariant to the elapsed physical interval ∆ti = τi − τi−1. For
+settings in which observations are paired with elapsed physical intervals ∆ti, we introduce the Damped
+Atomic Wave Integration Neuron (DAWIN) as a drop-in primitive replacing the conventional artificial
+neuron.
+3.1 Forward Dynamics: Atomic Wave Excitation and Damper Integration
+Consider an input observation xi ∈ Rd arriving at continuous timestamp τi ∈ R, separated from the preceding
+observation by elapsed interval ∆ti = τi − τi−1 ≥ 0 (with ∆t1 = 0). Each DAWIN unit m ∈ {1, . . . , M} is
+parameterized by a spatial wavevector km ∈ Rd, angular frequency ωm ∈ R, phase offset θm ∈ R, amplitude
+Am ∈ R>0, and damping rate γm ∈ R>0.
+1. Atomic Spatiotemporal Wave Excitation. At event i, incoming spatial coordinates xi and physical
+interval ∆ti jointly excite an indivisible complex wave packet ui,m ∈ C:
+ϕi,m = k⊤ mxi − θm, αm(∆ti) =
+{
+1 − e−γm∆ti, ∆ti > 0,
+1, ∆ti = 0, ui,m = Amαm(∆ti) exp(iϕi,m). (1)
+Constructive or destructive wave interference is therefore determined jointly by where an observation occurs
+in feature space and when it arrives in physical time.
+2. State Integration and Damper Activation. DAWIN integrates the atomic wave excitation directly
+into the neuron’s internal complex state ψi,m ∈ C (initialized at ψ0,m = 0). Over the interval ∆ti, the prior
+state evolves under a continuous-time damped harmonic flow governed by the damper evolution operator
+Dm(∆ti):
+Dm(∆ti) = exp
+(
+− (γm + iωm)∆ti
+)
+= e−γm∆ti ( cos(ωm∆ti) − i sin(ωm∆ti) ) , (2)
+ψi,m = Dm(∆ti) ψi−1,m + ui,m. (3)
+3. Exact Paired-Real Quadrature Readout. To avoid complex autograd overhead while preserving
+phase information across stacked layers, we represent ψi,m = pi,m + iqi,m via paired real quadratures
+zi,m = [pi,m, qi,m]⊤ ∈ R2:
+zi,m = e−γm∆tiR(−ωm∆ti) zi−1,m + Amαm(∆ti)
+[cos(ϕi,m)
+sin(ϕi,m)
+]
+, R(φ) =
+[cos φ − sin φ
+sin φ cos φ
+]
+. (4)
+A single DAWIN layer of M units emits either the real quadrature vector yi = pi ∈ RM (at task readout) or
+the full quadrature state hi = [p⊤ i , q⊤ i ]⊤ ∈ R2M (between hidden DAWIN layers).
+Remark 1 (Asymptotic Generalization of Static and Memoryless Neurons). DAWIN strictly generalizes static
+periodic neurons in the high-damping limit: as γm → ∞ for any ∆ti > 0, Dm(∆ti) → 0 and αm(∆ti) → 1,
+collapsing Eq. (3) to the memoryless sinusoidal neuron Re(ψi,m) = Am cos(k⊤ mxi − θm) (recovering SIREN
+on Rd, and recovering a memoryless WFB neuron Am cos(k⊤ mxi − ωm∆ti − θm) whenever ∆ti is included as
+an input coordinate with spatial weight −ωm).
+4
+
+=== PAGE 5 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+3.2 Analytical Backpropagation Rules
+Let L denote the scalar task objective over a sequence of length L, and let δi,m = ∂L/∂ψi,m ∈ C denote the
+upstream Wirtinger sensitivity with respect to the integrated wave state (where ∂L/∂pi,m = Re(δi,m) and
+∂L/∂qi,m = − Im(δi,m)). Differentiating Eq. (3) backward through irregular time yields the exact adjoint
+recurrence for the total state sensitivity ¯δi,m = dL/dψi,m (with ¯δL+1,m = 0):
+¯δi,m = δi,m + D∗ m(∆ti+1) ¯δi+1,m = δi,m + exp ( − (γm − iωm)∆ti+1 ) ¯δi+1,m. (5)
+Applying the chain rule to Eqs. (1)–(3) yields closed-form gradients for all learnable wave and damper
+parameters of neuron m:
+∂L
+∂Am
+=
+L∑
+i=1
+αm(∆ti) Re
+(¯δi,m eiϕi,m ) , ∂L ∂θm = L∑ i=1 Im (¯δi,m ui,m ) , (6)
+∂L
+∂km
+= −
+L∑
+i=1
+Im
+(¯δi,m ui,m ) xi, ∂L ∂ωm = L∑ i=1 ∆ti Im (¯δi,m Dm(∆ti) ψi−1,m ) , (7)
+∂L
+∂γm
+=
+L∑
+i=1
+∆ti Re
+(
+¯δi,m
+[
+AmI∆ti>0e−γm∆tieiϕi,m − Dm(∆ti) ψi−1,m
+])
+. (8)
+To enforce strict positivity without hard clipping, optimizers update unconstrained parameters ˜Am, ˜γm ∈ R
+mapped via
+Am = softplus( ˜Am), γm = softplus(˜γm) + γmin, (9)
+yielding unconstrained gradients ∂L/∂ ˜Am = (∂L/∂Am) σ( ˜Am) and ∂L/∂˜γm = (∂L/∂γm) σ(˜γm), where σ(·)
+denotes the logistic sigmoid.
+3.3 Stability Analysis and BIBO Guarantees
+Proposition 1 (Contractivity of the Damper Evolution Operator). For any strictly positive damping rate
+γm > 0, real angular frequency ωm ∈ R, and non-negative elapsed interval ∆ti ≥ 0, the damper evolution
+operator satisfies |Dm(∆ti)| = e−γm∆ti ≤ 1, with strict contraction |Dm(∆ti)| < 1 whenever ∆ti > 0, and
+exact identity Dm(0) = 1 at the zero-interval boundary ∆ti = 0.
+Proof. Since γm, ∆ti, ωm ∈ R and |e−iωm∆ti| = 1, taking the complex modulus of Eq. (2) gives |Dm(∆ti)| =
+|e−γm∆ti| · |e−iωm∆ti| = e−γm∆ti. Because γm > 0 and ∆ti ≥ 0, −γm∆ti ≤ 0, yielding e−γm∆ti ≤ 1 with
+equality if and only if ∆ti = 0.
+Theorem 1 (Bounded-Input Bounded-Output Stability Under Irregular Sampling). Let {(xi, ∆ti)}∞ i=1 be any
+sequence of spatial inputs xi ∈ Rd and strictly positive elapsed intervals bounded below by ∆ti ≥ ∆tmin > 0
+for all i ≥ 1. If a DAWIN unit has strictly positive damping γm > 0 and finite amplitude 0 < Am < ∞, then
+starting from ψ0,m = 0, its integrated wave state ψn,m and real/imaginary outputs are uniformly bounded for
+all n ≥ 1:
+|ψn,m| ≤ Am 1 − e−γm∆tmin < ∞. (10)
+Proof. Unrolling Eq. (3) from ψ0,m = 0 gives the closed-form superposition of damped atomic waves:
+ψn,m =
+n∑
+j=1
+
+
+n∏
+r=j+1
+Dm(∆tr)
+
+ uj,m =
+n∑
+j=1
+exp
+
+−(γm + iωm)
+n∑
+r=j+1
+∆tr
+
+ Amαm(∆tj)eiϕj,m, (11)
+where the empty product for j = n equals 1. Applying the triangle inequality and noting that |uj,m| =
+|Amαm(∆tj)eiϕj,m| ≤ Am (because ϕj,m ∈ R for all xj ∈ Rd) yields:
+|ψn,m| ≤ Am
+n∑
+j=1
+exp
+
+−γm
+n∑
+r=j+1
+∆tr
+
+ ≤ Am
+n−1∑
+k=0
+(
+e−γm∆tmin )k < Am
+1 − e−γm∆tmin . (12)
+5
+
+=== PAGE 6 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+Because γm > 0 and ∆tmin > 0, 0 < e−γm∆tmin < 1, guaranteeing convergence to a finite constant independent
+of sequence length n and spatial input norm ∥xi∥. Since | Re(ψn,m)| ≤ |ψn,m| and | Im(ψn,m)| ≤ |ψn,m|, both
+output quadratures satisfy the identical uniform bound.
+Corollary 1 (Invariance to Spatial Outliers). Because spatial inputs xi enter DAWIN exclusively through
+the unit-modulus phase factor eik⊤ mxi, unbounded spatial perturbations (∥xi∥ → ∞) cannot destabilize ψn,m,
+providing intrinsic input normalization without requiring LayerNorm inside the recurrence.
+Remark 2 (Zero-Interval Boundary and Simultaneous Events). Theorem 1 assumes strictly positive inter-
+observation intervals (∆tmin > 0), which holds for asynchronous physical timestamps (τi > τi−1). At the
+zero-interval boundary ∆ti = 0—used at sequence initialization (∆t1 = 0) or simultaneous events (τi = τi−1)—
+setting αm(0) = 1 and Dm(0) = 1 yields instantaneous complex superposition ψi,m = ψi−1,m + Ameiϕi,m
+without artificial attenuation, which remains bounded by kAm across any finite burst of k co-occurring events.
+3.4 Spatiotemporal Laplacian Curvature Regularization
+Because atomic wave excitations bind spatial projections inside complex exponentials while the damper
+operator evolves phase at angular frequency ωm, large spatial wavevectors (∥km∥2 ≫ 1) or high angular
+frequencies (|ωm| ≫ 1) can induce spatial oscillations and temporal phase aliasing across extrapolated intervals.
+Extending the spatial curvature regularizer of WFB [19] to the full spatiotemporal domain ∆x,t = ∇2 xi + ∂2 ∆ti,
+differentiating ui,m twice with respect to xi and ∆ti yields:
+(
+∇2 xi + ∂2 ∂(∆ti)2 ) ui,m = − ( ∥km∥2 2 + ω2 m ) ui,m, (13)
+while the temporal second derivative of the damper evolution operator satisfies |∂2 ∆tiDm(∆ti)| = |(γm +
+iωm)2Dm(∆ti)| ≤ γ2 m + ω2 m for all ∆ti ≥ 0. Combining both into a phase-invariant curvature bound across
+all M units in a DAWINLinear layer yields:
+RST-Lap(layer) = 1 M
+M∑
+m=1
+A2 m ( ∥km∥2 2 + ω2 m + γ2 m )2 . (14)
+Eq. (14) incurs O(Md) cost without second-order autograd (create_graph=False), evaluates safely in FP32
+under mixed-precision training, and jointly bounds spatial sensitivity and temporal phase wrapping.
+4 Universal Architecture Integration & Parallel Scan Kernel
+4.1 The DAWINLinear Layer Interface & Quadrature Stacking
+Given an input tensor X ∈ RB×L×din and elapsed physical intervals ∆t ∈ RB×L ≥0 , a DAWINLinear(d_in, M)
+layer computes all M atomic wave excitations simultaneously via a single dense matrix multiplication:
+Φ = XK⊤ − 1Lθ⊤ ∈ RB×L×M. (15)
+When stacking K consecutive DAWINLinear layers, intermediate layers emit the full paired-real quadrature
+representation H(ℓ) = [P(ℓ), Q(ℓ)] ∈ RB×L×2M (setting d(ℓ+1) in = 2M), preventing destructive phase collapse
+across network depth. An optional reset mask m ∈ {0, 1}B×L multiplies Dm(∆ti) by 1 − mi to handle packed
+sequences and episode boundaries seamlessly.
+4.2 Drop-In Integration Across Deep Backbones
+1. Pre-Norm Residual Continuous-Time MLPs (DAWIN-MLP): Given an initial linear projection
+H(0) = XW⊤ in ∈ RB×L×2M, each layer ℓ ∈ {1, . . . , K} applies a Pre-Norm residual DAWIN block
+H(ℓ) = H(ℓ−1) + DAWINLinear ( LayerNorm(H(ℓ−1)), ∆t ) W(ℓ)⊤ out , followed by a linear readout ˆY =
+H(K)W⊤ read. This Pre-Norm residual design prevents deep phase saturation while operating at learned
+time constants τm = 1/γm.
+6
+
+=== PAGE 7 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+2. Transformer Feed-Forward Projections (DAWIN-Transformer): Replacing the position-wise FFN
+sub-layer with DAWINLinear equips each Transformer block with exact analytical continuous-time state
+propagation between asynchronous events without O(L2) numerical ODE attention solvers. Note that
+while a conventional FFN is position-wise, substituting DAWINLinear converts the sub-layer into a
+causal temporal-mixing operator for L > 1, whereas on single-step inputs (L = 1, ∆t1 = 0) it reduces
+identically to a memoryless sinusoidal neuron.
+3. Temporal Graph Neural Networks (DAWIN-GNN): Substituting DAWINLinear into the node update
+function hv(τi) = DAWINLinear([hv(τi−1), mv(τi)], ∆tv,i) enables closed-form asynchronous node
+evolution between irregular graph interactions.
+4.3 Multi-Block Chunked Parallel Associative Scan Kernel
+While serial execution of recurrent wave updates lags behind parallel Transformers by up to 22.4× at batch
+size 256 [10], the linear recurrence in Eq. (3) admits exact parallelization across sequence length L.
+Proposition 2 (Exact Associativity of Atomic Wave Integration). For transition tuples ci,m = (di,m, ui,m) ∈
+C × C where di,m = Dm(∆ti) and ui,m = Amαm(∆ti)eiϕi,m, the binary composition operator
+(d2, u2) ⊕ (d1, u1) =
+(
+d2d1, d2u1 + u2
+)
+(16)
+is associative with identity element e = (1, 0). All integrated wave states {ψi,m}L i=1 are recovered identically
+from the inclusive prefix scan (Di,m, ψi,m) = ⨁i j=1 cj,m.
+Proof. Expanding ((d3d2, d3u2 + u3)) ⊕ (d1, u1) gives (d3d2d1, d3d2u1 + d3u2 + u3), which equals (d3, u3) ⊕
+(d2d1, d2u1 + u1) = (d3d2d1, d3(d2u1 + u1) + u3) by associativity and distributivity over C.
+To scale to arbitrarily long sequences (L > 4096) while maintaining FP32 accumulation precision under
+mixed-precision(BF16/FP16)training, weimplementathree-stagechunkedTritonkernel(TritonDAWINLinear):
+(1) intra-chunk register-resident Blelloch prefix scans (tl.associative_scan) over tiles of length C ∈
+{1024, 2048}; (2) an inter-chunk associative scan over chunk summary tuples (Dchunk, Uchunk); and (3) parallel
+carry-in propagation across intra-chunk elements, paired with a reverse-scan kernel for the analytical adjoint
+in Eq. (5).
+5 Experimental Design & Benchmarks
+Our empirical protocol evaluates four Research Questions (RQs) across 10 independent random seeds
+(101–110) under a strict parameter-matched budget (±2%), spatiotemporal Laplacian regularization
+(λLap = 10−4). We use validation-only checkpoint selection and Holm–Bonferroni-adjusted paired bootstrap
+confidence intervals (20,000 resamples), with all external datasets verified via –strict-real-data provenance
+checks in the released repository:
+• RQ1 & RQ2 (Cross-Backbone Universality & Comparator Superiority): Evaluates DAWIN-MLP,
+DAWIN-Transformer, and DAWIN-GNN against parameter-matched static baselines (ReLU-MLP, Time-
+Transformer, and GRU-GNN), numerical differential equation solvers (Neural CDE [9]), and structured
+and selective state space models (S5 [17] and Mamba [5]) across 11 benchmark tasks: (1) controlled
+synthetic dynamics (damped_oscillator with out-of-range test ∆t ∈ (0.05, 1.25] s vs. train (0.05, 0.50] s,
+and the dt_irrelevant negative control); (2) irregularly subsampled MuJoCo continuous-control
+dynamics (HalfCheetah-v5, Hopper-v5, Reacher-v5, Walker2d-v5) [10]; (3) patient-disjoint
+PhysioNet Challenge 2012 clinical sequences under mask-aware mortality (AUROC), mask-aware
+20% holdout imputation (Masked MSE), and 10-channel dense displacement (NRMSE); and (4) agent-
+disjoint ETH/UCY + JAAD pedestrian trajectories (Tobs = 8, Tpred = 12 at FPS = 2.5) under
+position-only (2D) and motion-feature (6D) splits [19]. Specifically, Time-Transformer injects ∆ti by
+concatenating it with the input features xi at each event token.
+7
+
+=== PAGE 8 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+• RQ3 (Causal Utilization of Physical Intervals ∆t): Evaluates fixed trained checkpoints under
+(a) true ∆t, (b) batch-shuffled ∆tperm, (c) constant batch-mean ∆tconst, and (d) zero-interval probing
+∆tzero = 0, alongside the dt_irrelevant negative control.
+• RQ4 (NVIDIA B200 GPU Throughput & Memory Scaling): Measures per-batch latency (ms),
+throughput (transitions/s), and peak allocated VRAM (MiB) across batch sizes B ∈ {1, 16, 256, 4096}
+and sequence lengths L ∈ {32, 512, 4096, 16384} under BF16 autocast (matmul.allow_tf32 = False,
+cudnn.allow_tf32 = True).
+6 Empirical Results & Discussion
+All experiments execute on NVIDIA B200 GPUs under mixed-precision BF16 autocast (matmul.allow_tf32
+= False, cudnn.allow_tf32 = True) with strict FP32 accumulation inside the associative scan recurrence.
+6.1 RQ1 & RQ2: Cross-Backbone Accuracy Under Strict Parameter Parity
+Table 2 and Figure 1 report 10-seed test performance across all 11 benchmark tasks with every comparator
+width-matched within ±2% of DAWINLinear.
+• Clinical Time Series (DAWIN-Transformer): When embedded inside a Transformer backbone,
+DAWIN achieves the best overall accuracy on PhysioNet-12 (Dense) (0.9126 ± 0.0007 NRMSE),
+beating every comparator across all 10/10 seeds (Holm-adjusted p = 0.010∗), and ranks runner-up on
+PhysioNet-12 (Mortality) (0.7800 ± 0.0104 AUROC), outperforming Mamba (0.7596, p = 0.016∗) and
+Neural CDE (0.6928, p = 0.010∗).
+• Irregular Oscillatory Dynamics & Solver-Free Advantage: On Damped Oscillator with out-
+of-range test intervals ∆t ∈ (0.05, 1.25] s, DAWIN-MLP (0.7589 ± 0.0201) significantly outperforms S5
+(0.8177), ReLU-MLP (0.8399), Time-Transformer (1.0604), and Neural CDE (1.2799) across 10/10
+seeds (p = 0.010∗), while matching Mamba (0.7373 ± 0.0539, p = 0.190) with 2.7× lower variance across
+seeds. Across all 11 tasks, DAWIN outperforms Neural CDE on all 11/11 tasks (10/10 seed wins each)
+and static ReLU-MLP on 9/11 tasks (including Walker2d-v5, 0.6603 vs. 0.6664, p = 0.027∗).
+• Architectural Scope & Causal Trade-Offs: On PhysioNet-12 (Imputation), non-causal window
+flattening (ReLU-MLP, 0.1690) and selective sequence mixing (Mamba, 0.1887) achieve lower masked
+MSE than strictly causal forward wave integration (DAWIN-Transformer, 0.2717), reflecting the dis-
+tinction between causal filtering and bidirectional gap reconstruction. Similarly, on continuous control
+(HalfCheetah-v5, Hopper-v5, Reacher-v5) and trajectory forecasting, standalone 2-layer DAWIN-MLP trails
+global self-attention (Time-Transformer) and input-selective gating (Mamba) in pure accuracy while
+offering an order-of-magnitude latency and memory advantage.
+6.2 RQ3: Causal Utilization of Physical Intervals ∆t
+Figure 2 and Table 3 summarize test-time ∆t interventions on trained DAWIN checkpoints. Replacing true
+intervals with batch-shuffled ∆tperm degrades test NRMSE by +60.96% on Damped Oscillator, +58.21%
+on HalfCheetah-v5, +77.43% on Hopper-v5, +71.95% on Reacher-v5, and +36.64% on Walker2d-v5 (with
++19.11%– + 46.04% degradation under constant ∆tconst), and degrades trajectory ADE by +6.05% and
++21.69% on ETH/UCY+JAAD. Conversely, on the ∆t-Irrelevant Control, shuffling intervals produces a
+negligible +0.06% shift (+0.0002 NRMSE), confirming that DAWIN exploits physical timing causally without
+introducing spurious temporal bias. Notably, on PhysioNet-12 (Dense), DAWIN-Transformer wins all 10/10
+seeds (0.9126 vs. 0.9160 NRMSE) despite modest ∆t-shuffle sensitivity (+0.56%); here, global self-attention
+already aggregates cross-event context from token features, while DAWIN’s damped oscillatory basis provides
+a smoother inductive bias for multi-channel clinical trajectories.
+8
+
+=== PAGE 9 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+6.3 RQ4: NVIDIA B200 GPU Throughput and Memory Scaling
+Table 4 and Figure 3 quantify synchronized CUDA latency, throughput, and peak allocated VRAM on
+NVIDIA B200 across L ∈ {32, 512, 4096, 16384} and B ∈ {1, 16, 256, 4096}:
+• Eliminating Serial Recurrence Bottlenecks: The multi-block Triton associative scan (DAWIN-MLP
+Parallel) executes L = 16,384 (B = 1) in 0.716 ms (22.88 × 106 transitions/s), achieving a 2,620.5×
+speedup and 54.2% VRAM reduction over exact serial wave recurrence (1,876.51ms).
+• Order-of-Magnitude Gains Over SSMs, Transformers, and Neural CDEs: At L = 512, B =
+256, DAWIN-MLP (Triton Scan) achieves 75.51 × 106 transitions/s (1.736 ms, 443.45 MiB)—outpacing
+Time-Transformer by 1.77×, S5 by 6.91× (75.2% less VRAM), and Mamba by 58.28× (97.6% less VRAM:
+443.45 MiB vs. 18,713.32 MiB). It also runs up to 802.1× faster than Neural CDE (L = 512, B = 16).
+To ensure controlled precision and parity rules across comparators, S5, Mamba, and Neural CDE are
+benchmarked using the unified pure-PyTorch reference implementations in dawin_models.py rather
+than bespoke vendor CUDA kernels.
+7 Conclusion, Limitations, and Broader Impact
+Conclusion. We introduced the Damped Atomic Wave Integration Neuron (DAWIN), a founda-
+tional continuous-time neural primitive designed to serve as a direct, architecture-agnostic replacement for
+the conventional artificial neuron whenever observations are accompanied by elapsed physical intervals ∆t.
+By uniting spatial projection and elapsed-time phase evolution into an indivisible wave packet and integrating
+that wave into a local state under a continuous-time damper operator, DAWIN resolves the core limitations
+of memoryless wave layers and decoupled sequence propagators while scaling in O(log L) parallel depth via
+fused Triton associative scans.
+Limitations & Future Directions. Canonical DAWIN units learn fixed intrinsic frequencies ωm and
+damping rates γm; extending these to bounded input-modulated damping gates γi,m ∈ [γmin, γmax] could
+improve modeling of sharp regime switches while preserving scan associativity. Additionally, spectral band
+initialization can mitigate phase wrapping when extrapolating to intervals far beyond training ranges, and
+multi-axis associative scans extend naturally to continuous spatiotemporal PDE operators.
+Broader Impact. Providing a solver-free, drop-in primitive for irregularly sampled data benefits clinical
+monitoring, autonomous safety, environmental sensing, and robotics while reducing training energy com-
+pared to iterative ODE solvers. High-stakes clinical and safety-critical deployments require domain-specific
+calibration and human oversight.
+References
+[1] Zhengping Che, Sanjay Purushotham, Kyunghyun Cho, David Sontag, and Yan Liu. Recurrent neural
+networks for multivariate time series with missing values. Scientific Reports, 8(1):6085, 2018.
+[2] Ricky T. Q. Chen, Yulia Rubanova, Jesse Bettencourt, and David K. Duvenaud. Neural ordinary
+differential equations. In Advances in Neural Information Processing Systems (NeurIPS), volume 31,
+pages 6571–6583, 2018.
+[3] Yuqi Chen, Kan Ren, Yansen Wang, Yuchen Fang, Weiwei Sun, and Dongsheng Li. ContiFormer:
+Continuous-time transformer for irregular time series modeling. In Advances in Neural Information
+Processing Systems (NeurIPS), volume 36, 2023.
+[4] Edward De Brouwer, Jaak Simm, Adam Arany, and Yves Moreau. GRU-ODE-Bayes: Continuous
+modeling of sporadically-observed time series. In Advances in Neural Information Processing Systems
+(NeurIPS), volume 32, 2019.
+9
+
+=== PAGE 10 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+[5] Albert Gu and Tri Dao. Mamba: Linear-time sequence modeling with selective state spaces. In Conference
+on Language Modeling (COLM), 2024.
+[6] Albert Gu, Karan Goel, and Christopher Ré. Efficiently modeling long sequences with structured state
+spaces. In International Conference on Learning Representations (ICLR), 2022.
+[7] Ankit Gupta, Albert Gu, and Jonathan Berant. Diagonal state spaces are as effective as structured state
+spaces. In Advances in Neural Information Processing Systems (NeurIPS), volume 35, pages 22982–22994,
+2022.
+[8] Ramin Hasani, Mathias Lechner, Alexander Amini, Daniela Rus, and Radu Grosu. Liquid time-constant
+networks. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 35, pages 7657–7666,
+2021.
+[9] Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differential equations
+for irregular time series. In Advances in Neural Information Processing Systems (NeurIPS), volume 33,
+pages 6696–6707, 2020.
+[10] Justin Kim and Byunggu Yu. Wave state propagation for irregular-time neural dynamics modeling.
+Preprint, 2026.
+[11] Antonio Orvieto, Samuel L. Smith, Albert Gu, Anushan Fernando, Caglar Gulcehre, Razvan Pascanu,
+and Soham De. Resurrecting recurrent neural networks for long sequences. In International Conference
+on Machine Learning (ICML), pages 26670–26698, 2023.
+[12] Yulia Rubanova, Ricky T. Q. Chen, and David K. Duvenaud. Latent ordinary differential equations
+for irregularly-sampled time series. In Advances in Neural Information Processing Systems (NeurIPS),
+volume 32, 2019.
+[13] David E. Rumelhart, Geoffrey E. Hinton, and Ronald J. Williams. Learning representations by back-
+propagating errors. Nature, 323(6088):533–536, 1986.
+[14] T. Konstantin Rusch and Siddhartha Mishra. UnICORNN: A recurrent model for learning very long
+time dependencies. In International Conference on Machine Learning (ICML), pages 9168–9178, 2021.
+[15] T. Konstantin Rusch and Daniela Rus. Oscillatory state-space models. In International Conference on
+Learning Representations (ICLR), 2025.
+[16] Vincent Sitzmann, Julien Martel, Alexander Bergman, David Lindell, and Gordon Wetzstein. Implicit
+neural representations with periodic activation functions. In Advances in Neural Information Processing
+Systems (NeurIPS), volume 33, pages 7462–7473, 2020.
+[17] Jimmy T. H. Smith, Andrew Warrington, and Scott W. Linderman. Simplified state space layers for
+sequence modeling. In International Conference on Learning Representations (ICLR), 2023.
+[18] Matthew Tancik, Pratul Srinivasan, Ben Mildenhall, Sara Fridovich-Keil, Nithin Raghavan, Utkarsh
+Singhal, Ravi Ramamoorthi, Jonathan Barron, and Ren Ng. Fourier features let networks learn high
+frequency functions in low dimensional domains. In Advances in Neural Information Processing Systems
+(NeurIPS), volume 33, pages 7537–7547, 2020.
+[19] Byunggu Yu and Justin Kim. Wave function backpropagation with explicit temporal-interval dynamics.
+In IEEE 38th International Conference on Tools with Artificial Intelligence (ICTAI), 2026.
+10
+
+=== PAGE 11 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+A PyTorch Reference Implementation of DAWINLinear
+Listing 1 provides the self-contained PyTorch reference implementation of DAWINLinear supporting exact
+serial evaluation and O(log L) parallel associative prefix scan. Note that in Eq. (8), the indicator I∆ti>0
+reflects the piecewise Zero-Order Hold envelope (αm(0) = 1 in Eq. (1), implemented via torch.where(dt_f >
+0.0, ...) in Listing 1), ensuring zero damping gradient contribution at initial or simultaneous zero-interval
+events (∆ti = 0).
+Listing 1: PyTorch reference implementation of DAWINLinear with parallel associative scan.
+1 import math
+2 import torch
+3 import torch .nn as nn
+4 import torch .nn. functional as F
+5
+6 try :
+7 from torch . _higher_order_ops import associative_scan
+8 HAS_ASSOC_SCAN = True
+9 except ImportError :
+10 HAS_ASSOC_SCAN = False
+11
+12 def _dawin_binary_op ( elem_l , elem_r ):
+13 d_re_l , d_im_l , u_re_l , u_im_l = elem_l
+14 d_re_r , d_im_r , u_re_r , u_im_r = elem_r
+15 d_re = d_re_r * d_re_l - d_im_r * d_im_l
+16 d_im = d_re_r * d_im_l + d_im_r * d_re_l
+17 u_re = ( d_re_r * u_re_l - d_im_r * u_im_l ) + u_re_r
+18 u_im = ( d_re_r * u_im_l + d_im_r * u_re_l ) + u_im_r
+19 return (d_re , d_im , u_re , u_im )
+20
+21 class DAWINLinear (nn. Module ):
+22 def __init__ (self , in_features : int , out_features : int , mode : str = " quad ",
+23 gamma_min : float = 1e -4 , omega_init_max : float = 2.0 * math .pi ,
+24 use_parallel_scan : bool = True ):
+25 super (). __init__ ()
+26 self . in_features = in_features
+27 self . out_features = out_features
+28 self . mode = mode
+29 self . gamma_min = gamma_min
+30 self . use_parallel_scan = use_parallel_scan and HAS_ASSOC_SCAN
+31 self .k = nn. Parameter ( torch . randn ( out_features , in_features ) / math . sqrt ( in_features ))
+32 self . theta = nn. Parameter ( torch . zeros ( out_features ))
+33 self . omega = nn. Parameter ( torch . linspace (0.1 , omega_init_max , out_features ))
+34 self . raw_amp = nn. Parameter ( torch . full (( out_features ,) , math . log ( math .e - 1.0) ))
+35 self . raw_gamma = nn. Parameter ( torch . linspace ( -2.0 , 1.0 , out_features ))
+36
+37 def laplacian_penalty ( self ) -> torch . Tensor :
+38 amp = F. softplus ( self . raw_amp ). float ()
+39 gamma = (F. softplus ( self . raw_gamma ) + self . gamma_min ). float ()
+40 k2 = self .k. float (). pow (2) . sum ( dim = -1)
+41 w2 = self . omega . float (). pow (2)
+42 return ( amp . pow (2) * (k2 + w2 + gamma . pow (2) ). pow (2) ). mean ()
+43
+44 def forward (self , x: torch . Tensor , dt: torch . Tensor , reset_mask = None ) -> torch . Tensor :
+45 B, L, _ = x. shape
+46 if dt. dim () == 2:
+47 dt = dt. unsqueeze ( -1)
+48 orig_dtype = x. dtype
+49 x_f , dt_f = x. float () , dt. float (). clamp ( min =0.0)
+50 amp = F. softplus ( self . raw_amp ). float (). view (1 , 1, -1)
+51 gamma = (F. softplus ( self . raw_gamma ) + self . gamma_min ). float (). view (1 , 1, -1)
+52 omega = self . omega . float (). view (1 , 1, -1)
+53 theta = self . theta . float (). view (1 , 1, -1)
+54
+55 phi = F. linear (x_f , self .k. float ()) - theta
+56 zoh = torch . where ( dt_f > 0.0 , 1.0 - torch . exp (- gamma * dt_f ), torch . ones_like ( dt_f ))
+57 u_re , u_im = ( amp * zoh ) * torch . cos ( phi ), ( amp * zoh ) * torch . sin ( phi )
+58 decay = torch . exp (- gamma * dt_f )
+59 if reset_mask is not None :
+60 decay = decay * (1.0 - reset_mask . unsqueeze ( -1). float ())
+61 d_re = decay * torch . cos (- omega * dt_f )
+62 d_im = decay * torch . sin (- omega * dt_f )
+63
+64 if self . use_parallel_scan and L > 1:
+65 _, _, p, q = associative_scan (
+66 _dawin_binary_op , (d_re , d_im , u_re , u_im ), dim =1 , combine_mode =" generic "
+67 )
+68 else :
+11
+
+=== PAGE 12 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+69 p_list , q_list = list () , list ()
+70 p_prev = torch . zeros (B, self . out_features , device =x. device , dtype = torch . float32 )
+71 q_prev = torch . zeros_like ( p_prev )
+72 for t in range (L):
+73 p_curr = d_re [: , t] * p_prev - d_im [: , t] * q_prev + u_re [: , t]
+74 q_curr = d_re [: , t] * q_prev + d_im [: , t] * p_prev + u_im [: , t]
+75 p_list . append ( p_curr )
+76 q_list . append ( q_curr )
+77 p_prev , q_prev = p_curr , q_curr
+78 p, q = torch . stack ( p_list , dim =1) , torch . stack ( q_list , dim =1)
+79 out = p if self . mode == " real " else torch . cat ([p, q], dim = -1)
+80 return out .to( orig_dtype )
+12
+
+=== PAGE 13 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+0.8 0.9 1.0 1.1 1.2 1.3
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(a) Damped Oscillator
+3 × 10 1
+ 4 × 10 1
+ 5 × 10 1
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(b) t-Irrelevant C ontrol
+0.4 0.5 0.6 0.7
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(c) HalfCheetah-v5
+0.5 0.6 0.7 0.8
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(d) Hopper-v5 (L=4)
+0.4 0.5 0.6 0.7 0.8 0.9
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(e) Reacher-v5
+0.7 0.8 0.9 1.0
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(f) Walker2d-v5
+0.70 0.72 0.74 0.76 0.78
+AUROC (higher is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(g) Physio/glyph1197et-12 (Mortality)
+0.2 0.3 0.4
+Masked_MSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(h) Physio/glyph1197et-12 (Imputation)
+0.92 0.93 0.94 0.95
+NRMSE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(i) Physio/glyph1197et-12 (Dense)
+0.25 0.50 0.75 1.00 1.25
+ADE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(j) ETH/UCY+JAAD (Pos-Only)
+0.15 0.20 0.25 0.30 0.35
+ADE (lower is better)
+DAWIN (Ours)
+S5
+Mamba
+Neural CDE
+Time-Transformer
+ReLU-MLP
+(k) ETH/UCY+JAAD (Motion)
+Figure 1: Parameter-Matched 10-Seed Benchmark Comparison Across 11 Tasks (NVIDIA B200,
+BF16). Markers show mean test performance across seeds 101–110 (±1 SD). DAWIN leads on PhysioNet-12
+(Dense), ranks runner-up on PhysioNet-12 (Mortality), outperforms Neural CDE on all 11/11 tasks and
+ReLU-MLP on 9/11 tasks, and eliminates iterative ODE solvers.
+13
+
+=== PAGE 14 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+20
+ 0 20 40 60 80 100
+Relative degradation in DAWIN test error under t intervention (%)
+Damped Oscillator
+t-Irrelevant Control
+HalfCheetah-v5
+Hopper-v5 (L=4)
+Reacher-v5
+Walker2d-v5
+PhysioNet-12 (Mortality)
+PhysioNet-12 (Imputation)
+PhysioNet-12 (Dense)
+ETH/UCY+JAAD (Pos-Only)
+ETH/UCY+JAAD (Motion)
++60.96%
++0.06%
++58.21%
++77.43%
++71.95%
++36.64%
+-0.00%
++0.00%
++0.56%
++6.05%
++21.69%
+RQ3: Causal Utilization of Physical Intervals (Paired Seed-Wise Change, 95% Bootstrap CI)
+Shuffled intervals ( tperm)
+Constant mean intervals ( tconst)
+Figure 2: RQ3 Causal Timing-Intervention Diagnostics. Relative test error degradation (∆int, paired
+10-seed mean ±95% bootstrap CI) under batch-shuffled intervals (∆tperm) and constant batch-mean intervals
+(∆tconst).
+14
+
+=== PAGE 15 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+1 16 256
+Batch size (B)
+10 1
+100
+101
+102
+Per-batch latency (ms)
+(a) Per-Batch Latency at L = 512 (Lower is Better)
+1 16 256
+Batch size (B)
+101
+102
+103
+104
+Peak allocated GPU memory (MiB)
+(b) Peak Allocated Memory at L = 512 (Lower is Better)
+DAWIN-MLP (Parallel Scan)
+DAWIN-Transformer
+DAWIN-MLP (Serial)
+Time-Transformer
+S5
+Mamba
+Neural CDE
+ReLU-MLP
+Figure 3: RQ4 NVIDIA B200 Inference Latency and Peak Allocated Memory Scaling (L = 512,
+BF16). Across batch sizes B ∈ {1, 16, 256}, the fused Triton associative scan accelerates wave integration
+by up to 112.1× over serial recurrence, 18.6 ×–25.0× over S5/Mamba, and 802.1× over Neural CDE, while
+reducing peak VRAM by up to 97.6%.
+15
+
+=== PAGE 16 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+Table 2: Main Parameter-Matched Benchmark Comparison (10 Final Seeds, ± SD). All models
+share identical train/validation/test splits, early-stopping criteria, and parameter budgets within ±2%. Bold
+denotes best mean performance per task; underline denotes runner-up. ∆ reports paired comparator-minus-
+DAWIN error (∆ > 0 favors DAWIN on error metrics; inverted on AUROC). ∗ indicates p < 0.05 after
+Holm–Bonferroni correction across exact two-sided sign-flip tests.
+Benchmark Task Model Params Val. Metric Test Metric Paired ∆ (95% CI) Holm p Wins
+Damped Oscillator (L = 32)
+DAWIN (Ours) 202,502 0.1176 ± 0.0015 0.7589 ± 0.0201 Reference –
+ReLU-MLP (Matched) 202,900 0.6459 ± 0.0002 0.8399 ± 0.0009 +0.0810 [0.0697, 0.0932] 0.010∗ 10/10
+Time-Transformer 198,096 0.2634 ± 0.0046 1.0604 ± 0.0240 +0.3015 [0.2863, 0.3180] 0.010∗ 10/10
+Neural CDE 203,194 0.5806 ± 0.0049 1.2799 ± 0.0121 +0.5210 [0.5069, 0.5371] 0.010∗ 10/10
+S5 (ZOH) 203,352 0.1414 ± 0.0032 0.8177 ± 0.0080 +0.0588 [0.0461, 0.0727] 0.010∗ 10/10
+Mamba (Selective) 204,173 0.0868 ± 0.0021 0.7373 ± 0.0539 −0.0215 [−0.0494, 0.0066] 0.190 4/10
+∆t-Irrelevant Control
+DAWIN (Ours) 202,502 0.3015 ± 0.0027 0.4248 ± 0.0080 Reference –
+ReLU-MLP (Matched) 202,900 0.4447 ± 0.0002 0.4466 ± 0.0003 +0.0218 [0.0168, 0.0267] 0.010∗ 10/10
+Time-Transformer 198,096 0.2728 ± 0.0094 0.3367 ± 0.0106 −0.0881 [−0.0966, −0.0800] 0.010∗ 0/10
+Neural CDE 203,194 0.3832 ± 0.0041 0.5158 ± 0.0105 +0.0910 [0.0849, 0.0975] 0.010∗ 10/10
+S5 (ZOH) 203,352 0.2344 ± 0.0019 0.4932 ± 0.0073 +0.0683 [0.0636, 0.0733] 0.010∗ 10/10
+Mamba (Selective) 204,173 0.0566 ± 0.0025 0.3011 ± 0.1767 −0.1237 [−0.2229, −0.0148] 0.060 2/10
+HalfCheetah-v5
+DAWIN (Ours) 209,681 0.4144 ± 0.0016 0.3995 ± 0.0037 Reference –
+ReLU-MLP (Matched) 209,777 0.5015 ± 0.0030 0.4727 ± 0.0022 +0.0732 [0.0706, 0.0757] 0.010∗ 10/10
+Time-Transformer 209,501 0.3765 ± 0.0031 0.3538 ± 0.0030 −0.0457 [−0.0485, −0.0431] 0.010∗ 0/10
+Neural CDE 208,547 0.7800 ± 0.0111 0.7157 ± 0.0093 +0.3162 [0.3094, 0.3229] 0.010∗ 10/10
+S5 (ZOH) 210,374 0.4093 ± 0.0015 0.3709 ± 0.0017 −0.0285 [−0.0311, −0.0261] 0.010∗ 0/10
+Mamba (Selective) 211,295 0.3821 ± 0.0044 0.4030 ± 0.0133 +0.0035 [−0.0043, 0.0120] 0.467 5/10
+Hopper-v5 (L = 4)
+DAWIN (Ours) 205,835 0.3717 ± 0.0050 0.5363 ± 0.0043 Reference –
+ReLU-MLP (Matched) 205,931 0.3713 ± 0.0028 0.5182 ± 0.0043 −0.0180 [−0.0209, −0.0154] 0.010∗ 0/10
+Time-Transformer 208,115 0.3000 ± 0.0039 0.4494 ± 0.0034 −0.0868 [−0.0903, −0.0832] 0.010∗ 0/10
+Neural CDE 205,531 0.6067 ± 0.0014 0.8418 ± 0.0026 +0.3055 [0.3029, 0.3080] 0.010∗ 10/10
+S5 (ZOH) 205,411 0.3622 ± 0.0040 0.5958 ± 0.0066 +0.0596 [0.0555, 0.0636] 0.010∗ 10/10
+Mamba (Selective) 205,231 0.3471 ± 0.0081 0.5359 ± 0.0161 −0.0004 [−0.0091, 0.0085] 0.934 5/10
+Reacher-v5
+DAWIN (Ours) 205,066 0.2425 ± 0.0082 0.4472 ± 0.0156 Reference –
+ReLU-MLP (Matched) 205,516 0.3286 ± 0.0027 0.4887 ± 0.0016 +0.0415 [0.0330, 0.0503] 0.010∗ 10/10
+Time-Transformer 207,838 0.1876 ± 0.0034 0.3771 ± 0.0061 −0.0701 [−0.0805, −0.0588] 0.010∗ 0/10
+Neural CDE 206,170 0.7626 ± 0.0156 0.8771 ± 0.0154 +0.4299 [0.4145, 0.4441] 0.010∗ 10/10
+S5 (ZOH) 204,936 0.3207 ± 0.0031 0.5214 ± 0.0037 +0.0743 [0.0639, 0.0848] 0.010∗ 10/10
+Mamba (Selective) 204,987 0.1896 ± 0.0052 0.4301 ± 0.0131 −0.0171 [−0.0295, −0.0034] 0.043∗ 2/10
+Walker2d-v5
+DAWIN (Ours) 209,681 0.5227 ± 0.0039 0.6603 ± 0.0047 Reference – –
+ReLU-MLP (Matched) 209,777 0.5412 ± 0.0022 0.6664 ± 0.0033 +0.0061 [0.0019, 0.0102] 0.027∗ 9/10
+Time-Transformer 209,501 0.5092 ± 0.0028 0.6437 ± 0.0037 −0.0166 [−0.0198, −0.0130] 0.010∗ 0/10
+Neural CDE 208,547 0.8418 ± 0.0106 1.0211 ± 0.0101 +0.3607 [0.3542, 0.3680] 0.010∗ 10/10
+S5 (ZOH) 210,374 0.5867 ± 0.0018 0.7445 ± 0.0027 +0.0841 [0.0810, 0.0871] 0.010∗ 10/10
+Mamba (Selective) 211,295 0.5277 ± 0.0036 0.7182 ± 0.0096 +0.0579 [0.0519, 0.0642] 0.010∗ 10/10
+PhysioNet-12 (Mortality)
+DAWIN (Ours) 246,657 0.7528 ± 0.0098 0.7800 ± 0.0104 Reference – –
+ReLU-MLP (Matched) 246,531 0.7609 ± 0.0091 0.7775 ± 0.0048 +0.0025 [−0.0054, 0.0099] 1.000 6/10
+Time-Transformer 243,727 0.7651 ± 0.0088 0.7897 ± 0.0113 −0.0097 [−0.0198, −0.0014] 0.170 2/10
+Neural CDE 246,469 0.6762 ± 0.0150 0.6928 ± 0.0308 +0.0872 [0.0662, 0.1070] 0.010∗ 10/10
+S5 (ZOH) 245,449 0.7638 ± 0.0097 0.7787 ± 0.0087 +0.0012 [−0.0069, 0.0099] 1.000 5/10
+Mamba (Selective) 247,321 0.7663 ± 0.0104 0.7596 ± 0.0108 +0.0203 [0.0119, 0.0296] 0.016∗ 9/10
+PhysioNet-12 (Imputation)
+DAWIN (Ours) 251,043 0.2056 ± 0.0006 0.2717 ± 0.0013 Reference – –
+ReLU-MLP (Matched) 251,465 0.1900 ± 0.0001 0.1690 ± 0.0001 −0.1027 [−0.1035, −0.1018] 0.010∗ 0/10
+Time-Transformer 247,093 0.2108 ± 0.0014 0.2765 ± 0.0014 +0.0048 [0.0036, 0.0058] 0.010∗ 10/10
+Neural CDE 248,101 0.4641 ± 0.0100 0.4691 ± 0.0202 +0.1974 [0.1862, 0.2106] 0.010∗ 10/10
+S5 (ZOH) 251,195 0.2056 ± 0.0007 0.1891 ± 0.0011 −0.0827 [−0.0836, −0.0818] 0.010∗ 0/10
+Mamba (Selective) 250,347 0.1977 ± 0.0006 0.1887 ± 0.0056 −0.0830 [−0.0861, −0.0799] 0.010∗ 0/10
+PhysioNet-12 (Dense)
+DAWIN (Ours) 235,658 0.9060 ± 0.0005 0.9126 ± 0.0007 Reference – –
+ReLU-MLP (Matched) 235,588 0.9230 ± 0.0008 0.9502 ± 0.0025 +0.0376 [0.0359, 0.0393] 0.010∗ 10/10
+Time-Transformer 235,308 0.9070 ± 0.0013 0.9171 ± 0.0015 +0.0045 [0.0032, 0.0057] 0.010∗ 10/10
+Neural CDE 236,588 0.9214 ± 0.0031 0.9385 ± 0.0066 +0.0259 [0.0223, 0.0303] 0.010∗ 10/10
+S5 (ZOH) 236,480 0.9016 ± 0.0006 0.9228 ± 0.0017 +0.0101 [0.0092, 0.0111] 0.010∗ 10/10
+Mamba (Selective) 234,603 0.9013 ± 0.0013 0.9160 ± 0.0027 +0.0034 [0.0020, 0.0048] 0.010∗ 10/10
+ETH/UCY+JAAD (Pos-Only)
+DAWIN (Ours) 206,104 0.4305 ± 0.0019 0.4337 ± 0.0025 Reference – –
+ReLU-MLP (Matched) 206,384 1.4428 ± 0.0009 1.4406 ± 0.0008 +1.0069 [1.0053, 1.0085] 0.010∗ 10/10
+Time-Transformer 208,220 0.2747 ± 0.0063 0.2688 ± 0.0058 −0.1649 [−0.1694, −0.1606] 0.010∗ 0/10
+Neural CDE 206,076 0.4613 ± 0.0132 0.4662 ± 0.0139 +0.0326 [0.0241, 0.0405] 0.010∗ 10/10
+S5 (ZOH) 205,582 0.3501 ± 0.0027 0.3503 ± 0.0032 −0.0833 [−0.0856, −0.0810] 0.010∗ 0/10
+Mamba (Selective) 205,325 0.2630 ± 0.0058 0.2778 ± 0.0228 −0.1559 [−0.1679, −0.1411] 0.010∗ 0/10
+ETH/UCY+JAAD (Motion)
+DAWIN (Ours) 207,128 0.1721 ± 0.0013 0.1714 ± 0.0016 Reference – –
+ReLU-MLP (Matched) 207,232 0.3636 ± 0.0046 0.3656 ± 0.0048 +0.1942 [0.1916, 0.1969] 0.010∗ 10/10
+Time-Transformer 208,588 0.1549 ± 0.0014 0.1549 ± 0.0016 −0.0165 [−0.0180, −0.0152] 0.010∗ 0/10
+Neural CDE 206,056 0.2083 ± 0.0136 0.2076 ± 0.0127 +0.0362 [0.0286, 0.0435] 0.010∗ 10/10
+S5 (ZOH) 206,214 0.2141 ± 0.0025 0.2136 ± 0.0028 +0.0422 [0.0403, 0.0439] 0.010∗ 10/10
+Mamba (Selective) 205,649 0.1455 ± 0.0019 0.1471 ± 0.0019 −0.0243 [−0.0256, −0.0230] 0.010∗ 0/10
+16
+
+=== PAGE 17 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+Table 3: RQ3 Causal Timing-Intervention Diagnostics on Trained DAWIN Models (10 Final
+Seeds). Holding trained parameters, spatial inputs xi, and ground-truth targets fixed at test time across the
+9 continuous-time regression and trajectory tasks, we report mean paired error shift (∆int = Errorintervened −
+Errortrue) and relative degradation (%) under batch-shuffled intervals (∆tperm) and constant batch-mean
+intervals (∆tconst). Positive shifts confirm causal reliance on physical elapsed time; near-zero shift on the
+∆t-irrelevant control confirms absence of spurious timing bias.
+Benchmark Task Shuffled ∆tperm (∆int) Rel. Shift (%) Constant ∆tconst (∆int) Rel. Shift (%)
+Damped Oscillator (L = 32) +0.4626 +60.96% +0.2993 +39.44%
+∆t-Irrelevant Control +0.0002 +0.06% −0.0631 −14.85%
+HalfCheetah-v5 +0.2325 +58.21% +0.1816 +45.46%
+Hopper-v5 (L = 4) +0.4152 +77.43% +0.1661 +30.97%
+Reacher-v5 +0.3217 +71.95% +0.2059 +46.04%
+Walker2d-v5 +0.2419 +36.64% +0.1262 +19.11%
+PhysioNet-12 (Dense) +0.0051 +0.56% +0.0016 +0.18%
+ETH/UCY+JAAD (Pos-Only) +0.0262 +6.05% +0.0191 +4.40%
+ETH/UCY+JAAD (Motion) +0.0372 +21.69% +0.0130 +7.58%
+17
+
+=== PAGE 18 ===
+Damped Atomic Wave Integration Neurons (DAWIN)
+Table 4: RQ4 NVIDIA B200 GPU Inference Throughput, Latency, and Peak Allocated Memory
+Scaling. Measurements use synchronized CUDA events over 200 timed passes after 30 warmup iterations on
+resident tensors. Throughput is reported in 106 transitions/s (B · L/tbatch); Peak Memory denotes PyTorch
+peak allocated VRAM (MiB). Speedup (×) and Memory Saving (%) are computed relative to each comparator
+at matched batch size and sequence length.
+Seq. L Batch B Model Architecture Latency (ms) Throughput (106 trans./s) Peak VRAM (MiB) DAWIN Speedup / Mem. Saving
+32 1
+DAWIN-MLP (Triton Scan) 0.458 ± 0.000 0.070 10.38 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 3.553 ± 0.000 0.009 10.46 7.76× / +0.8%
+DAWIN-Transformer 0.916 ± 0.000 0.035 10.58 2.00× / +1.9%
+ReLU-MLP 0.107 ± 0.000 0.298 10.39 0.23× / +0.1%
+Time-Transformer 0.962 ± 0.000 0.033 10.40 2.10× / +0.3%
+S5 (ZOH) 6.211 ± 0.000 0.005 10.69 13.58× / +2.9%
+Mamba (Selective) 6.418 ± 0.000 0.005 14.89 14.03× / +30.3%
+Neural CDE 24.776 ± 0.000 0.001 10.39 54.15× / +0.1%
+32 16
+DAWIN-MLP (Triton Scan) 0.562 ± 0.000 0.911 11.94 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 5.266 ± 0.000 0.097 14.27 9.37× / +16.3%
+DAWIN-Transformer 1.276 ± 0.000 0.401 12.29 2.27× / +2.9%
+ReLU-MLP 0.151 ± 0.000 3.385 11.30 0.27× / −5.6%
+Time-Transformer 1.041 ± 0.000 0.492 11.57 1.85× / −3.2%
+S5 (ZOH) 6.346 ± 0.000 0.081 17.14 11.29× / +30.3%
+Mamba (Selective) 6.550 ± 0.000 0.078 83.37 11.66× / +85.7%
+Neural CDE 20.553 ± 0.000 0.025 10.67 36.58× / −11.8%
+32 256
+DAWIN-MLP (Triton Scan) 0.446 ± 0.000 18.366 37.98 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 3.719 ± 0.000 2.203 75.26 8.34× / +49.5%
+DAWIN-Transformer 1.042 ± 0.000 7.864 40.21 2.33× / +5.5%
+ReLU-MLP 0.108 ± 0.000 75.808 25.98 0.24× / −46.2%
+Time-Transformer 0.812 ± 0.000 10.085 31.80 1.82× / −19.4%
+S5 (ZOH) 5.096 ± 0.000 1.608 120.96 11.42× / +68.6%
+Mamba (Selective) 7.143 ± 0.000 1.147 1191.54 16.01× / +96.8%
+Neural CDE 22.155 ± 0.000 0.370 15.49 49.66× / −145.1%
+32 4,096
+DAWIN-MLP (Triton Scan) 2.646 ± 0.000 49.532 454.70 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 5.116 ± 0.000 25.621 1051.20 1.93× / +56.7%
+DAWIN-Transformer 4.295 ± 0.000 30.519 486.93 1.62× / +6.6%
+ReLU-MLP 0.778 ± 0.000 168.390 260.82 0.29× / −74.3%
+Time-Transformer 3.149 ± 0.000 41.618 344.77 1.19× / −31.9%
+S5 (ZOH) 10.885 ± 0.000 12.041 1786.24 4.11× / +74.5%
+Mamba (Selective) 92.485 ± 0.000 1.417 18713.32 34.95× / +97.6%
+Neural CDE 22.546 ± 0.000 5.814 92.63 8.52× / −390.9%
+512 1
+DAWIN-MLP (Triton Scan) 0.460 ± 0.000 1.114 11.89 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 49.040 ± 0.000 0.010 14.27 106.73× / +16.6%
+DAWIN-Transformer 1.000 ± 0.000 0.512 13.05 2.18× / +8.9%
+ReLU-MLP 0.113 ± 0.000 4.540 11.30 0.24× / −5.2%
+Time-Transformer 0.827 ± 0.000 0.619 12.51 1.80× / +4.9%
+S5 (ZOH) 8.549 ± 0.000 0.060 17.14 18.61× / +30.6%
+Mamba (Selective) 8.925 ± 0.000 0.057 83.37 19.43× / +85.7%
+Neural CDE 310.089 ± 0.000 0.002 10.75 674.90× / −10.6%
+512 16
+DAWIN-MLP (Triton Scan) 0.464 ± 0.000 17.650 37.28 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 52.047 ± 0.000 0.157 75.26 112.14× / +50.5%
+DAWIN-Transformer 1.089 ± 0.000 7.521 39.75 2.35× / +6.2%
+ReLU-MLP 0.107 ± 0.000 76.464 25.98 0.23× / −43.5%
+Time-Transformer 0.894 ± 0.000 9.164 32.55 1.93× / −14.5%
+S5 (ZOH) 8.620 ± 0.000 0.950 120.96 18.57× / +69.2%
+Mamba (Selective) 11.603 ± 0.000 0.706 1191.54 25.00× / +96.9%
+Neural CDE 372.265 ± 0.000 0.022 12.96 802.08× / −187.6%
+512 256
+DAWIN-MLP (Triton Scan) 1.736 ± 0.000 75.507 443.45 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 69.004 ± 0.000 1.899 1051.20 39.75× / +57.8%
+DAWIN-Transformer 4.374 ± 0.000 29.964 475.93 2.52× / +6.8%
+ReLU-MLP 0.778 ± 0.000 168.366 260.82 0.45× / −70.0%
+Time-Transformer 3.078 ± 0.000 42.581 345.52 1.77× / −28.3%
+S5 (ZOH) 11.998 ± 0.000 10.925 1786.65 6.91× / +75.2%
+Mamba (Selective) 101.168 ± 0.000 1.296 18713.32 58.28× / +97.6%
+4,096 1
+DAWIN-MLP (Triton Scan) 0.738 ± 0.000 5.552 23.73 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 522.666 ± 0.000 0.008 42.73 708.48× / +44.5%
+ReLU-MLP 0.152 ± 0.000 26.962 18.15 0.21× / −30.7%
+S5 (ZOH) 13.379 ± 0.000 0.306 66.23 18.14× / +64.2%
+Mamba (Selective) 11.917 ± 0.000 0.344 602.70 16.15× / +96.1%
+4,096 16
+DAWIN-MLP (Triton Scan) 1.292 ± 0.000 50.730 226.64 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 432.975 ± 0.000 0.151 530.70 335.16× / +57.3%
+ReLU-MLP 0.416 ± 0.000 157.612 135.57 0.32× / −67.2%
+S5 (ZOH) 13.741 ± 0.000 4.769 898.37 10.64× / +74.8%
+Mamba (Selective) 52.992 ± 0.000 1.237 9362.32 41.02× / +97.6%
+16,384 1
+DAWIN-MLP (Triton Scan) 0.716 ± 0.000 22.880 64.31 Reference (1.00× / 0.0%)
+DAWIN-MLP (Serial Loop) 1876.510 ± 0.000 0.009 140.33 2620.49× / +54.2%
+ReLU-MLP 0.144 ± 0.000 113.496 42.45 0.20× / −51.5%
+S5 (ZOH) 15.515 ± 0.000 1.056 231.99 21.67× / +72.3%
+Mamba (Selective) 15.857 ± 0.000 1.033 2347.82 22.14× / +97.3%
+18

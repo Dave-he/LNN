@@ -1,0 +1,461 @@
+
+=== PAGE 1 ===
+cNODE: A Continuous-Time Neural ODE Transformer for Early Sepsis
+Prediction
+Yiran Wang, M.S.1, Jihoon Kim, Ph.D.1,∗
+1Biomedical Informatics & Data Science, Yale University, New Haven, CT, USA
+Abstract
+Early prediction of sepsis from electronic health records is challenging because clinical time series are sparse, irreg-
+ularly sampled, and heavily affected by missingness. We propose a continuous-time Transformer framework that ex-
+plicitly models patient trajectories along clinical time. The model integrates missingness-aware token representations
+with neural ordinary differential equation (ODE)-based latent dynamics, allowing latent states to evolve continuously
+between observation times. This formulation enables more faithful modeling of irregular clinical events compared to
+conventional discrete-time architectures. We evaluate the approach on an ICU cohort in MIMIC-IV across multiple
+prediction horizons prior to sepsis onset. At the 24-hour prediction horizon, the model achieves a mean test AUROC of
+0.753 and a mean test AUPRC of 0.782, outperforming the compared baselines. These results demonstrate that com-
+bining Transformer representations with continuous-time latent dynamics provides an effective approach to modeling
+irregular clinical time series and improving early sepsis risk prediction.
+1 Introduction
+Sepsis is a life-threatening organ dysfunction caused by a dysregulated host response to infection and can lead to organ
+failure and morbidity.1, 2 Prior works3, 4, 5 indicate that delaying recognition of sepsis patients causes a substantial
+increase in adjusted mortality. Specifically, Kumar et al.6 noted an hourly mortality increase of 3.6–9.9% for patients
+in septic shock, demonstrating that timely identification and intervention are crucial in intensive care settings.7 As a
+result, early sepsis prediction has become an important research problem in clinical machine learning.
+Traditional sepsis screening scores, such as SIRS,8 qSOFA, and SOFA,2 remain widely used in clinical practice be-
+cause of their simplicity and interpretability.9 In parallel, numerous machine learning and deep learning models have
+been developed to leverage electronic health record data for earlier and more accurate sepsis prediction.10 Never-
+theless, early sepsis prediction remains difficult because ICU time-series data are inherently irregular, sparse, and
+incomplete.11 Physiological variables are recorded according to clinical need rather than at fixed analytic intervals,
+resulting in unevenly sampled trajectories.12 To make such data usable for standard sequence models, many pipelines
+rely on aggregation, forward filling, or imputation. However, these preprocessing strategies are often not standardized
+across studies,13 and uncertainty from missing-value imputation can propagate to downstream prediction results.14
+More importantly, such processing may obscure the true temporal evolution of patient states and weaken clinically
+meaningful timing information. This issue is particularly relevant for sepsis, where both short-term physiological
+changes and the elapsed time between observations may carry predictive value.15
+These challenges motivate models that can represent patient trajectories in continuous time while preserving irregular
+temporal structure. Although many existing sequence models operate on discretized time grids,15, 13, 16, 17 where they
+often use fixed hourly features, the exact timing between clinical observations may itself carry useful information for
+early sepsis prediction. Neural ODEs provide a principled framework for modeling latent state evolution in continuous
+time and are therefore well suited to irregularly sampled ICU time series. At the same time, Transformer-based
+architectures are effective at learning complex interactions among multivariate clinical variables.15, 17
+Continuous-time and time-aware Transformers have recently been applied to irregular clinical data in several ways.
+Time-aware models such as T-LSTM,18 GRU-D,19 and RAPT20 incorporate elapsed time or decay terms while still
+operating on aggregated or fixed time steps. Other approaches combine attention with neural differential equations:
+ContiFormer21 makes the attention operation itself continuous, while the continuous patient-state attention model22
+applies a Neural ODE to regularize the series before attention. Continuous-depth ODE Transformers23 instead treat
+the ODE time variable as network depth with time-varying weights.
+*Corresponding author: Jihoon Kim. Email: jihoon.kim.jk2895@yale.edu.
+arXiv:2612.18908v1  [cs.LG]  11 Dec 2026
+
+=== PAGE 2 ===
+Motivated by these complementary strengths, we develop a Neural ODE-based Transformer framework for early
+sepsis prediction that combines missingness-aware temporal representations with continuous-time latent dynamics.
+The contributions of our work are:
+• We introduce cNODE, which combines missingness-aware tokenization with a Transformer-based ODE vector field
+to evolve the full latent token sequence, including a global classification token, over elapsed clinical time. The
+network weights remain fixed during integration, while the vector field receives physical time as an input. This
+formulation differs from approaches that make attention itself continuous or use ODE time to represent network
+depth.
+• We provide empirical analysis of the proposed design to examine the value of continuous-time modeling and
+missingness-aware temporal representation for clinical time-series prediction.
+2 Materials and Methods
+This section describes our proposed Continuous-time Neural ODE Transformer method in early sepsis prediction. We
+first detail the dataset, the problem formulation and our data representation and tokenization strategy, followed by a
+comprehensive description of our method.
+2.1 Dataset and problem setup
+We extract the study cohort from MIMIC-IV24, 25 dataset, a publicly accessible electronic health record dataset. Eligi-
+ble participants were adult patients with ICU length of stay exceeding 36 hours. For each patient, we select their first
+ICU stay. The study considers ten candidate dynamic clinical variables: heart rate (HR), respiratory rate (RR), oxime-
+try saturation (SpO2), mean arterial pressure (MAP), temperature, white blood cell count (WBC), creatinine, platelet
+count, lactate, and bilirubin. After statistical screening and missingness analysis (Section 3.1), eight are retained for
+modeling; lactate and bilirubin are excluded owing to weak univariate association and high missingness.
+MIMIC-IV is a single-center database derived from a large tertiary academic medical center (Beth Israel Deaconess
+Medical Center, Boston, MA) with a mature, fully electronic clinical information system. ICU physiological measure-
+ments are captured at the bedside by the clinical information system and laboratory results by the hospital laboratory
+system during routine clinical care. Because measurements are recorded according to clinical need rather than on
+a fixed schedule, the resulting time series are irregularly sampled and exhibit variable missingness across variables
+(Section 3.1.2). To improve the reliability of the extracted measurements, we harmonized units and removed physio-
+logically implausible values using per-variable plausibility ranges before binning and aggregation. Table 1 summarizes
+the baseline characteristics of the evaluated cohort by sepsis status. Sepsis labels and onset times are derived from the
+Sepsis-3 cohort in mimiciv derived.sepsis3 table24, 26 where a patient is defined as a case(y = 1) if it had a
+documented Sepsis-3 onset time o, and a control (y = 0) otherwise. We define an anchor time tanchor for each stay to
+construct comparable retrospective observation windows. For cases, the anchor time was set to the sepsis onset time
+tanchor = o, with o ∈ [tin, tend]. For controls, we match the time-in-stay distribution of cases by first computing case
+offsets by calculating ∆case = tanchor,case − tin, then sample ∆ for each control from the empirical distribution of
+∆case. The control index time is defined as tanchor = min (tin + ∆, tend).
+The early sepsis prediction problem is defined as estimating the probability that an ICU stay will develop sepsis at a
+prediction time tpred, where tpred is defined h hours prior to anchor time tanchor:
+tpred = tanchor − h
+For each prediction horizon h, the model input is a fixed context window of 24 hours [tpred − 24, tpred]. We exclude
+stays where tanchor ≤ tin and where tanchor > tend.
+
+=== PAGE 3 ===
+Table 1: Baseline characteristics of the study cohort
+Characteristic Overall (N=5073) Control (n=2405) Sepsis (n=2668) p-value
+No. of ICU stays 5073 2405 2668
+Age, years, mean ± SD 63.0 ± 16.9 63.0 ± 16.9 63.0 ± 16.9 0.911
+Male sex, n (%) 2745 (54.1) 1296 (53.9) 1449 (54.3) 0.785
+Race, n (%) < 0.001
+White 3135 (61.8) 1557 (64.7) 1578 (59.1)
+Black 474 (9.3) 237 (9.9) 237 (8.9)
+Hispanic/Latino 202 (4.0) 98 (4.1) 104 (3.9)
+Asian 158 (3.1) 74 (3.1) 84 (3.1)
+Other/Unknown 1104 (21.8) 439 (18.3) 665 (24.9)
+First ICU care unit, n (%) < 0.001
+MICU 714 (14.1) 303 (12.6) 411 (15.4)
+MICU/SICU 535 (10.5) 239 (9.9) 296 (11.1)
+SICU 855 (16.9) 369 (15.3) 486 (18.2)
+CVICU 658 (13.0) 371 (15.4) 287 (10.8)
+CCU 585 (11.5) 328 (13.6) 257 (9.6)
+TSICU 714 (14.1) 303 (12.6) 411 (15.4)
+Neuro ICU/stepdown 969 (19.1) 483 (20.1) 486 (18.2)
+Other 43 (0.8) 9 (0.4) 34 (1.3)
+Admission type, n (%) < 0.001
+Emergency 2692 (53.1) 1196 (49.7) 1496 (56.1)
+Urgent 929 (18.3) 379 (15.8) 550 (20.6)
+Observation 928 (18.3) 516 (21.5) 412 (15.4)
+Elective 91 (1.8) 48 (2.0) 43 (1.6)
+Surgical same-day 433 (8.5) 266 (11.1) 167 (6.3)
+SOFA (first 24h), median [IQR] 3.0 [1.0, 5.0] 2.0 [1.0, 4.0] 3.0 [2.0, 5.0] < 0.001
+Charlson comorbidity index, median [IQR] 5.0 [3.0, 7.0] 4.0 [2.0, 7.0] 5.0 [3.0, 7.0] 0.066
+ICU length of stay, days, median [IQR] 4.1 [2.3, 8.9] 2.6 [1.9, 3.9] 7.8 [4.2, 14.0] < 0.001
+In-hospital mortality, n (%) 572 (11.3) 125 (5.2) 447 (16.8) < 0.001
+2.2 Data representation and tokenization
+We denote the cohort as D = {(Xi, yi)}N i=1, where i indexes ICU stays, N is the number of stays, yi ∈ {0, 1} is
+the sepsis label. F is the number of dynamic features used for modeling (F = 8). For stay i, raw measurements
+are recorded at irregular times. We standardize timestamps by mapping each measurement time t to a 5-minute bin,
+denoted by ˜t = ⌊t⌋5min. If multiple measurements of the same feature fall into the same bin, we aggregate them
+by their mean. Importantly, we retain only bins containing at least one measurement rather than constructing a fully
+dense 5-minute grid, so the time interval between two consecutive bins is not always the same. We represent the
+binned data for each stay i by a value matrix X⊤ i = [︁ xi,1 xi,2 ··· xi,Ti ]︁ ∈ RF×Ti where Ti is the number of
+retained time bins for stay i and each column vector xi,j ∈ RF is the feature vector at the jth time bin. M ⊤ i =[︁mi,1 mi,2 ··· mi,Ti ]︁ ∈ {0, 1}F×Ti is the missing mask matrix generated from Xi, where each column vector
+mi,j ∈ {0, 1}F indicates whether each feature is observed at the jth time bin. For each feature, we further define
+a per-feature gap vector ∆˜ti,j ∈ RF , whose entries give the elapsed time since that feature was last observed, and
+use the transformed gap feature log(1 + ∆˜ti,j) ∈ RF as part of the model input. For each dynamic time step j, we
+construct a token from four components: the masked observed value X ⊙ M, the observation mask M to capture
+informative missingness, the irregular time gap feature log(1 + ∆˜ti,j), and forward-filled last observed value Xlast.
+Formally, for each stay i and retained time step j, we have:
+zraw i,j = [︁ xi,j ⊙ mi,j, mi,j, log(1 + ∆˜ti,j), xlast i,j ]︁ ∈ R4F
+
+=== PAGE 4 ===
+2.3 Continuous-time Neural ODE Transformer
+In this study, we propose cNODE, an irregular-time Neural ODE Transformer, designed to evolve patient representa-
+tions over time using clinical tokens for early sepsis prediction. Our study first projects raw dynamic token zraw i,j into
+a d-dimensional latent space
+edyn i,j = ϕdyn(zraw i,j ) ∈ Rd,
+where ϕdyn denotes a learnable two-layer feed-forward projection with GELU activation. We then compute a time
+embedding from the corresponding timestamp ti,j using a sinusoidal time embedding followed by a learnable linear
+projection, and add it to the projected token representation:
+e0 i,j = edyn i,j + etime i,j .
+Inspired by BERT,27 we prepend a learned classification token to the temporal token sequence. The resulting input
+sequence is H0 i = [︁ hcls, e0 i,1, e0 i,2, . . . , e0 i,Ti ]︁ .
+Pre-ODE fusion block. Before continuous-time evolution, we apply a Transformer-style fusion block to the input
+sequence. The block consists of self-attention (Attn) and a position-wise feed-forward network (FFN) with residual
+connections and layer normalization (LN). Formally, the fused representation is written as
+Hi(0) = FusionBlock(H0 i ).
+Continuous-time token dynamics. Given the initial sequence representation Hi(0) for stay i, which contains the
+learned [CLS] token and all temporal tokens, we evolve the full latent token sequence through continuous-time dy-
+namics. This formulation differs from continuous-depth Neural ODE Transformers such as Tong et al.,23 in which time
+corresponds to continuous network depth and the Transformer weights are parameterized as time-varying functions
+of the layer index. In our setting, the dynamics are governed by a Transformer-style vector field fθ, and the ODE is
+solved independently for each patient over their clinical timestamps. Specifically, the latent dynamics are defined as:
+dHi(t)
+dt = fθ(t, Hi(t)),
+where the vector field fθ is parameterized by layer normalization, multi-head self-attention, and a position-wise feed-
+forward network with learnable residual scaling parameters. For a latent sequence state H(t) ∈ RL×d containing
+L = Ti + 1 tokens (the [CLS] token and the Ti temporal tokens), the vector field is defined as:
+fθ(t, H(t)) = λa Attnθ(LN(Hψ(t))) + λb FFNθ(LN(Hψ(t))) ,
+where λa and λb are learnable scaling parameters. Time conditioning is achieved by mapping the scalar ODE time
+t into a sinusoidal embedding, denoted as ψ(t) ∈ Rd. Prior to the attention and feed-forward operations, this time
+embedding is broadcast across all L tokens to yield the time-conditioned state Hψ(t), defined as:
+Hψ(t) = H(t) + 1Lψ(t)⊤,
+where 1L ∈ RL×1 is a column vector of ones. In this way, the ODE derivative is governed by a continuous-time
+Transformer operator, so that fθ depends on both the instantaneous hidden state H(t) and the actual physical time t
+elapsed since the beginning of the observation window. This mechanism differs from that of Tong et al.,23 who treat
+time as continuous network depth and define the vector field as dH(t) dt = AttnW (t)(H(t)) + FFNW (t)(H(t)), where
+W (t) denotes time-varying weight matrices. In contrast, our formulation keeps the model weights θ fixed and injects
+physical time directly into the evolving latent state through the additive embedding Hψ(t). This design allows the
+model to follow true irregular clinical time intervals and better align risk prediction with the actual prediction time.
+Formally, for stay i, the hidden state at time tk is computed by integrating from the preceding valid observation time
+tk−1:
+Hi (tk) = Hi (tk−1) +
+∫︂ tk
+tk−1
+fθ (τ, Hi(τ)) dτ.
+
+=== PAGE 5 ===
+2.4 Prediction head and optimization
+After continuous-time evolution, we obtain a final latent sequence Hfinal i = [︁ xcls i , Xtime i ]︁ for stay i. Here xcls i ∈
+Rd is the evolved [CLS] token to capture global trajectory information and Xtime i ∈ RTi×d contains the evolved
+representations for each individual time point.
+Temporal pooling and risk prediction. Rather than simply averaging over time, we let the model learn which time
+points matter most for predicting sepsis. Following the attention-pooling approach ,28 we compute a scalar importance
+score for each temporal token:
+ui,j = aϕ
+(︁
+xtime i,j )︁ , αi,j = exp(ui,j)∑︁Ti
+k=1 exp(ui,k)
+,
+and obtain a weighted sum hpool i = ∑︁Ti j=1 αi,j xtime i,j which helps the model focus on sudden deterioration. The pooled
+temporal representation is then combined with the evolved [CLS] token by
+hi = 1 2 (︂ xcls i + hpool i )︂ .
+Finally, a linear layer maps hi to a sepsis risk score:
+ˆri = Wouthi + bout, ˆyi = σ(ˆri).
+Loss and optimization. The model is trained with binary cross-entropy loss. All parameters are optimized using
+AdamW, with gradient clipping for training stability and validation AUROC for model selection.
+3 Experiments and results
+In this section, we first present a feature-level analysis, including statistical feature screening and missingness assess-
+ment. We then describe the experimental setup and compare the proposed method with baseline models to evaluate its
+effectiveness. Finally, we conduct ablation studies to further examine the contributions of individual components of
+the proposed framework.
+3.1 Feature Analysis
+3.1.1 Statistical Feature Screening and Selection
+We screened all ten candidate variables, and the results are summarized in Table 2. Each candidate was first assessed
+individually using the Mann–Whitney U test (MW) and univariate logistic regression, from which we report coeffi-
+cient p-values, AUROC, and AUPRC. We then fitted a multivariable logistic regression (MLR) model including all
+candidate features to evaluate their adjusted associations with sepsis and report the corresponding coefficient p-values.
+Finally, L1-regularized logistic regression was applied as an embedded feature-selection method to identify a sparse
+subset of informative predictors across prediction horizons. Temperature and respiratory rate showed the strongest and
+most consistent univariate associations with sepsis across all prediction horizons. White blood cell count and platelet
+count also demonstrated stable associations, particularly at shorter horizons, while MAP and HR provided consistently
+available and clinically relevant vital-sign information. Creatinine and SpO2 were retained as complementary predic-
+tors because they remained clinically meaningful and contributed additional information in multivariable analysis. In
+contrast, bilirubin and lactate were not prioritized as core predictors because of their weaker overall performance and
+substantially higher missingness.
+3.1.2 Feature Missingness
+We assessed stay-level missingness in the ten-variable screening data for Table 2, using training splits of 1,972, 2,597,
+and 3,582 ICU stays at 24, 18, and 12 hours, respectively. For each variable, we divided the number of stays with no
+
+=== PAGE 6 ===
+Table 2: Feature Screening Results
+24h horizon 18h horizon 12h horizon
+Feature AUROC AUPRC Univ. p MW p MLR p AUROC AUPRC Univ. p MW p MLR p AUROC AUPRC Univ. p MW p MLR p
+Temperature 0.61 0.66 4.93E-15 8.74E-17 9.09E-12 0.60 0.65 3.26E-18 6.26E-20 1.59E-14 0.59 0.63 2.05E-18 8.12E-21 1.15E-11
+RR 0.59 0.63 4.39E-14 8.16E-14 2.18E-10 0.60 0.64 4.18E-19 6.64E-19 2.31E-15 0.59 0.64 2.76E-24 4.62E-22 6.47E-16
+WBC 0.55 0.59 6.06E-06 1.17E-05 1.80E-03 0.55 0.58 4.87E-06 6.50E-07 1.02E-02 0.56 0.58 1.74E-08 4.32E-12 3.29E-03
+MAP 0.54 0.57 1.93E-03 1.51E-03 5.67E-03 0.55 0.58 1.83E-05 5.15E-05 1.88E-04 0.53 0.55 2.31E-04 7.13E-05 1.69E-02
+Platelet 0.54 0.58 1.09E-03 3.47E-03 8.78E-02 0.55 0.59 1.80E-05 4.93E-05 9.30E-03 0.56 0.60 3.43E-11 3.66E-11 1.49E-05
+HR 0.54 0.58 3.19E-03 5.19E-03 5.42E-02 0.54 0.57 3.02E-04 6.05E-04 6.29E-02 0.55 0.59 9.17E-09 1.93E-07 9.82E-01
+SpO2 0.51 0.55 7.28E-01 4.51E-01 5.92E-02 0.48 0.53 8.82E-01 6.00E-01 2.98E-02 0.51 0.55 7.56E-01 2.88E-01 3.60E-03
+Creatinine 0.51 0.55 1.34E-01 8.28E-02 6.35E-01 0.52 0.56 6.22E-02 4.16E-02 3.17E-01 0.52 0.55 5.80E-03 1.65E-02 8.54E-02
+Bilirubin 0.49 0.55 5.46E-02 9.39E-01 1.36E-02 0.50 0.55 1.86E-02 8.80E-01 1.73E-03 0.49 0.54 1.91E-01 1.89E-01 2.81E-02
+Lactate 0.49 0.55 7.13E-02 7.61E-01 2.57E-01 0.48 0.53 1.84E-01 5.24E-01 3.47E-01 0.48 0.52 7.22E-01 4.49E-02 7.02E-01
+observed value in the 24-hour input window by all stays in that split; padding was excluded. Across ten variables,
+median missingness was 8.2%, 10.2%, and 11.9% at 24, 18, and 12 hours, respectively. Bilirubin and lactate had the
+highest missingness at all three horizons; at 24 hours, their rates were 69.9% (1,379/1,972) and 65.2% (1,286/1,972),
+respectively. These screening splits differ from the final modeling splits (Section 3.2), and this stay-level statistic
+differs from Table 3’s mean within-stay token missingness. Combining statistical screening and missingness analysis,
+eight variables were retained, excluding bilirubin and lactate.
+3.2 Experiment Setup
+We conduct experiments on the MIMIC-IV ICU dataset.24, 25 Patients were assigned to training (72%), validation
+(8%), and test (20%) sets before horizon-specific filtering. Hyperparameters were selected on the validation set, and
+final performance was evaluated on the held-out test set. Each 24-hour observation window was required to contain at
+least eight observed feature values. Table 3 uses the same eight-feature inputs and splits as Table 4; its Train columns
+combine training and validation. We computed each stay’s observed feature means, excluding imputed values and
+padding. Values were mapped back to clinical units, retaining preprocessing clipping to the training-set mean ±5 SDs.
+Group summaries report the mean and sample SD of these per-stay averages; stays without observations of a feature
+are excluded from its summary and unadjusted two-sided Welch t-test. Missingness is the mean across stays of the
+percentage of retained time tokens lacking each feature, including stays with that feature entirely missing. Temperature
+and respiratory rate differed between sepsis groups in all horizons and splits. Missingness was 18.2%–24.2% for HR,
+RR, SpO2, and MAP, 76.4%–77.2% for temperature, and 93.4%–94.1% for laboratory features.
+Baseline methods. Our study compares the proposed model with the following baseline methods:
+• T-LSTM18 : An LSTM model for irregular time intervals that uses time gaps to decay memory.
+• GRU-D19 : A GRU model that learns decay rates and imputes missing values during training.
+• RAPT20 : A Transformer model that uses time-gap-aware attention for irregular timestamps.
+Evaluation metrics. We compare the model performance using the Area Under the Receiver Operating Characteristic
+curve (AUROC) and the Area Under the Precision-Recall Curve (AUPRC). Furthermore, we report Sensitivity (Sen)
+and Specificity (Spe) to explicitly quantify the model’s ability to correctly identify true positive and true negative
+cases, respectively.
+Implementation details. We trained the cNODE model on the Yale Bouchet cluster with 32GB memory and an
+NVIDIA RTX 5000 Ada GPU. The architecture was configured with a latent dimension of d = 64, 4 attention heads,
+and a hidden feed-forward dimension of 128. We compute continuous-time dynamics using the dopri5 solver,
+setting relative and absolute tolerances to 10−3 and 10−4, respectively. Models were trained using AdamW (batch
+size 64, learning rate 4e-4, weight decay 1e-4) for a maximum of 40 epochs. The learning rate was decayed by a factor
+of 0.5 upon validation plateau (patience 3, minimum LR 1e-6). Training terminates via early stopping if the validation
+AUROC does not improve by at least 1e-4 for 10 consecutive epochs. Training was repeated with random seeds 0, 1,
+and 2 on fixed data splits.
+
+=== PAGE 7 ===
+Table 3: Summary statistics for the eight-feature cohorts used in Table 4. Values are mean ± sample standard deviation
+(SD) of per-stay observed means. Train includes validation; statistical definitions are given in Section 3.2.
+Sepsis Negative Sepsis Positive p-value Missingness (%)
+Baseline characteristic Train Test Train Test Train Test Train Test
+24h prediction horizon
+Number of ICU stays, n 1,054 244 1,192 274 – – – –
+White blood cell count (103/µL) 11.1 ± 5.2 11.3 ± 5.6 12.0 ± 5.6 11.9 ± 5.3 < 0.001 0.283 94.1 94.1
+Temperature (◦C) 36.8 ± 0.4 36.9 ± 0.4 37.0 ± 0.5 37.0 ± 0.5 < 0.001 0.001 76.4 76.8
+Creatinine (mg/dL) 1.2 ± 1.2 1.1 ± 1.1 1.2 ± 1.1 1.2 ± 1.1 0.706 0.516 93.7 93.7
+Platelet count (103/µL) 207.9 ± 92.1 214.1 ± 101.3 219.8 ± 110.2 221.9 ± 97.3 0.009 0.414 94.0 94.0
+Heart rate (beats/min) 82.5 ± 16.5 82.5 ± 15.9 85.6 ± 16.9 83.7 ± 18.1 < 0.001 0.410 18.2 18.3
+Respiratory rate (breaths/min) 18.5 ± 3.6 18.6 ± 3.5 20.0 ± 4.2 20.1 ± 4.5 < 0.001 < 0.001 19.7 20.5
+SpO2 (%) 96.9 ± 2.0 96.8 ± 1.8 96.9 ± 2.2 97.0 ± 2.2 0.996 0.449 19.6 19.4
+Mean arterial pressure (mmHg) 82.7 ± 12.8 83.1 ± 13.1 83.6 ± 12.6 84.3 ± 13.0 0.070 0.300 21.3 21.1
+18h prediction horizon
+Number of ICU stays, n 1,398 346 1,549 375 – – – –
+White blood cell count (103/µL) 11.2 ± 5.5 11.4 ± 5.8 12.1 ± 5.5 12.5 ± 5.5 < 0.001 0.024 94.0 93.7
+Temperature (◦C) 36.8 ± 0.4 36.8 ± 0.5 37.0 ± 0.5 37.0 ± 0.6 < 0.001 < 0.001 76.6 77.2
+Creatinine (mg/dL) 1.2 ± 1.2 1.1 ± 1.1 1.1 ± 1.0 1.1 ± 1.0 0.091 0.895 93.8 93.4
+Platelet count (103/µL) 207.5 ± 93.8 210.0 ± 98.9 224.2 ± 109.1 236.5 ± 114.1 < 0.001 0.003 94.0 93.6
+Heart rate (beats/min) 82.9 ± 17.0 82.5 ± 16.4 85.3 ± 17.1 84.3 ± 18.0 < 0.001 0.151 18.4 18.8
+Respiratory rate (breaths/min) 18.6 ± 3.7 18.6 ± 3.7 19.9 ± 4.3 20.0 ± 4.4 < 0.001 < 0.001 20.0 21.1
+SpO2 (%) 96.9 ± 2.0 96.9 ± 1.9 96.8 ± 2.2 96.8 ± 2.3 0.676 0.545 19.8 20.2
+Mean arterial pressure (mmHg) 82.7 ± 12.6 83.1 ± 12.6 83.8 ± 12.5 85.2 ± 13.1 0.013 0.031 22.0 23.0
+12h prediction horizon
+Number of ICU stays, n 1,909 496 2,150 517 – – – –
+White blood cell count (103/µL) 11.1 ± 5.5 11.4 ± 5.7 12.1 ± 5.7 12.7 ± 5.9 < 0.001 0.001 94.0 93.8
+Temperature (◦C) 36.8 ± 0.5 36.8 ± 0.5 36.9 ± 0.5 36.9 ± 0.5 < 0.001 < 0.001 76.7 77.2
+Creatinine (mg/dL) 1.2 ± 1.1 1.1 ± 1.0 1.1 ± 0.9 1.1 ± 0.9 0.002 0.557 93.7 93.5
+Platelet count (103/µL) 207.9 ± 93.8 209.6 ± 91.3 228.7 ± 109.2 241.4 ± 123.7 < 0.001 < 0.001 94.0 93.7
+Heart rate (beats/min) 83.3 ± 17.3 81.9 ± 16.4 85.7 ± 17.7 85.0 ± 18.1 < 0.001 0.004 19.1 19.9
+Respiratory rate (breaths/min) 18.7 ± 3.9 18.6 ± 3.9 19.9 ± 4.5 20.1 ± 4.7 < 0.001 < 0.001 20.4 21.9
+SpO2 (%) 96.9 ± 2.0 96.9 ± 2.0 96.9 ± 2.3 96.8 ± 2.3 0.531 0.426 20.4 21.4
+Mean arterial pressure (mmHg) 83.0 ± 12.7 83.4 ± 12.3 83.8 ± 12.6 84.1 ± 12.5 0.051 0.346 23.1 24.2
+3.3 Experiment results and analysis
+Table 4 compares cNODE with the baselines across three prediction horizons (h = 12, 18, 24). Among the 24 metric
+comparisons (three horizons × two splits × four metrics), cNODE ranks first outright in 17 and ties for first in one
+at the displayed precision (24-hour validation sensitivity: 0.657 for both cNODE and RAPT). Its mean AUROC
+and AUPRC are highest in both the validation and test sets at all three horizons, indicating consistently stronger
+discrimination than the baselines.
+The superior performance of cNODE is consistent with its model design. Specifically, the model evolves the latent
+token sequence continuously over each patient’s real ICU timestamps rather than over a fixed regular grid, allowing it
+to better capture irregular temporal dynamics in the clinical trajectory. In addition, the Transformer-style ODE vector
+field further enhances representation learning by modeling interactions among temporal tokens and the global [CLS]
+token, providing a richer sequence representation than the RNN-based baselines.
+We further observe that performance differences across horizons are moderate rather than dramatic. This is expected
+because the three horizon-specific tasks are derived from the same set of patient stays, with the main difference
+being the location of the prediction time before sepsis onset. For positive samples, the prediction time is defined as
+tpred = tonset − h, and each sample is represented by a backward-looking clinical context window ending at tpred.
+
+=== PAGE 8 ===
+Table 4: Validation and test performance at different prediction horizons. Values are mean ± sample standard devia-
+tion over three training runs (seeds 0, 1, and 2). Bold/underline indicates the best/second.
+Horizon Model Val Test
+AUROC AUPRC Sen Spe AUROC AUPRC Sen Spe
+h = 24
+RAPT 0.768 ± 0.016 0.841 ± 0.011 0.657 ± 0.060 0.704 ± 0.069 0.732 ± 0.012 0.752 ± 0.013 0.680 ± 0.062 0.627 ± 0.091
+T-LSTM 0.688 ± 0.006 0.791 ± 0.008 0.582 ± 0.030 0.742 ± 0.026 0.673 ± 0.013 0.694 ± 0.014 0.568 ± 0.055 0.660 ± 0.047
+GRU-D 0.658 ± 0.006 0.755 ± 0.013 0.606 ± 0.044 0.638 ± 0.033 0.653 ± 0.034 0.653 ± 0.038 0.616 ± 0.063 0.628 ± 0.043
+cNODE 0.807 ± 0.005 0.875 ± 0.002 0.657 ± 0.077 0.763 ± 0.066 0.753 ± 0.004 0.782 ± 0.007 0.641 ± 0.094 0.712 ± 0.103
+h = 18
+RAPT 0.756 ± 0.006 0.827 ± 0.005 0.600 ± 0.095 0.754 ± 0.085 0.739 ± 0.005 0.753 ± 0.004 0.636 ± 0.096 0.690 ± 0.077
+T-LSTM 0.659 ± 0.008 0.752 ± 0.007 0.661 ± 0.025 0.611 ± 0.014 0.687 ± 0.006 0.680 ± 0.010 0.669 ± 0.008 0.611 ± 0.013
+GRU-D 0.681 ± 0.022 0.766 ± 0.014 0.663 ± 0.043 0.601 ± 0.024 0.676 ± 0.009 0.656 ± 0.005 0.671 ± 0.043 0.599 ± 0.012
+cNODE 0.784 ± 0.012 0.853 ± 0.003 0.655 ± 0.065 0.751 ± 0.053 0.747 ± 0.007 0.763 ± 0.010 0.654 ± 0.066 0.695 ± 0.084
+h = 12
+RAPT 0.735 ± 0.007 0.792 ± 0.008 0.653 ± 0.011 0.669 ± 0.033 0.715 ± 0.006 0.723 ± 0.004 0.668 ± 0.043 0.632 ± 0.060
+T-LSTM 0.648 ± 0.016 0.721 ± 0.015 0.671 ± 0.041 0.550 ± 0.050 0.686 ± 0.001 0.687 ± 0.002 0.678 ± 0.046 0.595 ± 0.030
+GRU-D 0.652 ± 0.007 0.714 ± 0.001 0.679 ± 0.010 0.523 ± 0.019 0.701 ± 0.007 0.692 ± 0.005 0.707 ± 0.004 0.585 ± 0.020
+cNODE 0.753 ± 0.007 0.817 ± 0.003 0.645 ± 0.163 0.683 ± 0.141 0.752 ± 0.007 0.757 ± 0.004 0.689 ± 0.164 0.648 ± 0.168
+As a result, adjacent horizons yield highly related input distributions, leading to only moderate variation in predictive
+performance.
+3.4 Ablation study
+We perform ablation studies to examine the contribution of each component of cNODE using the following variants:
+• cNODE w/o ODE block: removes the continuous-time ODE module.
+• cNODE w/o ODE-time input: removes ψ(t)⊤ from the ODE vector field while preserving the ODE block.
+• cNODE w/o missingness mask: removes the observation mask M from the input.
+• cNODE w/o time-gap: removes the irregular time gap feature log(1 + ∆˜ti,j).
+• cNODE with mean pooling: replaces the final aggregation step with mean pooling.
+• cNODE with RK4 solver: uses a fourth-order Runge–Kutta (RK4) solver to integrate the ODE.
+The ablation results in Table 5 show that removing the ODE block reduces both AUROC and AUPRC, indicating
+that the continuous-time latent evolution contributes to the overall discriminative performance of cNODE. In contrast,
+removing the ODE-time input leads to a slight decrease in AUPRC and a marginal change in AUROC. These results
+suggest that the ODE-time input has a relatively limited effect on ranking performance, but influences the operating
+characteristics of the model, particularly the balance between sensitivity and specificity.
+Table 5: Ablation study at the 24-hour prediction horizon. Values are mean ± sample standard deviation over three
+training runs (seeds 0, 1, and 2). Bold/underline indicates the best/second.
+Variant Val AUROC Val AUPRC Test AUROC Test AUPRC
+Full model 0.807 ± 0.005 0.875 ± 0.002 0.753 ± 0.004 0.782 ± 0.007
+w/o ODE block 0.778 ± 0.009 0.853 ± 0.004 0.729 ± 0.019 0.757 ± 0.015
+w/o ODE-time 0.791 ± 0.015 0.864 ± 0.009 0.737 ± 0.006 0.767 ± 0.005
+w/o missingness mask 0.804 ± 0.003 0.875 ± 0.006 0.751 ± 0.006 0.776 ± 0.005
+w/o time-gap 0.796 ± 0.020 0.870 ± 0.013 0.748 ± 0.005 0.775 ± 0.004
+with mean pooling 0.806 ± 0.004 0.874 ± 0.001 0.749 ± 0.004 0.779 ± 0.003
+with RK4 solver 0.806 ± 0.006 0.876 ± 0.002 0.754 ± 0.003 0.781 ± 0.009
+4 Discussion
+In this study, we proposed cNODE, a continuous-time Neural ODE Transformer for early sepsis prediction from
+sparse and irregular clinical time series. Across multiple prediction horizons, cNODE achieved consistently strong
+performance and outperformed the baseline models on the primary discrimination metrics, AUROC and AUPRC.
+
+=== PAGE 9 ===
+These findings suggest that explicitly modeling patient trajectories in continuous time is beneficial for early sepsis
+prediction, particularly in ICU settings where measurements are asynchronous, sparse, and frequently missing.
+The experimental results indicate that an important advantage of cNODE comes from its continuous-time latent evolu-
+tion. The model evolves the latent token sequence across clinical timestamps, which may better preserve the temporal
+structure of deterioration patterns preceding sepsis onset. In addition, the Transformer-based vector field enables inter-
+actions among temporal tokens and the global classification token during continuous-time evolution, supporting richer
+representation learning from multivariate clinical trajectories.
+The ablation study further supports the importance of the ODE component. Removing the ODE block reduced both
+AUROC and AUPRC, indicating that continuous-time latent dynamics contribute to the overall discriminative per-
+formance of the model. Removing the ODE-time input reduced mean test AUROC from 0.753 to 0.737 and mean
+test AUPRC from 0.782 to 0.767. At a classification threshold of 0.5, mean test sensitivity decreased from 0.641 to
+0.555, while specificity increased from 0.712 to 0.766. These results suggest that ODE-time conditioning affects both
+discrimination and the sensitivity–specificity trade-off at this threshold.
+This study has several limitations. First, static covariates and treatment-related information were not included, so the
+model only captures part of the clinical context available in ICU care. Second, the study was evaluated on a single
+MIMIC-IV-derived cohort, and external validation is needed to assess generalizability. Future work will extend the
+framework to multimodal clinical inputs, incorporate static and intervention-related variables, and evaluate perfor-
+mance on external cohorts. Third, the cohort originates from a single, well-resourced academic medical center with
+a mature clinical information system, so measurement completeness and case mix may differ in community or lower-
+resource ICUs; in addition, sepsis labels are derived algorithmically from the Sepsis-3 criteria rather than by manual
+chart adjudication.
+Acknowledgements
+This study was supported by the NIH R01LM014163.
+References
+1. Huang Y, Yang Z, Rahmani A. MIMIC-Sepsis: A Curated Benchmark for Modeling and Learning from Sepsis
+Trajectories in the ICU. arXiv preprint arXiv:251024500. 2025.
+2. Singer M, Deutschman CS, Seymour CW, et al. The Third International Consensus Definitions for Sepsis and
+Septic Shock (Sepsis-3). JAMA. 2016;315(8):801-10.
+3. Seymour CW, Gesten FC, Prescott HC, et al. Time to Treatment and Mortality during Mandated Emergency Care
+for Sepsis. N Engl J Med. 2017;376:2235-44.
+4. La Via L, Ferlito S, Di Modica MS, Marino A, Nunnari G, Cacopardo B, et al. The Global Impact of Sepsis:
+Epidemiology, Recognition, Management, and Health System Challenges. Epidemiologia. 2026;7(1):20.
+5. Struble RD, Arakkal AT, Cavanaugh JE, Polgreen PM, Miller AC. Evaluating Potential Missed Opportunities to
+Prevent, Treat, or Diagnose Sepsis: A Population-Based Retrospective Study of Insurance Claims. Critical care
+explorations. 2025;7(4):e1240.
+6. Kumar A, Roberts D, Wood KE, et al. Duration of hypotension before initiation of effective antimicrobial therapy
+is the critical determinant of survival in human septic shock. Crit Care Med. 2006;34(6):1589-96.
+7. Xu J, Staniek M. Multimodal Transformers for Clinical Time Series Forecasting and Early Sepsis Prediction. In:
+Proc Workshop Patient-Orientat Lang Process (CL4Health); 2025. p. 100-8.
+8. Bone RC, Balk RA, Cerra FB, et al. Definitions for Sepsis and Organ Failure and Guidelines for the Use of
+Innovative Therapies in Sepsis. Chest. 1992;101(6):1644-55.
+9. Mou C, Yang J, Wu Q, et al. Progress in sepsis prediction models: from traditional scoring systems to multimodal
+intelligence and clinical translation. Front Med. 2026;13:1732164.
+10. AbuHaweeleh MN, Chowdhury AT, Newaz M, et al. Sepsis mortality prediction using machine learning and deep
+learning - a systematic review. BMC Med Inform Decis Mak. 2025;26(1):16.
+11. Yang M, Gao J, Xu Y, et al. Incident-induced attention-based deep learning model for early warning of sepsis
+onset. Intell Med. 2025;5(3):187-94.
+
+=== PAGE 10 ===
+12. Bajpai S, Kaul M. DynEdges-TGN: Dynamic-Edges-Based Temporal Graph Network for Early Sepsis Prediction.
+SN Comput Sci. 2025;6(285).
+13. Sol´ıs-Garc´ıa J, S´anchez-L´opez JE, Vega-M´arquez B, et al. A flexible framework for sepsis prediction: Standard-
+izing data management and imputation in time series using MIMIC-III. SoftwareX. 2025;29:102063.
+14. Yin C, Chen PY, Yao B, et al. SepsisLab: Early Sepsis Prediction with Uncertainty Quantification and Active
+Sensing. In: Proc ACM SIGKDD Int Conf Knowl Discov Data Min; 2024. p. 6158-68.
+15. Tang Y, Zhang Y, Li J. A time series driven model for early sepsis prediction based on transformer module. BMC
+Med Res Methodol. 2024;24:23.
+16. Prithula J, Islam KR, Kumar J, et al. A novel classical machine learning framework for early sepsis prediction
+using electronic health record data from ICU patients. Comput Biol Med. 2025;184:109284.
+17. Zhu Y, Cheng Y, Zhang T, et al. Application of the KA-Transformer model to early sepsis prediction: a hybrid
+network analysis based on time series data. Discov Appl Sci. 2025;7:218.
+18. Baytas IM, Xiao C, Zhang X, et al. Patient Subtyping via Time-Aware LSTM Networks. In: Proc ACM SIGKDD
+Int Conf Knowl Discov Data Min; 2017. p. 65-74.
+19. Che Z, Purushotham S, Cho K, et al. Recurrent Neural Networks for Multivariate Time Series with Missing
+Values. arXiv preprint arXiv:160601865. 2016.
+20. Ren H, Wang J, Zhao WX, et al. RAPT: Pre-training of Time-Aware Transformer for Learning Robust Healthcare
+Representation. In: Proc ACM SIGKDD Int Conf Knowl Discov Data Min; 2021. p. 3503-11.
+21. Chen Y, Ren K, Wang Y, Fang Y, Sun W, Li D. ContiFormer: Continuous-Time Transformer for Irregular Time
+Series Modeling. In: Adv Neural Inf Process Syst (NeurIPS). vol. 36; 2023. p. 47143-75.
+22. Chauhan VK, Thakur A, O’Donoghue O, et al. Continuous patient state attention model for addressing irregularity
+in electronic health records. BMC Med Inform Decis Mak. 2024;24(1):117.
+23. Tong A, Nguyen-Tang T, Lee D, et al. Neural ODE Transformers: Analyzing Internal Dynamics and Adaptive
+Fine-tuning. arXiv preprint arXiv:250301329. 2025.
+24. Johnson AEW, Bulgarelli L, Shen L, et al. MIMIC-IV, a freely accessible electronic health record dataset. Sci
+Data. 2023;10(1):1.
+25. Johnson A, Bulgarelli L, Pollard T, et al.. MIMIC-IV (version 3.1). PhysioNet; 2024. RRID:SCR 007345.
+26. Johnson AEW, Stone DJ, Celi LA, et al. The MIMIC code repository: enabling reproducibility in critical care
+research. J Am Med Inform Assoc. 2018;25(1):32-9.
+27. Devlin J, Chang MW, Lee K, et al. BERT: Pre-training of Deep Bidirectional Transformers for Language Under-
+standing. arXiv preprint arXiv:181004805. 2019.
+28. Er MJ, Zhang Y, Wang N, et al. Attention pooling-based convolutional neural network for sentence modelling.
+Inf Sci. 2016;373:388-403.
