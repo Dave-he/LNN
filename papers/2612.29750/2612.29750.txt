@@ -1,0 +1,1446 @@
+
+===== PAGE 1 =====
+A Liquid Neural Network That Learns Expectation
+and Surprise for Fetal Heart Rate Deceleration
+Detection and Intrapartum Acidemia Prediction
+Negar Bakhtiari Niaa,∗, Mostafa Khosh Chehrehb,∗, Ehsan Pouryousefzadehc
+aSchool of Medicine, Ahvaz Jundishapur University of Medical Sciences, Ahvaz, Iran
+bDepartment of Civil and Environmental Engineering (DICA), Politecnico di
+Milano, Milan, Italy
+cDepartment of Electronics, Information and Bioengineering (DEIB), Politecnico di
+Milano, Milan, Italy
+Abstract
+Cardiotocography (CTG) is read by eye against guideline rules and raises
+many false alarms. Most learning models classify the trace and return a
+score. We present CLiC-Net, a closed-form continuous-time (liquid) neural
+network that forecasts the fetal heart rate (FHR) of each 20-s step from the
+heart rate observed up to the previous step and the contraction around the
+step. The forecast error, or surprise, marks what the model did not expect.
+Thestateisheldacrosssignalgapswhiletheelapsedtimeaccumulates, aclin-
+ical hypernetwork can set patient-specific time constants, and quantities from
+the NICE NG229 guideline join the classifier. On CTU-UHB (552 recordings,
+56 with umbilical artery pH < 7.10, repeated 5 × 5 cross-validation), CLiC-
+Net reached an AUC of 0.789 (95% CI 0.724–0.849) and a PR-AUC of 0.333
+(0.251–0.456), against 0.766 and 0.257 for a cross-attention network (differ-
+ences not significant) and 0.594 and 0.123 for a reconstructed NG229 cate-
+gory. At the sensitivity of the NG229 “pathological” category it flagged 106
+instead of 246 babies; its risks were calibrated internally (Brier 0.080, slope
+0.91). Without deceleration labels, the surprise detected guideline-defined
+decelerations with an AUC of 0.762, against 0.587 for a naive forecast. Re-
+moving, exchanging or time-shifting the contraction signal raised the forecast
+error but did not reduce deceleration detection or acidemia prediction: the
+∗Corresponding authors.
+Email address: mostafa.khosh@polimi.it (Mostafa Khosh Chehreh)
+arXiv:2612.29750v1  [eess.SY]  17 Dec 2026
+
+===== PAGE 2 =====
+forecast draws mainly on the heart rate itself. Forecasting the FHR gives an
+acidemia predictor that raises fewer alarms and can be read in physiological
+terms. External validation is needed before clinical use.
+Keywords: Cardiotocography, Fetal heart rate, Uterine contractions,
+Liquid neural networks, Fetal acidemia, Interpretable deep learning
+1. Introduction
+Continuous cardiotocography (CTG) records the fetal heart rate (FHR)
+and uterine contractions (UC) during labour so that hypoxia can be recog-
+nised before it causes acidemia and injury. Compared with intermittent
+auscultation, it halves neonatal seizures but increases caesarean and instru-
+mental births, with no clear effect on cerebral palsy or perinatal death [1].
+The trace is read by eye against guideline definitions such as FIGO [2] or
+the NICE guideline NG229 [3], and experts reading the same trace often dis-
+agree [4, 5, 6]. The cost of this uncertainty falls mostly on healthy babies.
+In a population-based study, abnormal CTG patterns had a false-positive
+rate of 99.8% for cerebral palsy [7]. In a recent case–control study of 1092
+births, NICE recognised 87.4% of acidemic neonates at a specificity of 70.6%,
+whereas FIGO reached 92.6% specificity at only 50.8% sensitivity [8]. NICE
+catches acidemia; it does so at the price of many false alarms.
+Computerised interpretation has not yet closed this gap. Two large tri-
+als of computer-supported CTG review, INFANT with about 46000 women
+[9] and a trial of central monitoring with Omniview-SisPorto [10], did not
+improve neonatal outcome. Learning methods are mostly developed on the
+open CTU-UHB database [11], where results are hard to compare. Studies
+define acidemia at pH thresholds from 7.05 to 7.20 [12, 13] and evaluate on
+anything from repeated record-level cross-validation to single small splits.
+A logistic regression on four CTG features reaches an AUC of 0.74 [14]; a
+deep model trained on 10182 US tracings reaches 0.72 on CTU-UHB without
+adaptation and 0.76 after fine-tuning, for pH < 7.05 [15]. Higher values come
+with caveats: 0.888 under three-fold cross-validation [16], 0.83 on a test split
+with 11 positive records [17], and AUCs near 0.98 from image-based models
+evaluated on segments [18], a range that segment-level splits can produce
+when one recording falls on both sides of the split [19]. PR-AUC, calibration
+and decision curves, which matter when one baby in ten is acidemic, are
+rarely reported.
+2
+
+===== PAGE 3 =====
+Signal loss adds a second difficulty. FHR recordings drop out when the
+transducer slips or the mother moves, and most pipelines fill the gaps by
+interpolation [20] or exclude recordings with too much missing signal, above
+30% in one cohort [15] and above 20% in another [21]. Yet missingness carries
+information: in 36792 labours and in CTU-UHB, FHR dropout above 30%
+was independently associated with asphyxia, with an odds ratio of 2.30 in
+CTU-UHB [22]. Smoothing over the gaps, or discarding the recordings that
+contain them, removes some of the cases that matter most.
+Clinical guidelines enter learning models only at the edges. They are
+the label, when networks learn to reproduce a FIGO classification [23]; as
+hand-crafted, guideline-inspired features for classical classifiers [24, 25]; as
+pretraining targets, as in DeepCTG 2.0, whose convolutional layers first learn
+to predict baseline, accelerations, decelerations and variability [26]; and as
+expert features fused with a deep network [27]. In each design the guideline
+labels, summarises or initialises, but the model never sees the contraction-
+timed structure on which the guideline is built. To our knowledge, no study
+has given a learned model the complete output of the current guideline, with
+its feature colours, category, action level and contraction-timed deceleration
+types, or used those deceleration types to check what a model has learned
+without supervision. Whether a learned model needs them is a question we
+test.
+The timing the guideline relies on is physiological. A contraction can
+compress the umbilical cord or the fetal head or reduce uteroplacental perfu-
+sion; the fall in heart rate that follows is mediated mainly by the peripheral
+chemoreflex [28], and its shape, delay and recovery are what a clinician reads
+as a deceleration [29]. Warrick et al. modelled this response directly. They
+estimated the impulse response from uterine pressure to FHR [30] and used
+its parameters, with baseline and variability, to detect half of the pathological
+cases at a 7.5% false-positive rate [31]. Hammerstein models later fitted the
+response better than linear ones in 81.8% of segments [32]; empirical dynamic
+modelling found causal FHR–UC links [33]; and a phase-coupling index be-
+tween the two signals tracks deceleration depth [34]. These models are fitted
+per record or per segment, most need gap-free data, and none is trained to-
+gether with the outcome. Most deep models are trained on the outcome and
+classify the trace. A smaller line of work asks instead what the heart rate
+should do next. Melaet et al. trained a network on 548 labours with a healthy
+outcome to predict the FHR response from the uterine activity and the pre-
+ceding heart rate, and read its prediction error as an abnormality score; on 43
+3
+
+===== PAGE 4 =====
+recordings annotated minute by minute by three gynaecologists, it separated
+normal from pathological segments with an AUC of 0.96 [35]. De Vries et al.
+replaced the signal forecast with contrastive prediction of future latent rep-
+resentations, again conditioned on uterine activity [36]; reconstruction-based
+anomaly detectors have been applied to CTU-UHB [37], and a masked trans-
+former has been trained to inpaint and forecast the FHR [38]. These models
+learn normality from healthy recordings and score departures from it against
+clinician annotations. None is trained together with the neonatal outcome,
+evaluated against umbilical pH, or combined with guideline knowledge, and
+the contribution of the contraction signal to their forecasts, which they as-
+sume by conditioning on it, has not been measured. In other clinical series,
+predicting the next values as an auxiliary task has improved the main pre-
+diction [39], and in CTG, pretraining on guideline features helped DeepCTG
+2.0 learn from limited labels [26]. The role of the contraction channel is also
+unsettled. In a cross-database study of six deep architectures, every model
+did better with FHR alone [40]; in Oxford data the UC channel had to be set
+to zero in 76% of recordings because of poor quality [41]; and CTG-FRAME
+learns a bidirectional FHR–UC cross-attention [16] that tells the network the
+two signals interact, but not what to expect. A forecasting model can give
+the contraction a defined role, as context for the expected heart rate, and
+the contribution of that role can then be measured.
+Liquid neural networks are built for this kind of driven, irregular dynam-
+ics. Liquid time-constant (LTC) networks make the time constant of each
+neuron depend on its input [42, 43], and closed-form continuous-time (CfC)
+networks replace the ODE solver of LTC with a closed-form approximation
+that takes the elapsed time as an explicit argument [44]. Unlike recurrent
+models that decay their state towards a mean during gaps [45] or integrate a
+learned differential equation [46, 47], a CfC cell moves its state by a learned,
+input-dependent amount of elapsed time. The idea has since been carried
+into state-space models [48], the gated short convolutions of the LFM2 foun-
+dation models [49] and exactly parallelisable recurrences [50], and into ECG
+analysis on a microcontroller [51]. The only application to intrapartum CTG
+we found is the study of Lin et al. [21]. They trained four predictors of fetal
+hypoxia on 20780 recordings from three hospitals, each a convolutional en-
+coder followed by a CNN, Transformer, LSTM or CfC layer, on the last 40
+minutes of FHR and UC at 1 Hz, with gaps filled by monotone cubic interpo-
+lation. For pH < 7.10 or a low Apgar score, the CfC model reached an AUC
+of 0.714 on the internal test set and the LSTM model 0.716; on CTU-UHB,
+4
+
+===== PAGE 5 =====
+used as external data, they reached 0.724 and 0.730. In most architectures
+the model using FHR alone did better than the model using FHR and UC.
+The study is valuable for its scale and its comparison with 10571 clinician
+ratings, which all four networks outperformed. It also shows that a CfC used
+as a drop-in sequence layer on interpolated, uniformly sampled signals be-
+haves like an LSTM: its continuous-time property is never used, the network
+classifies rather than forecasts, and no guideline knowledge enters the model.
+A liquid layer alone does not change the result; the way it is used does.
+We propose CLiC-Net (Clinically-parameterised Liquid Coupling Net-
+work), which uses each of these properties and carries the forecasting idea
+intoamodeltrainedtogetherwiththeoutcome. ACfCcorereceivestheFHR
+observed up to the previous 20-s step and the contraction around the current
+step, and forecasts the FHR of the step before it is seen. The forecasting task
+gives a training target at every step of every recording, about 180 per hour
+instead of one pH label, and its error, which we call the surprise, measures
+how far the heart rate departs from the course the model expected. When
+the FHR drops out, the state is held and the elapsed time keeps growing,
+so the next update sees the real gap and no interpolated value is read. A
+clinical hypernetwork sets a time scale for every CfC unit and a gain for every
+input, so that maternal and labour factors can change the dynamics rather
+than only shift the final score. The classifier combines the learned dynamics
+with established CTG features and quantities derived from NG229, whose
+deceleration types also serve as an external check on the surprise.
+We evaluate CLiC-Net on CTU-UHB against the NG229 category and
+a cross-attention deep model that fuses the same two signals, under one re-
+peated record-level cross-validation protocol, and report discrimination, PR-
+AUC, calibration, decision curves and subgroups. We then ask what the
+forecast is made of, by removing, exchanging and time-shifting the contrac-
+tion signal and by training a model without it. The model is never told what
+a deceleration is, yet its surprise picks out NG229 decelerations far better
+than a naive forecast does.
+2. Materials and methods
+2.1. Data
+WeusedtheopenCTU-UHBintrapartumCTGdatabase[11]: 552record-
+ings made at the University Hospital in Brno, Czech Republic, between 2010
+and 2012, from singleton pregnancies of at least 36 weeks without known
+5
+
+===== PAGE 6 =====
+fetal anomalies. Each recording holds FHR and UC at 4 Hz, from a scalp
+electrode, Doppler ultrasound or both, and ends shortly before delivery. The
+outcome was umbilical artery pH < 7.10, the level below which the risk of se-
+rious neonatal outcome rises steeply [52]; 56 neonates (10.1%) were acidemic.
+The database is public and anonymised, so no further ethical approval was
+needed.
+2.2. Pre-processing
+We analysed the last 60 minutes before delivery. FHR samples at or
+below 50 bpm or above 220 bpm, samples more than 25 bpm away from a
+15-s rolling median, and 2 s around every gap were marked invalid; so were
+UC runs of zero lasting 30 s or more, which indicate a detached probe. Both
+signals were averaged to 1 Hz over their valid samples, and the valid fraction
+of each second was kept as a mask. After cleaning, the median recording
+had 74% valid FHR, and UC was usable in 511 recordings. A binary channel
+marked the second stage of labour. Signals were standardised with statistics
+of the training records of each fold.
+Eighteen clinical inputs known before birth were used: gestational age,
+maternal age, gravidity, parity, diabetes, hypertension, preeclampsia, pro-
+longed rupture of membranes, pyrexia, meconium, non-cephalic presenta-
+tion, induction, confirmed delay in labour, recording type (three indicators),
+whether the recording ended in the second stage, and the time spent in it.
+Missing values were set to zero with an indicator. As conventional expert
+knowledge we computed 44 CTG features covering baseline, variability, time
+in FHR ranges, accelerations, decelerations, contractions, the coupling of
+decelerations to contractions and signal quality.
+2.3. Guideline knowledge from NICE NG229
+NG229 grades four features of the hourly trace, namely contractions,
+baseline, variability and decelerations, as white, amber or red, combines the
+colours into a category (normal, suspicious or pathological) and links the cat-
+egory and the woman’s risk factors to an action [3]. Its logic is close to that of
+FIGO [2]. We computed every definition directly from the last hour of each
+recording, which corresponds to one hourly review (Table 1). The baseline is
+the mean FHR over a stable 10-min window outside accelerations and decel-
+erations, and variability is the per-minute FHR range outside these events.
+A deceleration is a fall of more than 15 bpm below baseline lasting at least
+15 s; its type follows from its timing relative to the associated contraction.
+6
+
+===== PAGE 7 =====
+The guideline already reads the FHR as a course with expected and unex-
+pected departures. It does so with fixed thresholds; CLiC-Net learns what
+the heart rate should do next. Thresholds were set from signal distributions
+and example traces, never from the outcome, and the implementation was
+checked line by line against the guideline text. Three items of the guideline
+are handled differently from the rest. Acute bradycardia and a prolonged
+deceleration of 3 min or more share one rule, any deceleration lasting 180 s
+or longer, which is red and triggers the emergency action level. Hypertonus is
+measured as a contraction lasting 2 min or more but is not used in the colour,
+because with external tocodynamometry it fired in about 45% of recordings.
+The sinusoidal pattern is not assessed. The categories are therefore an algo-
+rithmic reconstruction of NG229 from the signals, not a clinical reading, and
+we refer to them as the NG229 category in that sense.
+Table 1: NICE NG229 definitions computed from the signals (recommendation numbers
+in brackets). The category is normal if all features are white, suspicious if exactly one is
+amber, and pathological if one is red or two or more are amber (recommendation 1.4.32).
+Feature Amber Red
+Contractions
+[1.4.12]
+≥ 5 in 10 min –
+Baseline
+[1.4.15,
+1.4.37]
+100–109 bpm; rise ≥ 20
+bpm; undetermined
+< 100 or > 160 bpm; rise ≥ 20
+bpm in active second stage
+Variability
+[1.4.18]
+< 5 bpm for 30–50 min; >
+25 bpm for up to 10 min
+< 5 bpm for > 50 min; > 25 bpm
+for > 10 min
+Decelerations
+[1.4.24]
+repetitive variable with
+concerning characteristics
+< 30 min; non-repetitive
+concerning > 30 min
+repetitive concerning variable > 30
+min; any late deceleration; pro-
+longed deceleration ≥ 3 min
+Against the expert consensus annotations of the FHRMA database (66
+records) [53], the 10-min baseline differed from the experts by 3.2 bpm on
+average, the baseline colour agreed in 95% of cases, and decelerations were
+found with a recall of 0.86 and a precision of 0.59. The reconstruction there-
+fore finds most expert decelerations and some that experts would not mark,
+which is one reason to read its category as an approximation of practice. On
+CTU-UHB, NG229 classified 260 recordings as normal, 46 as suspicious and
+246 as pathological, with acidemia in 6%, 17% and 13%.
+7
+
+===== PAGE 8 =====
+NG229 plays three parts in this study. Its ordinal category is the com-
+parator that approximates current practice. Twenty-five guideline quantities,
+among them the deceleration counts by type, the duration of concerning pat-
+terns, the four colours, the category and the action level, join the 44 CTG
+features as model inputs. Its deceleration types are the reference against
+which we test, after training, whether the model’s surprise tracks guideline-
+defined events. They are derived from the same cleaned signal by rules whose
+detection was validated on FHRMA but whose typing by timing was not, so
+type-level results are exploratory. Most of the clinical inputs also correspond
+to NG229 risk factors (recommendations 1.3.2 and 1.3.8).
+2.4. CLiC-Net
+The network is built around one question: given the heart rate so far and
+the contraction around this step, what should the FHR do next? Figure 1
+shows the components.
+Figure 1: CLiC-Net. FHR and UC are tokenised into 20-s steps. The liquid (CfC) core is
+driven by the UC token of step k and the FHR observed up to step k − 1, and forecasts
+the FHR of step k before it is seen; the forecast error is the surprise. Steps without
+enough valid FHR do not update the state. A clinical hypernetwork sets per-patient time
+scales and input gains. The classifier pools state, surprise and FHR token over time and
+combines them with the expert CTG and NG229 features and the clinical context.
+Tokens. FHR, with its mask and the second-stage channel, and UC, with its
+mask, pass through separate convolutional stems with kernels of 5, 15 and
+31 s and are reduced to 10-s tokens of dimension 32. Invalid seconds are
+8
+
+===== PAGE 9 =====
+set to zero first. A gated short convolution of width 3, the input-dependent
+block of LFM2 [49], follows, and pairs of tokens are averaged into one FHR
+token fk and one UC token uk per 20-s step, k = 1, . . . , 180. For each step we
+also keep the observed FHR summary ok = (¯yk, ymin k , vk): mean, minimum
+and valid fraction.
+Liquid coupling core. The core is a CfC cell [44] with 64 units, driven at step
+k by
+xk = γ ⊙ Wx [uk; oℓ(k)], (1)
+where oℓ(k) is the summary of the last valid step before k and γ is a patient-
+specific input gain. A backbone network bk = MLP([xk; hk−1]) gives the
+closed-form update
+˜hk = (︁ 1 − σ(ak ⊙ s ∆tk + ck) )︁ ⊙ gk + σ(ak ⊙ s ∆tk + ck) ⊙ qk, (2)
+where ak and ck are linear heads and gk and qk are tanh heads of bk, ∆tk is
+the time in minutes since the state was last updated, and s is a per-unit, per-
+patient time scale. The sigmoid gate moves the state between two candidates
+as time passes, at a rate that depends on the input: the closed-form version
+of a liquid time constant [42, 44]. Figure 2 shows the core on a real recording.
+Gaps. A step updates the state only if at least 20% of its FHR seconds are
+valid. Otherwise hk = hk−1 and ∆t grows by 1/3 min per step, so the next
+valid step sees the real elapsed time. The model never reads an interpolated
+FHR value.
+Forecast and surprise. A linear head forecasts the FHR mean and minimum
+of step k from the state, ˆyk = Wfhk. At that point the state has seen FHR
+only up to the end of step k − 1. The UC token of step k, built by centred
+convolutions, covers the contractions from 45 s before the step to 45 s after
+it. The prediction is therefore conditioned on the contraction around step
+k rather than made in real time; we call it a forecast in this sense, as the
+expected heart rate of the step given its history and the contraction around
+it, and no FHR from step k or later enters it. The surprise is its error,
+ek = (¯yk, ymin k ) − ˆyk. (3)
+A negative surprise of the minimum means the FHR fell further than ex-
+pected, the learned counterpart of an unexpectedly deep deceleration. The
+9
+
+===== PAGE 10 =====
+Figure 2: How the liquid coupling core works. (a) The CfC core unrolled over 20-s steps.
+At each step the UC token and the last observed FHR drive the state; the state forecasts
+the FHR of the step before it is seen, and the forecast error is the surprise. In a step
+without enough valid FHR (grey) the state is held and the elapsed time accumulates, so
+the next update sees ∆t = 2/3 min. (b) The closed-form time gate of Eq. (2) for one
+unit with illustrative parameters: the patient time scale s set by the clinical hypernetwork
+shifts how fast elapsed time moves the state (s > 1 faster, s < 1 slower); the dotted line
+marks one step. (c) Recording 2001 (pH 7.03), scored by models that did not train on it:
+UC, observed and forecast FHR minimum per step, and the surprise (blue: FHR lower
+than forecast). Grey bands are steps in which the state was held.
+FHR enters the network standardised with the mean and standard devia-
+tion of the valid training FHR of each fold (about 135 and 21 bpm), so the
+forecast, its targets and the surprise are in units of that standard deviation;
+wherever a surprise or a forecast error is given in bpm, it has been multiplied
+back by the standard deviation.
+10
+
+===== PAGE 11 =====
+Clinical hypernetwork. The clinical inputs and their missing indicators are
+embedded by a two-layer MLP into a context z, which a hypernetwork [54]
+maps to time scales and gains,
+s = exp
+(︁
+ln 4 · tanh(Wsz)
+)︁
+, γ = 1 + tanh(Wγz). (4)
+Each unit can thus run up to four times faster or slower for a given patient.
+Both heads start at zero, so the dynamics are shared across patients until
+the data argue otherwise.
+Classifier. At each valid step, state, surprise and FHR token are combined
+as rk = GELU(Wr LN([hk; ek; fk])) and pooled by attention, p = ∑︁ k αkrk.
+The 69 expert and guideline features, with missing indicators, are embedded
+into m, and a two-layer head maps [p; z; m] to the logit of acidemia. The
+model has 96200 parameters.
+2.5. Training
+The loss adds the forecasting error over all valid steps V to a class-
+weighted cross-entropy,
+L = BCEw(y, ˆp) + λ 2|V| ∑︂ k∈V ∥ek∥2, λ = 0.5. (5)
+The second term is the mean squared standardised error over the two targets,
+so its value is dimensionless; the forecast errors of Table 4 are this quantity
+on held-out records, and the RMSE of the minimum in bpm is obtained from
+the same errors by the conversion above. With 56 positive records, the second
+term matters: it gives about 180 targets per recording that need no label.
+We used AdamW [55] (learning rate 3 × 10−4, weight decay 10−2), batches
+of 32, dropout 0.2 and up to 60 epochs, with random 50–60-min crops, ±3%
+amplitude jitter and noise as augmentation. Within each fold, 20% of the
+training records formed an inner validation split. The weights of the five
+consecutive epochs with the best mean inner-validation AUC were averaged
+[56], three seeds were trained and their probabilities averaged [57], and Platt
+scaling [58] was fitted on the inner split. The number of units and λ were
+chosen on inner-validation data only. We used PyTorch and the ncps CfC
+cell [43].
+11
+
+===== PAGE 12 =====
+2.6. Comparators
+Two comparators cover what a clinician and a deep-learning practitioner
+would each try first: the guideline category, and a network that fuses FHR
+and UC as parallel channels. Their settings are listed in Table A.8.
+NG229 category. The ordinal category of Section 2.3 (normal, suspicious,
+pathological) is used as the risk score. It involves no training and approxi-
+mates a guideline reading of the trace, with the limits noted in Section 2.3.
+Cross-attention fusion. ThedeepcomparatorsharestheCLiC-Netstems, the
+10-s tokens and the clinical inputs, but couples FHR and UC by attention
+instead of a forecasting core. FHR and UC, with gaps linearly interpolated
+and the validity masks as extra channels, are tokenised with sinusoidal time
+encoding. FHR tokens attend to UC tokens, and UC tokens to FHR tokens,
+through four-head cross-attention. Each head adds a Gaussian bias over
+the lag between the two tokens, with a learned centre initialised at 30 s
+and a learned width initialised at 60 s, which encodes the delay of a late
+deceleration after the contraction peak. The merged sequence is attention-
+pooled. Each clinical variable becomes one token, and the mean clinical
+token is concatenated with the pooled signal before a two-layer head (late
+fusion). The model has 69770 parameters and is trained with the same
+class-weighted loss (without a forecasting term), optimiser, augmentation,
+inner validation and weight averaging as CLiC-Net, with one model per fold
+and without the expert features. The comparison changes the way the two
+signals are combined, but the two models also differ in gap handling, in the
+forecasting loss, in how the clinical inputs enter and in seed count, so it
+does not isolate the forecasting formulation; two of the differences, the three-
+seed ensemble and the expert features, favour CLiC-Net. The ablation of
+Section 2.7 provides the matched test of the forecasting loss.
+2.7. Evaluation
+All models used the same repeated stratified 5× 5 cross-validation splits,
+at record level. Normalisation, imputation, model selection and calibration
+used training records only. Each record received one out-of-fold prediction
+per repeat, and the five were averaged. We report AUC and PR-AUC, the
+latter because one baby in ten is acidemic [59], with 95% CIs from 2000
+stratified bootstrap samples, and compare models with the DeLong test [60]
+and a paired bootstrap. Calibration was assessed with the Brier score, the
+12
+
+===== PAGE 13 =====
+expected calibration error (ECE), and calibration slope and intercept [61];
+clinical utility with decision curves between 5% and 20% risk [62] and with
+the number of babies flagged at the sensitivity of the NG229 “pathological”
+category. Subgroup AUCs covered stage of labour, parity, induction, meco-
+nium and signal loss.
+To see what the surprise captures, we took the first-repeat models, under
+which every record is scored by models that did not train on it, labelled
+each 20-s step with the NG229 deceleration types, with accelerations, or as
+quiet when no event overlapped it, and computed the step-level AUC of the
+negative surprise of the FHR minimum. The baseline was a naive forecast
+that repeats the minimum of the previous valid step. We also measured how
+attention was spread over time. For robustness, random 30–120-s bursts were
+removed from the test FHR until an extra 10–40% of the hour was lost, and
+the signal-only versions of CLiC-Net and the cross-attention model, trained
+without clinical inputs or expert features, were re-scored. For the ablation,
+single-seed variants were trained on all 25 folds without the expert features,
+without the forecasting loss, without the clinical inputs, and with the state
+updated at every step, including steps without valid FHR, from the zero-filled
+tokens and with an elapsed time of one step.
+To measure how much the forecast owes to the contraction signal, the
+first-repeat models were re-scored with the UC of each test record removed,
+exchanged with that of another record, or shifted in time by 2–10 min (five
+draws for the exchanged and shifted versions), overall and separately for
+steps that overlap a contraction or the 60 s after it. A further single-seed
+model was trained on all 25 folds without UC. Per-record forecast errors were
+comparedwiththeWilcoxonsigned-ranktest. Single-modelperformancewas
+also compared across the 25 folds with the corrected resampled t-test [63],
+which accounts for the overlap of training sets in repeated cross-validation.
+3. Results
+3.1. Discrimination
+CLiC-Net reached an AUC of 0.789 (95% CI 0.724–0.849) and a PR-AUC
+of 0.333 (0.251–0.456), the highest of the three models (Table 2, Figure 3).
+The cross-attention model, which sees the same signals and the same clinical
+inputs, reached 0.766 (0.700–0.827) and 0.257 (0.196–0.356); the AUC differ-
+ence was not significant (DeLong p = 0.32) and the PR-AUC difference fell
+short of significance (p = 0.078). The two networks rank the whole cohort
+13
+
+===== PAGE 14 =====
+alike and differ at its top, where CLiC-Net’s highest-risk recordings are more
+often truly acidemic: at 90% specificity it found 41% of acidemic babies (23
+of 56, 95% CI 27–57%) against 34% (19 of 56) (Table A.6). The NG229 cate-
+gory reached 0.594 and 0.123 (both p < 0.001 against CLiC-Net). Averaging
+the predictions of five repeats acts as an ensemble, and the confidence inter-
+vals and DeLong tests above treat the averaged predictions as fixed. For a
+single repeat, three seeds for CLiC-Net and one for the comparator, the AUC
+was 0.766 and 0.697 and the PR-AUC 0.314 and 0.229; over the 25 folds the
+differences were not significant with the corrected resampled t-test, which
+accounts for training variability (Table A.6). Under matched conditions, one
+seed and no expert features, the CLiC-Net variant of the ablation reached
+0.778 and 0.325 against the comparator’s 0.766 and 0.257 (Table 5).
+Table 2: Prediction of umbilical artery pH < 7.10 on CTU-UHB (552 recordings, 56 aci-
+demic), repeated stratified 5×5 cross-validation. Out-of-fold predictions are averaged over
+the five repeats; 95% CIs from 2000 stratified bootstrap samples. p-values compare each
+model with CLiC-Net: DeLong test for AUC, paired bootstrap for PR-AUC. Operating
+points and single-repeat AUCs are given in Table A.6.
+Model
+AUC
+(95% CI)
+PR-AUC
+(95% CI) pAUC pPR
+CLiC-Net (ours)
+0.789
+(0.724–0.849)
+0.333
+(0.251–0.456) – –
+Cross-attention fusion
+0.766
+(0.700–0.827)
+0.257
+(0.196–0.356) 0.318 0.078
+NICE NG229 category
+0.594
+(0.526–0.660)
+0.123
+(0.105–0.147) <0.001 <0.001
+3.2. Calibration and clinical utility
+Within this cohort the calibrated risks matched the observed rates (Fig-
+ure 4b): Brier score 0.080 against 0.091 for predicting the prevalence for
+everyone, ECE 0.016, slope 0.91 (95% CI 0.68–1.19), intercept −0.14 (−0.59
+to 0.34), and a mean predicted risk equal to the prevalence, 0.101. The net
+benefit of CLiC-Net was higher than that of acting on the NG229 “patho-
+logical” category, and higher than treating everyone, at every threshold from
+5% to 20% (Figure 4a); at 10% it was 0.045, against 0.015 and 0.002. At a
+threshold matched post hoc to the sensitivity of the “pathological” category,
+57%, NG229 flagged 246 of the 552 babies (95% CI 223–270) and CLiC-Net
+flagged 106 (74–174), raising specificity from 57% to 85% (72–91%) and the
+14
+
+===== PAGE 15 =====
+0.0 0.2 0.4 0.6 0.8 1.0
+1 − specificity
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Sensitivity
+Cross-attention fusion
+CLiC-Net
+NICE NG229
+0.0 0.2 0.4 0.6 0.8 1.0
+Recall (sensitivity)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Precision (PPV)
+prevalence
+0.0 0.2 0.4 0.6 0.8 1.0
+Score (95% CI)
+CLiC-Net
+Cross-attention fusion
+NICE NG229
+0.789
+0.333
+0.766
+0.257
+0.594
+0.123
+AUC PR-AUC
+a b
+c
+Figure 3: Discrimination. (a) ROC and (b) precision–recall curves of CLiC-Net, the cross-
+attention model and the NG229 category (squares: operating points of the “suspicious or
+worse” and “pathological” categories). (c) AUC and PR-AUC with 95% bootstrap CIs.
+Out-of-fold predictions averaged over five repeats.
+share of flagged babies who were acidemic from 13% (10–16%) to 30% (20–
+39%) (Figure 4c). Each found 32 acidemic babies, 21 of them the same ones,
+and CLiC-Net raised 140 fewer alarms. The two readings overlap on 50 of
+the false alarms, so the model does not simply reproduce the guideline with
+a stricter threshold.
+3.3. Subgroups
+The AUC ranged from 0.66 to 0.84 across subgroups and was above that
+of NG229 in each (Table 3, Figure A.7). It was lowest for the 46 recordings
+that ended in the first stage of labour, only 13 of them acidemic (0.662, 95%
+CI 0.480–0.823), and for recordings with above-median signal loss (0.736).
+3.4. What the surprise captures
+During every NG229 deceleration type the surprise of the FHR minimum
+was negative on average: −8.8 bpm for late, −7.1 for prolonged, −9.7 for
+variable and −11.7 for early decelerations. During accelerations it was +5.3
+bpm and during quiet steps +3.2 bpm (Figure 5b). A surprise below −10
+bpm occurred in 41–50% of deceleration steps and in 6% of quiet ones. As a
+detector of deceleration steps, the negative surprise reached an AUC of 0.762
+(late decelerations alone: 0.695); the naive forecast reached 0.587 (Figure 5c),
+with a larger forecasting error (RMSE 14.3 against 15.8 bpm). The model
+15
+
+===== PAGE 16 =====
+10% 20% 30% 40%
+Threshold probability
+−0.02
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+Net benefit
+a
+CLiC-Net
+NICE: pathological
+NICE: suspicious or worse
+Intervene in all
+Intervene in none
+0.0 0.1 0.2 0.3 0.4 0.5
+Predicted risk
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5Observed acidemia rate
+Brier 0.080
+ECE 0.016
+b
+NICE
+pathological
+CLiC-Net
+0
+50
+100
+150
+200
+250
+Babies flagged (of 552)
+at equal sensitivity (57%)
+246
+214
+false
+32
+106
+74
+false
+32
+c
+Figure 4: Clinical utility. (a) Decision curves over thresholds of 2–40% (the pre-specified
+range is 5–20%): net benefit of CLiC-Net, of acting on the NG229 “pathological” or “sus-
+picious or worse” category, and of intervening for all or none. (b) Reliability diagram of
+the calibrated risks (eight quantile bins, 95% CIs). (c) Babies flagged at the sensitivity of
+the NG229 “pathological” category (57%): each finds 32 acidemic babies (21 in common);
+NG229 raises 214 false alarms, CLiC-Net 74.
+Table 3: Subgroup performance of CLiC-Net (AUC with 95% bootstrap CI) and of the
+NG229 category.
+Subgroup n Acid. CLiC-Net AUC (95% CI) NICE
+All 552 56 0.789 (0.724–0.849) 0.594
+Second stage at end 506 43 0.794 (0.715–0.859) 0.577
+First stage at end 46 13 0.662 (0.480–0.823) 0.617
+Nulliparous 376 46 0.765 (0.693–0.830) 0.578
+Parous 176 10 0.842 (0.704–0.954) 0.635
+Induced labour 217 19 0.810 (0.687–0.907) 0.699
+Spontaneous labour 335 37 0.773 (0.697–0.846) 0.541
+Meconium 64 7 0.835 (0.689–0.955) 0.716
+FHR loss < median 275 16 0.791 (0.646–0.917) 0.604
+FHR loss ≥ median 277 40 0.736 (0.647–0.811) 0.601
+was never told what a deceleration is; it flags the steps in which the heart
+rate falls below its expected course, which is how decelerations are defined.
+Averaged over a recording, the negative surprise alone predicted acidemia
+with an AUC of 0.673 (naive: 0.633). On an acidemic recording, repeated
+decelerations appear as runs of negative surprise (Figure 5a).
+Attention, by contrast, was spread almost evenly over the valid steps (me-
+16
+
+===== PAGE 17 =====
+dian normalised entropy 0.994) and was not drawn to decelerations (enrich-
+ment 0.95–1.05). We therefore read the surprise, not the attention weights,
+as the interpretable output of the model. How much of the risk score rests
+on it was not measured directly; removing the forecasting loss changed the
+AUC by 0.015 (Section 3, Ablation).
+The forecast makes modest use of the contraction signal, mostly around
+contractions (Table 4). Removing a record’s UC, exchanging it with another
+record’s, or shifting it in time raised the forecast error in 60–77% of records
+(p < 0.001), by 2.8–4.0% within contractions and the 60 s after them and by
+0.9–1.6% elsewhere; the time shift, which keeps a record’s own contractions
+and only moves them, had the largest effect overall and near contractions.
+With the correct timing the model expected a lower heart rate during early
+and variable decelerations, by up to 1.2 bpm (Table A.7). Under no pertur-
+bation did the detection of decelerations by the surprise or the prediction
+of acidemia fall; the deceleration AUC rose slightly, by 0.002–0.009, and the
+acidemiaAUCstayedwithin0.007. AmodeltrainedwithoutUCdetectedde-
+celerations slightly better (AUC 0.767 against 0.756) and predicted acidemia
+equally well (0.781 against 0.776, p = 0.67). The forecast uses the timing of
+contractions; it does not depend on it. What the surprise reads is the heart
+rate’s departure from its own expected course.
+3.5. Clinical parameterisation
+The clinical inputs in CTU-UHB carry almost no information about
+acidemia: their univariate AUCs lie between 0.50 and 0.58, and adding them
+as main effects to a logistic regression on the signal-only CLiC-Net risk score
+lowered its cross-validated AUC from 0.780 to 0.756. The hypernetwork be-
+haved accordingly. In the saved single-seed models without expert features,
+on which this diagnostic was run, learned time scales stayed close to one
+(median 1.01, 5th–95th percentile 0.94–1.10) and were not associated with
+acidemia (Spearman ρ = 0.006, p = 0.89). The mechanism is in place; the
+data give it little to learn from.
+3.6. Robustness to signal loss
+With up to 40% extra FHR loss, the signal-only CLiC-Net lost 0.02 AUC
+(0.726 to 0.705, mean of three draws), and the signal-only cross-attention
+model stayed between 0.713 and 0.748 (Figure A.8). Both degraded grace-
+fully, and neither was clearly more robust.
+17
+
+===== PAGE 18 =====
+Table 4: What the forecast owes to the contraction signal. First-repeat CLiC-Net models
+re-scored with the UC of the test records intact, removed, exchanged between records
+or shifted in time by 2–10 min (means over five draws), and a single-seed model trained
+without UC compared with the identical model trained with it (in parentheses). Forecast
+error is the mean squared error of the standardised forecast over the two targets (Sec-
+tion 2.5; one unit is one standard deviation of the FHR, about 21 bpm), so the intact
+value corresponds to an RMSE of 14.3 bpm for the minimum. The acidemia AUC of the
+four test-time columns is that of the first repeat alone, without the averaging over repeats
+behind Table 2; “near” steps overlap a contraction or the 60 s after it (48% of valid steps).
+The increases in forecast error of the four test-time columns have Wilcoxon p < 0.001 over
+records; the model trained without UC is worse per record in the first repeat (p < 0.001)
+but not significantly per fold (15 of 25 folds, p = 0.11). Values come from a re-scoring run
+and may differ from those of the text by 0.001.
+UC at test time
+Trained
+without UC
+Intact Removed Exchanged Shifted
+Forecast error, all steps 0.427 +1.6% +2.4% +2.5% +1.2%
+near contractions 0.405 +2.8% +3.6% +4.0% –
+away from contractions 0.435 +0.9% +1.6% +1.5% –
+Surprise → decelerations (AUC) 0.761 0.770 0.763 0.764 0.767 (0.756)
+Record surprise → pH (AUC) 0.673 0.661 0.667 0.665 0.670 (0.669)
+Acidemia AUC 0.732 0.738 0.739 0.732 0.781 (0.776)
+3.7. Ablation
+Each variant removes one component and is trained with a single seed, so
+it is compared with the single-seed full model rather than with the ensemble
+(Table 5, Figure 6). The full single-seed model reached an AUC of 0.776
+and a PR-AUC of 0.300. Removing the forecasting loss caused the largest
+drop, to 0.761 and 0.289, and removing gap handling the second largest, to
+an AUC of 0.766. Removing the expert features or the clinical context left
+the AUC unchanged (0.778 in both cases) and raised the PR-AUC (0.325
+and 0.339). No difference was significant (all p ≥ 0.24), and all lie within
+the spread between cross-validation repeats of a single-seed model (SD 0.05).
+On PR-AUC, three of the four variants scored higher than the full model.
+The ablation therefore does not identify a source of gain; the forecasting loss
+shows the largest and the only consistent trend.
+18
+
+===== PAGE 19 =====
+100
+150
+FHR (bpm)
+a Record 2001: pH 7.03, CLiC-Net risk 0.92 NICE decelerations: late variable prolonged
+0
+100UC
+0 10 20 30 40 50 60
+Minutes (last 60 min before delivery)
+−50
+0
+Surprise
+(bpm)
+late prolonged variable acceleration no event
+−40
+−20
+0
+20
+40
+Surprise (bpm)
+b
+0.50 0.55 0.60 0.65 0.70 0.75 0.80
+AUC of negative surprise (no labels used)
+Decelerations
+Late decelerations
+Acidemia (record)
+0.760.59
+0.700.59
+0.670.63
+c CLiC-Net forecast Naive persistence
+Figure 5: What the surprise captures. (a) Recording 2001 (pH 7.03, risk 0.92): FHR with
+NG229 decelerations, UC, and the surprise of the FHR minimum per 20-s step (blue: FHR
+lower than forecast). (b) Distribution of the surprise by NG229 event type. (c) AUC of
+the negative surprise for detecting deceleration steps, late-deceleration steps and acidemic
+records, for the CLiC-Net forecast and a naive persistence forecast; no labels were used.
+Table 5: Ablation. Each variant removes one component of CLiC-Net and is trained with
+one seed on the same 5 × 5 folds. DeLong p against the full single-seed model.
+Variant AUC (95% CI) PR-AUC (95% CI) p
+Full model (single seed) 0.776 (0.710–0.835) 0.300 (0.223–0.417) –
+− expert features 0.778 (0.709–0.841) 0.325 (0.239–0.452) 0.881
+− forecasting loss 0.761 (0.693–0.828) 0.289 (0.218–0.415) 0.246
+− clinical context 0.778 (0.710–0.844) 0.339 (0.252–0.466) 0.868
+− gap handling 0.766 (0.692–0.835) 0.327 (0.245–0.460) 0.428
+4. Discussion
+We asked whether a network that learns to forecast the fetal heart rate,
+and reads the deviation from its forecast, can predict acidemia better and
+explain itself better than models that classify the trace directly. On CTU-
+UHB the answer is a qualified yes. Against a network that fuses the same
+19
+
+===== PAGE 20 =====
+0.70 0.72 0.74 0.76 0.78 0.80 0.82 0.84
+AUC (95% CI)
+Full CLiC-Net (single seed)
+− expert features
+− forecasting loss
+− clinical context
+− gap handling
+0.776
+0.778
+0.761
+0.778
+0.766
+a
+0.25 0.30 0.35 0.40 0.45
+PR-AUC (95% CI)
+0.300
+0.325
+0.289
+0.339
+0.327
+b
+Figure 6: Ablation: (a) AUC and (b) PR-AUC with 95% CIs for the full single-seed model
+and each variant. The dashed line marks the full model.
+signals by attention, CLiC-Net ranked the cohort at least as well (AUC 0.789
+against 0.766, p = 0.32) and was more precise among the babies it ranked
+as high risk (PR-AUC 0.333 against 0.257, p = 0.078); with 56 positive
+cases neither difference reached significance. At the sensitivity of the NG229
+“pathological” category it flagged 106 instead of 246 babies, so the share of
+flagged babies who were acidemic rose from 13% (32 of 246; 95% CI 10–16%)
+to 30% (32 of 106; 20–39%). The forecasting model also produced a quantity
+that neither a fusion network nor a guideline offers: a step-by-step measure
+of how far the heart rate departed from its expected course.
+4.1. What the network learned about the fetal heart rate
+The surprise was not trained to find anything. It is the error of a forecast
+whose only targets were the next 20 seconds of FHR, so its pattern across the
+NG229 event types shows what the core learned. During all four deceleration
+types the minimum fell below the forecast, by 7 to 12 bpm on average; a
+surprise below −10 bpm occurred in 41–50% of deceleration steps against 6%
+of quiet ones; and as a detector of decelerations the surprise reached an AUC
+of 0.762 against 0.587 for a naive forecast. The gain over the naive forecast
+comes from learned heart-rate dynamics, since a model trained without any
+contraction signal detected decelerations at least as well. The core learned
+what a labouring fetal heart rate normally does from one step to the next.
+A deceleration is what it does not normally do.
+Contractions refine this expectation rather than drive it, and their effect
+is confined to the minutes around contractions, where the signal has content.
+The forecast error rose two to three times more within contractions and the
+minute after them than elsewhere, moving a record’s own contractions in
+time hurt more than removing them, and with the correct timing the model
+expected a lower heart rate during early decelerations, which by definition
+20
+
+===== PAGE 21 =====
+mirror the contraction in time, and during variable decelerations. The effect
+was about one beat per minute against surprises of about ten, and it was not
+measurable for late decelerations, the pattern that matters most clinically.
+Two earlier studies found that adding UC as a parallel channel did not help
+deep models [40, 21]. Here UC was given a defined role in the dynamics
+and its contribution was measured directly, and the answer is the same in
+direction and small in size. The contraction signal of CTU-UHB is external
+tocodynamometry, unusable in 41 recordings, which may set the ceiling; what
+the heart rate itself carries is larger.
+Two details deserve care. First, the largest mean surprise occurred during
+early decelerations (−11.7 bpm), which are considered benign. They covered
+only 0.2% of the recorded time, so the model saw too few to learn them, and
+the surprise marks them as unusual rather than as dangerous. Second, late
+decelerations were detected less well than decelerations overall (AUC 0.695
+against 0.762); they are often shallow and slow in onset, so each 20-s step
+departs little from the step before it, and late decelerations shallower than
+15 bpm are not in the reference at all. Both details rest on rule-based typing
+that was not validated against experts. The surprise measures departure
+from the expected course. It is not, by itself, a measure of harm.
+The link to harm appears at the level of the recording. Averaged over
+the hour, the negative surprise alone separated acidemic from normal babies
+with an AUC of 0.673. Physiologically, the healthy fetus adapts to repeated
+contractions without hypotension, and the response changes when anaerobic
+reserve fails and cardiac output can no longer be maintained [64]. Warrick
+et al. found that hypoxic fetuses had stronger and more delayed heart-rate
+responses than normal fetuses [30]. A heart rate that repeatedly falls further
+than its own course predicts is consistent with that finding, although an
+AUC of 0.673 is a weak signal on its own. The attention weights were nearly
+uniform over the hour, so the pooling reduces to an average of the step
+representations over time, which fits the finding that the cumulative area of
+decelerations is among the strongest FHR predictors of acidemia [65].
+The patient-specific time scales did not move from one (median 1.01,
+5th–95th percentile 0.94–1.10), and the ablation without clinical context lost
+nothing. In CTU-UHB the clinical variables carry almost no information
+about acidemia, so this tells us more about the data than about the fetus.
+Whether risk factors such as growth restriction, which reduce anaerobic re-
+serve [64], change the time course of the heart rate remains open.
+21
+
+===== PAGE 22 =====
+4.2. Where the clinical gain comes from
+The gain over the cross-attention model did not come from overall rank-
+ing, where the two differ little, but from the top of the risk scale: at 90%
+specificity CLiC-Net found 41% of acidemic babies and the cross-attention
+model 34%. The two networks see the same signals and the same clinical
+inputs, but they differ in more than how FHR and UC are combined (Sec-
+tion 2.6), so the gain cannot be attributed to the forecasting formulation
+alone; the matched ablation without the forecasting loss points in that di-
+rection without reaching significance. For intrapartum monitoring the errors
+that matter are the false alarms. Continuous CTG increases caesarean and
+instrumental births without reducing cerebral palsy [1], and abnormal pat-
+terns have a false-positive rate of 99.8% for cerebral palsy [7]. A decision
+aid that raises fewer alarms at the same sensitivity addresses that problem
+directly. Raising the positive predictive value of an alarm from 13% to 30%
+at a threshold matched post hoc to the sensitivity of NG229 is the kind of
+change that could alter how clinicians respond to an alarm, although only a
+prospective study can show it.
+The ablation does not locate the source of the gain with confidence. Re-
+moving the forecasting loss caused the largest drop in AUC and removing
+the expert features or the clinical context caused none, but no difference was
+significant and three variants scored higher on PR-AUC. The forecasting loss
+is the one component with a consistent trend, and the trend has precedent.
+In acute kidney injury, predicting future laboratory values as an auxiliary
+task improved the main prediction [39], and in CTG, pretraining a network
+to predict acidemia-related features helped DeepCTG 2.0 learn from lim-
+ited labels [26]. Forecasting the FHR gives CLiC-Net about 180 targets per
+recording when only 56 recordings are positive.
+4.3. Comparison with previous work
+Our AUC is internal to CTU-UHB and cannot be ranked directly against
+external results on the same database. With that caveat, the reference points
+are informative. Models trained on large external cohorts reach AUCs of 0.72
+to0.76onCTU-UHBatpH <7.05[15], andtheCNN,LSTMandCfCmodels
+of Lin et al. reach 0.72 to 0.73 for pH < 7.10 or a low Apgar score [21]. The
+system-identification approach of Warrick et al. detected half of pathological
+cases at a 7.5% false-positive rate in a private cohort [31]. OxSys 1.5 detected
+43% of severe compromise at a 14% false-positive rate in 22790 births [66].
+At the post hoc operating point above, a false-positive rate of 15%, CLiC-Net
+22
+
+===== PAGE 23 =====
+detected 57% of acidemic babies. Outcomes, cohorts and protocols differ, so
+these figures place our result in the range of established systems rather than
+above them.
+The closest work is the forecasting model of Melaet et al. and its con-
+trastive successor [35, 36]. They too predict the heart rate from uterine
+activity and its own past and read the prediction error as a sign of com-
+promise, and against clinician annotations of 43 private recordings the error
+scored events with an AUC of 0.96. Our surprise is the same kind of quantity,
+and its AUC of 0.762 is not comparable with that figure: the reference dif-
+fers (expert minute-level FIGO classes there, an algorithmic reconstruction
+of NG229 deceleration types on all 552 recordings here), as do the cohorts
+and the training sets, healthy outcomes only there and every recording here.
+Three things are new in our design. The forecaster is trained together with
+the outcome, so the network that learns the expected heart rate is the one
+thatpredictsumbilicalpH,andthesurpriseentersthatpredictionasafeature
+instead of standing alone as the score. The evaluation is against the neonatal
+outcome on open data, with PR-AUC, calibration and decision curves. And
+the role of the contraction, which the earlier models assume by conditioning
+on uterine activity, is measured directly, and turns out to be small on this
+database.
+WhatdistinguishesCLiC-Netfromtheclassifiersaboveislessitsaccuracy
+than its structure. Lin et al. used a CfC layer as a drop-in sequence encoder
+on interpolated signals, and it behaved like an LSTM [21]. Warrick et al.
+modelled the heart rate explicitly as a response to uterine pressure, but
+linearly and record by record, and fed the parameters to a separate classifier
+[30, 31]. CLiC-Net keeps the idea of that work, that the heart rate should be
+modelled and not only classified, and adds the end-to-end training of deep
+models: one nonlinear forecasting model, learned across the population, that
+sees the real time between observations and is trained together with the
+outcome. Our measurements add a qualification to the system-identification
+view: on CTU-UHB, most of what can be forecast lies in the heart rate’s
+own course, and the contraction adds a small, well-placed correction.
+4.4. Guideline knowledge and learned dynamics
+The NG229 category reached an AUC of 0.594, and its acidemia rate was
+notevenmonotonic: 6%innormal, 17%insuspiciousand13%inpathological
+traces. Rule-based interpretation, by eye or by computer, has not improved
+23
+
+===== PAGE 24 =====
+outcomes in trials [9, 10]. Part of the weakness here is ours: the reconstruc-
+tion’s deceleration precision of 0.59, and the rule of the 2025 amendment that
+any late deceleration is red, make it fire more often than clinicians reading
+NICE do, who reached 87% sensitivity at 71% specificity in a recent case–
+control study [8] against 57% and 57% here. The guideline describes the right
+physiology. Its definitions describe departures of the heart rate from its base-
+line, their depth, their duration and their timing, and the surprise measures
+a related quantity without being told any of the definitions. The guideline’s
+weakness is the compression of that physiology into three categories with
+fixed thresholds. In our study the guideline did two things a category can-
+not. Its deceleration types provided a rule-based reference, derived from the
+same signal, against which the surprise could be checked, and its quantities
+entered the model as features. In the ablation those features added little on
+top of the learned dynamics, which suggests that the dynamics already carry
+much of what the guideline measures.
+4.5. Limitations
+The analysis covers the last hour before delivery, a window that is un-
+known in real time and is anchored to the outcome, and clinicians acted on
+the trace during that hour, so a pathological pattern may have caused the
+delivery that ended the recording; the net benefit reported here therefore
+does not estimate the benefit of acting on the model during labour. All
+results come from 552 recordings of one hospital, with 56 acidemic babies;
+confidence intervals are wide, and there is no external validation, and no sen-
+sitivity analysis at pH < 7.05 or with base deficit was run. The model was
+designed and evaluated on the same database: the configuration was cho-
+sen among about twenty variants, all judged on inner-validation data, and
+some optimism remains possible. The reported AUC averages the out-of-fold
+predictions of five repeats, which acts as an ensemble; for a single trained
+model the AUC was 0.766. The UC tokens use centred convolutions, so a
+real-time version would need causal ones; the model trained without UC,
+which is causal, performed the same. The contribution of the contraction
+signal was measured on external tocodynamometry of variable quality, and
+intrauterine pressure recordings might change it. Under added signal loss the
+continuous-time core did not degrade less than an attention model, so gap
+handling is a design choice that avoids reading invented values, not a demon-
+strated advantage. The artefact rule that removes samples more than 25 bpm
+from a 15-s rolling median may remove the steepest part of abrupt variable
+24
+
+===== PAGE 25 =====
+decelerations, and Doppler recordings in the second stage can pick up the
+maternal heart rate; neither was quantified. Recordings mix scalp-electrode
+and Doppler signals, the deceleration typing of the NG229 reconstruction was
+not validated against experts, and the 46 recordings that ended in the first
+stage, with 28% acidemic, are likely to be operative deliveries for suspected
+compromise. Clinical use would require predictions throughout labour at
+a fixed horizon. Umbilical pH is a surrogate for the outcomes that matter
+most, and CTU-UHB contains no ethnic or socioeconomic data, so fairness
+could not be assessed.
+5. Conclusion
+A liquid network that forecasts the fetal heart rate predicted acidemia
+at least as well as a network that fuses the same signals by attention, with
+a higher precision among high-risk babies that did not reach significance,
+and raised far fewer alarms than a reconstructed NG229 category at equal
+sensitivity. Its forecast error, learned without labels, recovered guideline-
+defined decelerations and offers a physiological reading alongside the score.
+Contractions sharpened the forecast around contractions, but the heart rate’s
+own course carried it. Modelling what the fetal heart rate should do next
+changes what a network can tell us.
+The design also answers two questions that earlier work left open. Giving
+the contraction signal a defined role, as context for the expected heart rate,
+let us measure its contribution: on CTU-UHB it refines the forecast around
+contractions and adds little beyond that, which is consistent with the cross-
+database and multicentre findings that a parallel UC channel does not help
+[40, 21], and it tells future work where a better contraction signal would
+matter. And a liquid network earns its place through what its continuous-
+time state makes possible: a state that advances by the real elapsed time,
+holds through gaps, and leaves a readable trace of the heart rate’s own course.
+Validation on independent cohorts comes next, with the model run con-
+tinuously during labour instead of on the last hour, which requires causal
+contraction tokens. The patient-specific dynamics also need data in which
+maternal and fetal risk factors are recorded in enough detail to test whether
+they change the course of the heart rate.
+25
+
+===== PAGE 26 =====
+CRediT authorship contribution statement
+Negar Bakhtiari Nia: Conceptualization, Investigation, Validation,
+Writing – review and editing. Mostafa Khosh Chehreh: Conceptual-
+ization, Methodology, Software, Formal analysis, Visualization, Writing –
+original draft, Writing – review and editing. Ehsan Pouryousefzadeh:
+Methodology, Validation, Writing – review and editing.
+Funding
+This research did not receive any specific grant from funding agencies in
+the public, commercial, or not-for-profit sectors.
+Data availability
+The CTU-UHB database is openly available on PhysioNet at https://
+physionet.org/content/ctu-uhb-ctgdb/1.0.0/. The code, trained mod-
+els and out-of-fold predictions will be made available on acceptance.
+Declaration of competing interest
+The authors declare that they have no known competing financial inter-
+ests or personal relationships that could have appeared to influence the work
+reported in this paper.
+References
+[1] Z. Alfirevic, G. M. L. Gyte, A. Cuthbert, D. Devane, Continuous car-
+diotocography (CTG) as a form of electronic fetal monitoring (EFM) for
+fetal assessment during labour, Cochrane Database of Systematic Re-
+views (2) (2017) CD006066. doi:10.1002/14651858.CD006066.pub3.
+[2] D. Ayres-de Campos, C. Y. Spong, E. Chandraharan, FIGO consen-
+sus guidelines on intrapartum fetal monitoring: Cardiotocography, In-
+ternational Journal of Gynecology & Obstetrics 131 (1) (2015) 13–24.
+doi:10.1016/j.ijgo.2015.06.020.
+[3] National Institute for Health and Care Excellence, Fetal monitor-
+ing in labour (NICE guideline NG229), https://www.nice.org.uk/
+guidance/ng229, published 14 December 2022, last updated 25 March
+2026 (2022).
+26
+
+===== PAGE 27 =====
+[4] D. Ayres-de Campos, J. Bernardes, A. Costa-Pereira, L. Pereira-Leite,
+Inconsistencies inclassification byexperts ofcardiotocograms andsubse-
+quent clinical decision, BJOG: An International Journal of Obstetrics &
+Gynaecology 106 (12) (1999) 1307–1310. doi:10.1111/j.1471-0528.
+1999.tb08187.x.
+[5] S. C. Blackwell, W. A. Grobman, L. Antoniewicz, M. Hutchinson,
+C. Gyamfi Bannerman, Interobserver and intraobserver reliability of
+the NICHD 3-tier fetal heart rate interpretation system, American
+Journal of Obstetrics and Gynecology 205 (4) (2011) 378.e1–378.e5.
+doi:10.1016/j.ajog.2011.06.086.
+[6] L. Hruban, J. Spilka, V. Chudáček, P. Janků, M. Huptych, M. Burša,
+et al., Agreement on intrapartum cardiotocogram recordings between
+expert obstetricians, Journal of Evaluation in Clinical Practice 21 (4)
+(2015) 694–702. doi:10.1111/jep.12368.
+[7] K. B. Nelson, J. M. Dambrosia, T. Y. Ting, J. K. Grether, Uncertain
+value of electronic fetal monitoring in predicting cerebral palsy, New
+England Journal of Medicine 334 (10) (1996) 613–618. doi:10.1056/
+NEJM199603073341001.
+[8] M. Fogelberg, J. W. Bjurström, C. Dahlbäck, F. Ekengård, G. Rickle,
+K. Källén, A. Herbst, An attempt to improve recognition of fetal
+acidemia by a remodeled intrapartum cardiotocography classification:
+A case–control study, Acta Obstetricia et Gynecologica Scandinavica
+105 (9) (2026) 1749–1760, author first names to be checked. doi:
+10.1111/aogs.70287.
+[9] INFANT Collaborative Group, P. Brocklehurst, D. Field, K. Greene,
+E. Juszczak, R. Keith, S. Kenyon, et al., Computerised interpreta-
+tion of fetal heart rate during labour (INFANT): a randomised con-
+trolled trial, The Lancet 389 (10080) (2017) 1719–1729. doi:10.1016/
+S0140-6736(17)30568-8.
+[10] I. Nunes, D. Ayres-de Campos, A. Ugwumadu, P. Amin, P. Ban-
+field, A. Nicoll, et al., Central fetal monitoring with and without com-
+puter analysis: A randomized controlled trial, Obstetrics & Gynecology
+129 (1) (2017) 83–90. doi:10.1097/AOG.0000000000001799.
+27
+
+===== PAGE 28 =====
+[11] V. Chudáček, J. Spilka, M. Burša, P. Janků, L. Hruban, M. Huptych,
+L. Lhotská, Open access intrapartum CTG database, BMC Pregnancy
+and Childbirth 14 (2014) 16. doi:10.1186/1471-2393-14-16.
+[12] G. Georgoulas, P. Karvelis, J. Spilka, V. Chudáček, C. D. Stylios,
+L. Lhotská, Investigating pH based evaluation of fetal heart rate (FHR)
+recordings, Health and Technology 7 (2-3) (2017) 241–254. doi:10.
+1007/s12553-017-0201-7.
+[13] F. Francis, S. Luz, H. Wu, S. J. Stock, R. Townsend, Machine learning
+on cardiotocography data to classify fetal outcomes: A scoping review,
+Computers in Biology and Medicine 172 (2024) 108220. doi:10.1016/
+j.compbiomed.2024.108220.
+[14] I. Ben M’Barek, G. Jauvion, J. Vitrou, E. Holmström, M. Koskas, P.-
+F. Ceccaldi, DeepCTG® 1.0: an interpretable model to detect fetal
+hypoxia from cardiotocography data during labor and delivery, Frontiers
+in Pediatrics 11 (2023) 1190441. doi:10.3389/fped.2023.1190441.
+[15] J. A. McCoy, L. D. Levine, G. Wan, C. Chivers, J. Teel, W. G. La Cava,
+Intrapartum electronic fetal heart rate monitoring to predict acidemia
+at birth with the use of deep learning, American Journal of Obstetrics
+and Gynecology 232 (1) (2025) 116.e1–116.e9. doi:10.1016/j.ajog.
+2024.04.022.
+[16] D. Tjondronegoro, E. I. Yuwono, F. D. S. Costa, CTG-FRAME: devel-
+opment and validation of a multi-modal deep learning for intrapartum
+escalation support and severe fetal acidemia prediction, BMC Medical
+Informatics and Decision Making 26 (2026) 371, author given names
+inferred from initials; confirm. doi:10.1186/s12911-026-03651-6.
+[17] N. Fridman, B. Ben Shachar, A foundation model approach for fetal
+stress prediction during labor from cardiotocography (CTG) recordings,
+preprint, not peer reviewed (2026). arXiv:2601.06149.
+[18] Z. Zhao, Y. Deng, Y. Zhang, Y. Zhang, X. Zhang, L. Shao, DeepFHR:
+intelligentpredictionoffetalacidemiausingfetalheartratesignalsbased
+onconvolutionalneuralnetwork, BMCMedicalInformaticsandDecision
+Making 19 (2019) 286. doi:10.1186/s12911-019-1007-5.
+28
+
+===== PAGE 29 =====
+[19] S. Kapoor, A. Narayanan, Leakage and the reproducibility crisis in
+machine-learning-based science, Patterns 4 (9) (2023) 100804. doi:
+10.1016/j.patter.2023.100804.
+[20] I. Campos, H. Gonçalves, J. Bernardes, L. Castro, Fetal heart rate pre-
+processing techniques: A scoping review, Bioengineering 11 (4) (2024)
+368. doi:10.3390/bioengineering11040368.
+[21] S. Lin, X. Di, M. Yao, Y. Xu, H. Wei, Z. Shi, et al., Artificial
+intelligence-based prediction of fetal hypoxia: a multicenter model de-
+velopment and nationwide AI-human comparison, BMC Medicine 24
+(2026) 279, author given names not checked (initials only). doi:
+10.1186/s12916-026-04794-z.
+[22] D. Karmakar, L. Mendis, E. Keenan, M. Palaniswami, R. Hastie,
+E. Makalic, F. Brownfoot, Impact of missing electronic fetal monitor-
+ing signals on perinatal asphyxia: a multicohort analysis, npj Digital
+Medicine 8 (2025) 233. doi:10.1038/s41746-025-01665-4.
+[23] J. Ogasawara, S. Ikenoue, H. Yamamoto, M. Sato, Y. Kasuga, Y. Mit-
+sukura, Y. Ikegaya, M. Yasui, M. Tanaka, D. Ochiai, Deep neural
+network-based classification of cardiotocograms outperformed conven-
+tional algorithms, Scientific Reports 11 (2021) 13367. doi:10.1038/
+s41598-021-92805-9.
+[24] P. Fergus, A. Hussain, D. Al-Jumeily, D.-S. Huang, N. Bouguila,
+Classification of caesarean section and normal vaginal deliveries us-
+ing foetal heart rate signals and advanced machine learning algo-
+rithms, BioMedical Engineering OnLine 16 (2017) 89. doi:10.1186/
+s12938-017-0378-z.
+[25] J. Spilka, J. Frecon, R. Leonarduzzi, N. Pustelnik, P. Abry, M. Doret,
+Sparse support vector machine for intrapartum fetal heart rate classifica-
+tion, IEEE Journal of Biomedical and Health Informatics 21 (3) (2017)
+664–671. doi:10.1109/JBHI.2016.2546312.
+[26] I. Ben M’Barek, G. Jauvion, J. Merrer, M. Koskas, O. Sibony, P.-F.
+Ceccaldi, E. Le Pennec, J. Stirnemann, DeepCTG® 2.0: Development
+and validation of a deep learning model to detect neonatal acidemia from
+29
+
+===== PAGE 30 =====
+cardiotocography during labor, Computers in Biology and Medicine 184
+(2025) 109448. doi:10.1016/j.compbiomed.2024.109448.
+[27] Z. Zhao, J. Zhu, P. Jiao, J. Wang, X. Zhang, X. Lu, Y. Zhang, Hybrid-
+FHR: a multi-modal AI approach for automated fetal acidosis diagnosis,
+BMC Medical Informatics and Decision Making 24 (2024) 19, author
+first names to be checked. doi:10.1186/s12911-024-02423-4.
+[28] C. A. Lear, R. Galinsky, G. Wassink, K. Yamaguchi, J. O. David-
+son, J. A. Westgate, et al., The myths and physiology surrounding
+intrapartum decelerations: the critical role of the peripheral chemore-
+flex, The Journal of Physiology 594 (17) (2016) 4711–4725. doi:
+10.1113/JP271205.
+[29] A.Ugwumadu, Arewe(mis)guidedbycurrentguidelinesonintrapartum
+fetal heart rate monitoring? case for a more physiological approach to
+interpretation, BJOG: An International Journal of Obstetrics & Gynae-
+cology 121 (9) (2014) 1063–1070. doi:10.1111/1471-0528.12900.
+[30] P. A. Warrick, E. F. Hamilton, D. Precup, R. E. Kearney, Identification
+of the dynamic relationship between intrapartum uterine pressure and
+fetal heart rate for normal and hypoxic fetuses, IEEE Transactions on
+Biomedical Engineering 56 (6) (2009) 1587–1597. doi:10.1109/TBME.
+2009.2014878.
+[31] P. A. Warrick, E. F. Hamilton, D. Precup, R. E. Kearney, Classification
+of normal and hypoxic fetuses from systems modeling of intrapartum
+cardiotocography, IEEE Transactions on Biomedical Engineering 57 (4)
+(2010) 771–779. doi:10.1109/TBME.2009.2035818.
+[32] J. Vargas-Calixto, Y. Wu, M. Kuzniewicz, M.-C. Cornet, H. Forquer,
+L. Gerstley, E. Hamilton, P. Warrick, R. Kearney, The nonlinear dy-
+namic response of intrapartum fetal heart rate to uterine pressure, in:
+Computing in Cardiology, Vol. 49, 2022, pMCID PMC10688564; page
+numbers not listed. doi:10.22489/CinC.2022.268.
+[33] G. Feng, C. Heiselman, J. G. Quirk, P. M. Djurić, Cardiotocography
+analysis by empirical dynamic modeling and Gaussian processes, Fron-
+tiers in Bioengineering and Biotechnology 10 (2023) 1057807. doi:
+10.3389/fbioe.2022.1057807.
+30
+
+===== PAGE 31 =====
+[34] L. Mendis, M. Palaniswami, D. Karmakar, F. Brownfoot, E. Keenan,
+A. H. Khandoker, Quantifying phase coupling between fetal heart rate
+and uterine contractions, in: 2025 47th Annual International Conference
+of the IEEE Engineering in Medicine and Biology Society (EMBC),
+2025, pp. 1–4. doi:10.1109/EMBC58623.2025.11253448.
+[35] R. Melaet, I. R. de Vries, R. D. Kok, S. G. Oei, I. A. M. Huijben,
+R. J. G. van Sloun, J. O. E. H. van Laar, R. Vullings, Artificial intelli-
+gence based cardiotocogram assessment during labor, European Journal
+of Obstetrics & Gynecology and Reproductive Biology 295 (2024) 75–85.
+doi:10.1016/j.ejogrb.2024.02.007.
+[36] I. R. de Vries, R. Melaet, I. A. M. Huijben, J. O. E. H. van Laar, R. D.
+Kok, S. G. Oei, R. J. G. van Sloun, R. Vullings, Conditional contrastive
+predictive coding for assessment of fetal health from the cardiotocogram,
+IEEE Journal of Biomedical and Health Informatics 29 (5) (2025) 3377–
+3386. doi:10.1109/JBHI.2025.3530610.
+[37] J. Bertieaux, M. Shateri, F. Labeau, T. Dutoit, Cardiotocography
+signal abnormality detection based on deep unsupervised models,
+arXiv:2209.15085 (2022). doi:10.48550/arXiv.2209.15085.
+[38] K. Engan, N. Kanwal, A. Yeconia, L. Blacy, Y. Munyaw, E. Mduma,
+H. Ersdal, FHRFormer: a self-supervised transformer approach for fetal
+heart rate inpainting and forecasting, arXiv:2509.20852 (2025). doi:
+10.48550/arXiv.2509.20852.
+[39] N. Tomašev, X. Glorot, J. W. Rae, M. Zielinski, H. Askham, A. Saraiva,
+et al., A clinically applicable approach to continuous prediction of future
+acute kidney injury, Nature 572 (7767) (2019) 116–119. doi:10.1038/
+s41586-019-1390-1.
+[40] L. Mendis, D. Karmakar, M. Palaniswami, F. Brownfoot, E. Keenan,
+Cross-database evaluation of deep learning methods for intrapartum car-
+diotocography classification, IEEE Journal of Translational Engineering
+in Health and Medicine 13 (2025) 123–135. doi:10.1109/JTEHM.2025.
+3548401.
+[41] A. Petrozziello, C. W. G. Redman, A. T. Papageorghiou, I. Jordanov,
+A. Georgieva, Multimodal convolutional neural networks to detect fetal
+31
+
+===== PAGE 32 =====
+compromise during labor and delivery, IEEE Access 7 (2019) 112026–
+112036. doi:10.1109/ACCESS.2019.2933368.
+[42] R. Hasani, M. Lechner, A. Amini, D. Rus, R. Grosu, Liquid time-
+constant networks, in: Proceedings of the AAAI Conference on Artificial
+Intelligence, Vol. 35, 2021, pp. 7657–7666.
+[43] M. Lechner, R. Hasani, A. Amini, T. A. Henzinger, D. Rus, R. Grosu,
+Neural circuit policies enabling auditable autonomy, Nature Machine
+Intelligence 2 (2020) 642–652. doi:10.1038/s42256-020-00237-3.
+[44] R. Hasani, M. Lechner, A. Amini, L. Liebenwein, A. Ray,
+M. Tschaikowski, G. Teschl, D. Rus, Closed-form continuous-time neu-
+ral networks, Nature Machine Intelligence 4 (2022) 992–1003. doi:
+10.1038/s42256-022-00556-7.
+[45] Z. Che, S. Purushotham, K. Cho, D. Sontag, Y. Liu, Recurrent neu-
+ral networks for multivariate time series with missing values, Scientific
+Reports 8 (2018) 6085. doi:10.1038/s41598-018-24271-9.
+[46] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, D. Duvenaud, Neural or-
+dinary differential equations, in: Advances in Neural Information Pro-
+cessing Systems, Vol. 31, 2018.
+[47] Y. Rubanova, R. T. Q. Chen, D. Duvenaud, Latent ordinary differential
+equations for irregularly-sampled time series, in: Advances in Neural
+Information Processing Systems, Vol. 32, 2019.
+[48] R. Hasani, M. Lechner, T.-H. Wang, M. Chahine, A. Amini, D. Rus,
+Liquid structural state-space models, in: International Conference on
+Learning Representations (ICLR), 2023, arXiv metadata verified; ICLR
+2023 venue from authors’ record, no DOI. arXiv:2209.12951.
+[49] Liquid AI, LFM2 technical report (2025). arXiv:2511.23404.
+[50] M. Farsang, R. Hasani, D. Rus, R. Grosu, Scaling up liquid-
+resistance liquid-capacitance networks for efficient sequence model-
+ing, in: Advances in Neural Information Processing Systems, 2025,
+arXiv:2505.21717.
+32
+
+===== PAGE 33 =====
+[51] Z. Huang, L. F. Herbozo Contreras, W. H. Leung, L. Yu, N. D. Truong,
+A. Nikpour, et al., Efficient edge-AI models for robust ECG abnor-
+mality detection on resource-constrained hardware, Journal of Cardio-
+vascular Translational Research 17 (4) (2024) 879–892. doi:10.1007/
+s12265-024-10504-y.
+[52] P. Yeh, K. Emary, L. Impey, The relationship between umbilical cord
+arterial pH and serious adverse neonatal outcome: analysis of 51 519
+consecutive validated samples, BJOG: An International Journal of
+Obstetrics & Gynaecology 119 (7) (2012) 824–831. doi:10.1111/j.
+1471-0528.2012.03335.x.
+[53] A.Houzédel’Aulnoit, S.Boudet, R.Demailly, A.Delgranche, M.Génin,
+L. Peyrodie, et al., Automated fetal heart rate analysis for baseline
+determination and acceleration/deceleration detection: A comparison
+of 11 methods versus expert consensus, Biomedical Signal Processing
+and Control 49 (2019) 113–123. doi:10.1016/j.bspc.2018.10.002.
+[54] D. Ha, A. M. Dai, Q. V. Le, HyperNetworks, in: International Confer-
+ence on Learning Representations, 2017.
+[55] I. Loshchilov, F. Hutter, Decoupled weight decay regularization, in: In-
+ternational Conference on Learning Representations, 2019.
+[56] P. Izmailov, D. Podoprikhin, T. Garipov, D. Vetrov, A. G. Wilson, Aver-
+aging weights leads to wider optima and better generalization, in: Pro-
+ceedingsoftheConferenceonUncertaintyinArtificialIntelligence, 2018.
+[57] B. Lakshminarayanan, A. Pritzel, C. Blundell, Simple and scalable pre-
+dictive uncertainty estimation using deep ensembles, in: Advances in
+Neural Information Processing Systems, Vol. 30, 2017.
+[58] J. C. Platt, Probabilistic outputs for support vector machines and com-
+parisons to regularized likelihood methods, in: Advances in Large Mar-
+gin Classifiers, MIT Press, 1999, pp. 61–74.
+[59] T. Saito, M. Rehmsmeier, The precision-recall plot is more informative
+than the ROC plot when evaluating binary classifiers on imbalanced
+datasets, PLOS ONE 10 (3) (2015) e0118432. doi:10.1371/journal.
+pone.0118432.
+33
+
+===== PAGE 34 =====
+[60] E. R. DeLong, D. M. DeLong, D. L. Clarke-Pearson, Comparing the
+areas under two or more correlated receiver operating characteristic
+curves: a nonparametric approach, Biometrics 44 (3) (1988) 837–845.
+doi:10.2307/2531595.
+[61] B. Van Calster, D. J. McLernon, M. van Smeden, L. Wynants, E. W.
+Steyerberg, Calibration: the Achilles heel of predictive analytics, BMC
+Medicine 17 (2019) 230. doi:10.1186/s12916-019-1466-7.
+[62] A. J. Vickers, E. B. Elkin, Decision curve analysis: a novel method for
+evaluating prediction models, Medical Decision Making 26 (6) (2006)
+565–574. doi:10.1177/0272989X06295361.
+[63] C. Nadeau, Y. Bengio, Inference for the generalization error, Machine
+Learning 52 (3) (2003) 239–281. doi:10.1023/A:1024068626366.
+[64] C. A. Lear, G. Wassink, J. A. Westgate, J. G. Nijhuis, A. Ugwumadu,
+R. Galinsky, et al., The peripheral chemoreflex: indefatigable guardian
+of fetal physiological adaptation to labour, The Journal of Physiology
+596 (23) (2018) 5611–5623. doi:10.1113/JP274937.
+[65] A. G. Cahill, M. G. Tuuli, M. J. Stout, J. D. López, G. A. Macones,
+A prospective cohort study of fetal heart rate monitoring: deceleration
+area is predictive of fetal acidemia, American Journal of Obstetrics and
+Gynecology218(5)(2018)523.e1–523.e12. doi:10.1016/j.ajog.2018.
+01.026.
+[66] A. Georgieva, C. W. G. Redman, A. T. Papageorghiou, Computerized
+data-driven interpretation of the intrapartum cardiotocogram: a cohort
+study, Acta Obstetricia et Gynecologica Scandinavica 96 (7) (2017) 883–
+891. doi:10.1111/aogs.13136.
+Appendix A. Supplementary results
+34
+
+===== PAGE 35 =====
+Table A.6: Operating points and single-model performance. Single-repeat values are the
+mean ± SD of the AUC and PR-AUC of the five repeats, each computed from one out-of-
+fold prediction per record; they show the performance of a single trained model, without
+the ensemble effect of averaging over repeats. With the corrected resampled t-test on the
+25 per-fold differences [63], CLiC-Net minus cross-attention was +0.036 in AUC (p = 0.26)
+and +0.067 in PR-AUC (p = 0.21). The NG229 category involves no training.
+Model
+Sens. at
+spec. 90%
+Spec. at
+sens. 80%
+Single-repeat
+AUC
+Single-repeat
+PR-AUC
+CLiC-Net (ours) 0.41 0.60 0.766 ± 0.021 0.314 ± 0.044
+Cross-attention
+fusion 0.34 0.69 0.697 ± 0.027 0.229 ± 0.037
+NG229 category – – 0.594 0.123
+Table A.7: Effect of the contraction timing on the expected FHR minimum, by NG229
+step type. ∆ is the forecast of the FHR minimum with the UC removed, or shifted in
+time by 2–10 min, minus the forecast with the intact UC, in bpm; ∆ > 0 means that with
+the correct contractions the model expected a lower heart rate. Wilcoxon p over records
+and the share of records with ∆ > 0 in parentheses. First-repeat models; the “removed”
+contrast includes a small level shift that also appears in accelerations and quiet steps.
+Step type
+Observed
+min. (bpm)
+Surprise
+(bpm) ∆ vs removed ∆ vs shifted
+Late decel. 107.1 −8.8 +0.81 (<0.001, 72%) +0.21 (0.11, 55%)
+Variable decel. 105.5 −9.7 +0.75 (<0.001, 75%) +0.24 (<0.001, 61%)
+Prolonged decel. 102.1 −7.1 +0.40 (<0.001, 61%) −0.04 (0.32)
+Early decel. 103.6 −11.7 +1.96 (<0.001, 88%) +1.16 (<0.001, 72%)
+Acceleration 136.5 +5.3 +0.50 (<0.001, 63%) +0.09 (0.16)
+Quiet 133.2 +3.2 +0.19 (<0.001, 56%) −0.22 (<0.001, 17%)
+35
+
+===== PAGE 36 =====
+Table A.8: Settings of all models. All neural models used AdamW (learning rate 3×10−4,
+weight decay 10−2), batches of 32, dropout 0.2, gradient clipping at 1.0, at most 60
+epochs, random 50–60-min crops with ±3% amplitude jitter and noise, a stratified 20%
+inner validation split, averaging of the weights of the best five consecutive epochs, and
+Platt scaling on the inner split.
+Model Settings
+CLiC-Net Stems with 5/15/31-s kernels, d = 32, 10-s tokens pooled
+to 20-s steps; gated short convolution (width 3); CfC with
+64 units and a 64-unit backbone; state updated if ≥ 20%
+of a step is valid; time scales in [0.25, 4], input gains in
+[0, 2]; forecasting weight λ = 0.5; three seeds per fold; 96200
+parameters
+Cross-attention
+fusion
+Same stems and tokens; sinusoidal time encoding; bidirec-
+tional four-head FHR–UC cross-attention with a Gaussian
+lag bias (centre 30 s, width 60 s at initialisation, learned
+per head); attention pooling; one token per clinical vari-
+able, late fusion; one model per fold; 69770 parameters
+NG229 category No training; definitions in Table 1
+0.4 0.5 0.6 0.7 0.8 0.9 1.0
+AUC (n records / n acidemic)
+All (552/56)
+Second stage at end (506/43)
+First stage at end (46/13)
+Nulliparous (376/46)
+Parous (176/10)
+Induced labour (217/19)
+Spontaneous labour (335/37)
+Meconium (64/7)
+FHR loss < median (275/16)
+FHR loss ≥ median (277/40)
+CLiC-Net (95% CI)
+NICE NG229
+Figure A.7: AUC of CLiC-Net by subgroup (95% CI) compared with the NG229 category.
+36
+
+===== PAGE 37 =====
+0 5 10 15 20 25 30 35 40
+Additional FHR signal loss (%)
+0.600
+0.625
+0.650
+0.675
+0.700
+0.725
+0.750
+0.775
+0.800
+AUC (signal-only models)
+CLiC-Net core
+Cross-attention
+Figure A.8: AUC of the signal-only CLiC-Net core and the signal-only cross-attention
+model under additional FHR loss in random 30–120-s bursts (mean of three draws per
+level).
+37

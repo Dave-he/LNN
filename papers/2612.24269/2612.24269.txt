@@ -1,0 +1,759 @@
+
+===== PAGE 1 =====
+Dream Exploitation in World-Model Controllers: A
+Controlled Study of Recurrent and Continuous-Time
+Memories on CarRacing
+Arpit Khandelwal
+Department of Computer Science and Engineering
+Lovely Professional University
+Phagwara, Punjab, India
+arpitkhandelwal810@gmail.com
+Abstract—A controller trained entirely inside a learned world
+model (a “dream”) can exploit the model’s errors and then fail in
+the real environment. We measure this on CarRacing, where we
+are not aware of a published baseline for dream-only controller
+training: the original World Models work trained its CarRacing
+controller in the real environment and used dream training only
+for VizDoom. We build a reproducible pipeline (a convolutional
+VAE, an LSTM mixture-density memory, a calibrated tile-reward
+head and a CMA-ES controller trained fully in the dream) and
+evaluate every controller in the real environment with paired
+seeds. Our findings are as follows. First, controllers trained
+only in the dream clearly beat constant and random policies
+at every sampling temperature we tried. Second, on matched
+start states the dream over-predicts tile pickups by a factor of
+1.3 to 2.3, and the inflation is smallest at the highest temperature.
+Third, among the 12 controllers trained without any penalty, the
+virtual (dream) score showed no detectable rank correlation with
+real return. Fourth, disagreement among three LSTM ensemble
+members tracks the true latent error (Spearman 0.27 to 0.36
+overall) and rises more along dreams of optimized controllers
+than along recorded actions, but using it as a penalty did not
+reliably improve real return in any of six settings we tried (three
+were significantly worse). Fifth, at matched parameter budgets
+an ODE-RNN and a Neural CDE memory did not improve on
+the LSTM, and the CDE’s solver effort tracked latent step size,
+not events. Most comparisons use two or three seeds and one
+environment, so we present the results as a careful small-scale
+study, including its negative findings.
+Index Terms—world models, model exploitation, model-based
+reinforcement learning, ensemble uncertainty, neural differential
+equations, CarRacing
+I. INTRODUCTION
+Training an agent inside a learned model is attractive
+because the model is cheap to run and can be simulated in
+parallel. The risk is that the optimizer finds states where the
+model is wrong and reports reward that does not exist in
+reality. Ha and Schmidhuber [1] documented this on VizDoom:
+at low sampling temperature the dream score was far above the
+real score, and they controlled it by raising the temperature of
+the mixture-density sampler. Theoretical work now suggests
+that this behavior is hard to avoid in general: for finite MDPs,
+imperfect models are exploitable on any sufficiently rich policy
+set, and the horizon over which exploitation can be bounded
+shrinks as the model error grows [2]. These results leave open
+how large the effect is for modern pixel-based world models,
+how it depends on the sampling temperature, and which signals
+a practitioner can use to detect it.
+This paper gives an empirical answer on CarRacing. The
+original CarRacing experiment of Ha and Schmidhuber [1]
+trained the controller in the real environment, so there is no
+published dream-training baseline we could compare against.
+We build one and measure how far the dream is from reality.
+We make the following contributions.
+• A reproducible dream-training and real-evaluation
+pipeline for CarRacing, with an analysis of how data
+coverage limits the world model (Sections III and IV-A).
+• A paired measurement of dream-versus-real optimism for
+controllers trained at four sampling temperatures, with 3
+CMA-ES seeds each (Section IV-C).
+• Evidence that dream-based selection is unreliable in this
+setting: among 12 unpenalized controllers, virtual score
+showed no detectable rank correlation with real score,
+and one run that scored 90.6 in the dream achieved 3.6
+in reality by creeping along the road (Section IV-E).
+• A matched-budget comparison of LSTM, LSTM with
+time-gap input, ODE-RNN and Neural CDE memories
+on regular data, and a solver-effort analysis of the Neural
+CDE with roughness controls (Section IV-F). We found
+no benefit from the continuous-time memories under our
+budget. Irregular-frame sampling is not evaluated here.
+• A calibration study of ensemble disagreement as a signal
+of dream error, and a test of a disagreement penalty on
+controller training, which did not help (Section IV-G).
+II. BACKGROUND AND RELATED WORK
+a) World models and dream training.: Ha and Schmid-
+huber [1], [3] train a controller inside a latent world model
+made of a VAE [4] and a mixture-density recurrent network
+[5], [6]. Dreamer [7], [8] learns recurrent state-space models
+and trains actor-critic agents in imagination. In all of these the
+recurrent update advances by one fixed environment step.
+b) Model exploitation.: Policies that exploit errors of a
+learned model are a long-standing problem in model-based RL.
+Ensembles, uncertainty penalties and short model rollouts are
+arXiv:2612.24269v1  [cs.LG]  15 Dec 2026
+
+===== PAGE 2 =====
+the standard defenses [9]–[14]. Jiang et al. [15] showed that
+the effective planning horizon should shrink as the model gets
+less accurate, and the authors of [2] formalize exploitation as a
+reversal of the policy ordering, proving that it is unavoidable
+on large policy sets and bounding a safe horizon. The link
+to reward hacking [16] is made explicit there. Our work is
+empirical and complements this theory: we measure the effect
+in a pixel-based world model and examine the selection signal.
+c) Continuous-time and time-aware models.: Neural
+ODEs have been used for model-based RL with irregular time
+intervals [17], and with Bayesian ensembles for continuous-
+time RL with epistemic uncertainty [18], [19]. Recent work
+conditions world models on the time step and integrates a
+learned latent derivative [20]. Neural controlled differential
+equations (Neural CDEs) let a hidden state respond to incom-
+ing observations [21], can be made causal for online use [22],
+and have been used for continuous-time control policies [23].
+d) Adaptive time resolution and solver effort.: Adaptive
+prediction intervals are not new [24]. Neural-ODE solver effort
+depends on the learned vector field and can be regularized [25],
+[26], and for Neural CDEs it is affected by the roughness of
+the interpolated control path [27]. We therefore analyze solver
+effort against latent and action step size as well as events.
+III. SETUP
+A. Data
+We use CarRacing-v3 (96×96 RGB frames, three continu-
+ous actions). Round 1 contains 1,000 episodes (975,228 steps)
+from a smoothed random policy. Round 2 adds 500 episodes
+(497,685 steps) from a pixel-based road follower, with steering
+noise or random “kick” segments in most episodes (257
+follower, 152 follower with kicks, 91 smoothed-random). We
+hold out episodes for validation (Round 1: 900/100; Round 2:
+450/50, stratified by policy mode) and drop the first 50 steps
+of every episode, which are a zoom-in animation.
+B. World model
+Vision. A convolutional VAE (four stride-2 convolutions,
+32/64/128/256 channels, z ∈ R32, 4,348,547 parameters) is
+trained for 3 epochs on 64×64 crops with the 12 bottom HUD
+rows removed. Only 12 of the 32 latent dimensions are active
+(mean KL > 0.05 on validation); the memory models use only
+these. On road frames the VAE reaches a road-pixel IoU of
+0.80 (Round-2 validation), and reconstruction error on road
+frames is 1.5 times that on off-road frames, so we kept it
+unchanged for Round-2 data.
+Memory. The baseline is an LSTM with 256 units and
+a 5-component diagonal-Gaussian mixture head over zt+1
+(312,448 parameters), with heads for tile pickup, reward and
+termination. Latents are resampled from the VAE posterior at
+every batch. We compare it with three alternatives of about the
+same size (all within 1.2% of the baseline parameter count),
+each with the same mixture and auxiliary heads: an LSTM
+that also receives the time gap as an input channel; an ODE-
+RNN (a GRU cell updated at each observation, with a small
+MLP vector field integrated by a fixed-step midpoint solver
+between observations); and a Neural CDE (hidden size 128,
+a three-layer tanh vector field producing a 128 × 16 matrix
+over the channels (t, z, a), causal linear interpolation of the
+control path, a fixed-step midpoint solver with step 0.25 and
+a LayerNorm readout). The causal interpolation is verified by
+a unit test: perturbing control points after time t leaves the
+hidden state at t unchanged. For the three new models and
+a batch-256 LSTM control we chose the learning rate from
+{3 × 10−4, 10−3, 3 × 10−3} with 10-epoch runs, then trained
+with batch size 256 and early stopping (patience 8, cap 100
+epochs).
+Reward in the dream. The linear reward head compresses
+rare tile spikes, so the dream reward is ptile · ¯rtile −0.1 per step,
+with ptile calibrated by isotonic regression on held-out Round-
+2 validation episodes (ECE 0.0073 to 0.0018) and ¯rtile = 3.44.
+The termination head is unreliable (only 31 terminal steps exist
+in the data), so dreams are truncated at 200 steps.
+C. Controller and real evaluation
+The controller is linear, at = squash(W [zt, ht] + b), with
+tanh for steering and sigmoids for gas and brake (807 param-
+eters), trained with CMA-ES [28] (population 64, 8 dream
+rollouts per candidate, up to 200 generations, σ0 = 0.5) at
+temperatures τ ∈ {0.1, 0.5, 1.0, 1.2} with 3 CMA seeds each.
+Dream starts are real windows from the training split with 10
+context steps. The final controller of each run is selected only
+by its virtual score on 128 fixed start states (2 rollouts each),
+never by real performance. In the real environment, 60 warm-
+up steps with a fixed neutral action are followed by a 200-
+step scoring window; 20 paired environment seeds are used
+for every policy. These scores are therefore not comparable
+with the 906 reported in the original paper for full episodes.
+D. Dynamics evaluation protocol
+On 200 fixed validation windows we give the model 10 real
+context steps and roll out up to 200 steps with the recorded
+actions, drawing 16 sample rollouts per window. We compute
+the energy score [29], the MSE of the ensemble mean and the
+Gaussian predictive NLL, against persistence with Gaussian
+random-walk noise and the data-marginal Gaussian. Single-
+sample MSE alone is misleading for stochastic rollouts, so it
+is not used as a headline metric.
+IV. RESULTS
+A. Data coverage limits the world model
+Round 1 covered the road poorly. After the zoom-in, only
+8.4% of steps had the car on the road, and 71.7% of the post-
+zoom tile pickups happened between steps 50 and 100; only
+13 of 200 validation windows contained 50 or more on-road
+steps. Round 2 raised coverage (Table I), but even the road
+follower leaves the track late in many episodes: 65.8% of
+follower episodes are on the road less than 10% of the time
+after step 500, so on-road data come mostly from the first 400
+steps. We did not train controllers on Round-1 data alone, so
+we cannot say how much Round 2 changed controller quality;
+we only report that the world model’s one-step NLL on on-
+road windows is far below the reference baselines (Table II).
+
+===== PAGE 3 =====
+TABLE I
+ROAD COVERAGE OF THE TRAINING DATA. ON-ROAD: ROAD-GRAY FRACTION IN A PATCH AROUND THE CAR AT LEAST 0.25; FRACTIONS ARE OVER
+STEPS AFTER THE ZOOM-IN.
+Data source Episodes Tiles / episode On-road (all steps) On-road (t < 500)
+Round 1 (smoothed random) 1000 – 8.4% –
+Round 2: follower 257 135.9 43.1% 67.4%
+Round 2: follower + kicks 152 97.5 35.6% 55.4%
+Round 2: smoothed random 91 12.2 10.5% 17.9%
+B. Baseline dynamics
+Table II shows one-step NLL for the LSTM-MDN (3 seeds)
+against two reference models, and Table III shows rollout
+quality on on-road windows. The model beats persistence at all
+horizons and the marginal baseline up to roughly 50 steps. At
+h = 200 the LSTM is about as good as the marginal baseline,
+so a 200-step dream carries little information about the true
+future beyond its start.
+C. Dream-trained controllers
+Table IV and Figure 1 summarize the 12 CMA-ES runs.
+Paired differences against the constant and smoothed-random
+policies are large and positive at every temperature, and 11
+of 12 individual runs beat both references. The 95% intervals
+over the 20 environment seeds exclude zero but do not include
+variation across the 3 CMA seeds, so we treat them as
+indicative. The best single controller (τ = 1.2, seed 1) reaches
+190.7 against 232.3 for the hand-coded road follower. Only the
+highest temperature gives clearly smaller dream optimism; the
+ordering among τ ≤ 1.0 is within seed noise.
+D. Where the dream and reality disagree
+a) Tile over-prediction.: Inside the dream, the calibrated
+tile probability rises about fourfold over the rollout (0.064 to
+0.068 over the first 50 steps; 0.24 to 0.29 over the last 50,
+depending on τ), and the dream collects 1.3 to 2.3 times as
+many tiles as reality on matched starts. This is consistent with
+a calibrator fitted on teacher-forced states not covering the
+states that rollouts reach; we have not tested this explanation
+directly. The low-temperature dreams also tend to lock onto a
+straight road: a post-hoc estimate with a road mask rescaled
+to the decoded frames gives an on-road fraction of 0.98 at
+τ = 0.1 and 0.78 at τ = 1.2, so noisier dreams contain more
+curves and grass. This estimate is indicative only.
+b) Controller behavior.: All controllers saturate steering
+(mean |steer| ≈ 0.96, against 0.135 for the road follower), so
+they behave like bang-bang drivers, yet most still follow the
+road. One τ = 1.0 controller scored 90.6 in the dream but 3.6
+in reality: it crept along at very low speed. In reality it stayed
+on the road, so an on-road criterion alone would not flag it;
+we found it only through speed and distance measurements.
+E. Dream-based selection is unreliable
+When a controller is trained in a dream, the virtual score is
+the only selection signal. For the 12 controllers trained without
+a penalty, the Spearman correlation between virtual and real
+score is 0.01 (p = 0.97; −0.19 after removing the creeping
+run, n = 11). Virtual scores come from different temperatures
+and are not strictly on one scale, and 12 points give the test
+little power, so we cannot claim the correlation is zero, only
+that we did not find one.
+Figure 2 shows the individual runs.
+Adding the 12 penalized controllers changes the picture.
+Over all 18 controllers the unpenalized virtual score has a
+Spearman correlation of 0.57 with real score (p = 0.013),
+and the penalized virtual score 0.42 (p = 0.079); within each
+temperature (n = 9) the unpenalized virtual score gives 0.67
+(p = 0.050) at τ = 0.5 and 0.62 (p = 0.077) at τ = 1.2.
+These pooled numbers mix penalty levels, and a large penalty
+lowers both the virtual and the real score, so they mostly
+reflect differences between configurations, not the ability to
+pick the best controller within one configuration. Within the
+unpenalized runs the picture is the same as before: τ = 1.2
+has the lowest mean virtual score (92.2) and the highest mean
+real score (150.2), while τ = 0.5 has the highest virtual score
+(108.4) and the second-highest real score (135.9).
+F. Memory comparison and solver effort
+a) One-step and rollout quality.: At matched size, no
+alternative memory beat the LSTM baseline (Table II). The
+time-gap LSTM and the ODE-RNN are close in absolute terms
+(0.03 and 0.08 nats worse on all validation data), although
+both exceed two baseline-seed standard deviations because the
+baseline seed spread is small (about 0.02 nats). The Neural
+CDE is clearly worse: 0.51 nats (5.6%) on all validation data
+and 0.64 nats on on-road windows. Against the batch-256
+LSTM control, which shares their batch size and learning rate,
+the ODE-RNN and the CDE are 0.06 and 0.49 nats worse. In
+open-loop rollouts (Table III) the CDE matches the LSTM at
+h = 50 (0.723 against 0.718 at τ = 0.5; 0.618 against 0.626
+at τ = 1.0), but at h = 200 it is worse than the LSTM and
+than the marginal baseline (1.214 and 1.063 against 0.971 and
+0.924 for the LSTM), and its long-horizon predictive NLL at
+τ = 0.5 is far worse (143 against 33), so its rollouts become
+overconfident.
+b) Rollout calibration of tile pickups.: Table V shows
+what happens to tile pickups when each model is driven by
+recorded real action sequences on on-road windows. Every
+memory produces far fewer tiles late in the rollout than
+in reality (calibrated tile probability over the last 50 steps
+between 0.010 and 0.026, against 0.141 in real data), and
+15 to 20 cumulative tiles against 36.3. The CDE at τ = 1.0
+
+===== PAGE 4 =====
+TABLE II
+REGULAR BENCHMARK: ONE-STEP VALIDATION NLL (LOWER IS BETTER) AND TILE PR-AUC ON ALL VALIDATION DATA. MODELS WITH A SEED
+COUNT IN PARENTHESES ARE AVERAGED OVER THOSE SEEDS (MEAN ± STD); THE OTHERS ARE A SINGLE SEED. THE FIRST ROW USES BATCH 64 AND
+LEARNING RATE 10−3; ALL OTHER ROWS USE BATCH 256 AND 3 × 10−3. THE BATCH-256 LSTM REACHED THE EPOCH CAP BEFORE EARLY STOPPING.
+Model Params NLL all NLL round 2 NLL on-road PR-AUC
+LSTM-MDN (3 seeds) 312,448 9.053 ± 0.016 6.383 ± 0.021 5.100 ± 0.024 0.428 ± 0.002
+LSTM-MDN, batch 256 (1) 312,448 9.067 6.394 5.130 0.432
+LSTM + ∆t (3 seeds) 313,472 9.086 ± 0.009 6.416 ± 0.004 5.146 ± 0.010 0.429 ± 0.003
+ODE-RNN (1) 312,928 9.130 6.409 5.185 0.422
+Neural CDE (1) 316,160 9.560 6.843 5.737 0.404
+Marginal Gaussian – 17.402 17.265 17.512 –
+Persistence + Gaussian – 16.035 14.002 13.285 –
+TABLE III
+ON-ROAD WINDOWS: MSE OF THE 16-SAMPLE ENSEMBLE MEAN (LOWER IS BETTER) AT HORIZONS 50 AND 200. SEED COUNTS AS IN TABLE II.
+PERSISTENCE WITH GAUSSIAN NOISE SCORES 1.086 AND 1.836, AND THE MARGINAL GAUSSIAN 1.047 AND 0.938, AT h = 50 AND h = 200.
+τ = 0.5 τ = 1.0
+Model h = 50 h = 200 h = 50 h = 200
+LSTM-MDN (3 seeds) 0.718 ± 0.043 0.971 ± 0.006 0.626 ± 0.032 0.924 ± 0.008
+LSTM-MDN, batch 256 (1) 0.690 0.924 0.634 0.905
+LSTM + ∆t (3 seeds) 0.765 ± 0.030 0.971 ± 0.023 0.671 ± 0.012 0.930 ± 0.009
+ODE-RNN (1) 0.753 1.057 0.643 0.970
+Neural CDE (1) 0.723 1.214 0.618 1.063
+TABLE IV
+CONTROLLERS TRAINED ONLY IN THE DREAM (MEAN ± POPULATION STD OVER 3 CMA SEEDS; REAL: 200-STEP WINDOW, 20 PAIRED SEEDS). DREAM
+TILES ARE MEASURED ON THE SAME 20 REAL START CONTEXTS AS REAL TILES.
+τ Virtual score Real score Real tiles Dream tiles Dream/real
+0.1 101.8 ± 6.5 132.8 ± 23.4 44.8 89.5 2.00
+0.5 108.4 ± 5.4 135.9 ± 24.7 45.6 83.4 1.83
+1.0 93.9 ± 3.9 87.2 ± 59.1 31.1 69.9 2.25
+1.2 92.2 ± 10.0 150.2 ± 30.3 49.9 64.6 1.29
+Constant policy – 15.4 ± 4.3 12.8 – –
+Smoothed random – 16.4 ± 56.1 14.5 – –
+Road follower – 232.3 ± 29.2 74.0 – –
+All controllers in this table were trained in the LSTM-MDN dream.
+0.1 0.5 1.0 1.2
+dream temperature τ
+0
+50
+100
+150
+200
+250
+300real score (200 steps)
+(a) real score, mean ± std over 3 CMA seeds
+road follower (232)
+constant / smoothed random (15-16)
+dream-trained controller
+0.1 0.5 1.0 1.2
+dream temperature τ
+0
+20
+40
+60
+80tiles per 200 steps
+(b) same 20 start contexts
+real
+dream
+Fig. 1. (a) Real score of dream-trained controllers by sampling temperature, with reference policies as dashed lines. (b) Tiles collected per 200 steps in reality
+and in the dream on the same start contexts.
+retains the most (0.026, 19.8 tiles), but its latent predictions are
+also less accurate, so we do not read this as an improvement.
+Together with Section IV-C, this shows that the dream is not
+optimistic on average with real actions; optimistic behavior
+appears when a controller is optimized against it (the tile
+probability then rises fourfold), although the start states and
+action distributions differ between the two analyses.
+
+===== PAGE 5 =====
+TABLE V
+ON-ROAD WINDOWS DRIVEN BY RECORDED REAL ACTIONS: CALIBRATED TILE PROBABILITY OVER THE FIRST AND LAST 50 DREAM STEPS AND
+CUMULATIVE TILES OVER 200 STEPS (REAL DATA: 0.233, 0.141 AND 36.3). SEED COUNTS AS IN TABLE II.
+τ = 0.5 τ = 1.0
+Model first 50 last 50 tiles first 50 last 50 tiles
+LSTM-MDN (3) 0.201 0.017 17.6 0.197 0.013 15.6
+LSTM-MDN, batch 256 (1) 0.210 0.014 17.6 0.204 0.012 15.4
+LSTM + ∆t (3) 0.208 0.016 17.3 0.204 0.012 15.3
+ODE-RNN (1) 0.199 0.015 17.2 0.202 0.015 16.8
+Neural CDE (1) 0.185 0.010 15.0 0.205 0.026 19.8
+90 100 110
+virtual score (selection signal)
+0
+50
+100
+150
+200real score
+12 controllers, Spearman ρ=0.01
+τ=0.1
+τ=0.5
+τ=1.0
+τ=1.2
+Fig. 2. Virtual score against real score for the 12 unpenalized controllers,
+colored by sampling temperature.
+c) Cost.: Training the batch-256 models took about 4.4
+s per epoch for the LSTM variants (accelerator), 31.7 s for the
+ODE-RNN (CPU) and 104.8 s for the CDE (accelerator); the
+CDE and ODE-RNN stopped early after 99 and 82 epochs.
+In an earlier benchmark with a batch of 512 parallel dreams,
+one dream step took roughly 1.3 ms for the LSTM, 4 ms for
+the ODE-RNN and 20 ms for the CDE.
+d) Solver effort.: We logged the number of function
+evaluations (NFE) of an adaptive solver on the trained CDE
+over 200 on-road validation windows (41,800 transitions) at
+three tolerance settings. At the loosest setting NFE is constant
+at 15. At the tightest setting (relative and absolute tolerances
+10−6 and 10−7) NFE ranges from 21 to 45 (mean 22.5), and
+it is explained mainly by the size of the latent step: its rank
+correlation with |∆z| is 0.71 and with |∆a| 0.37, but −0.21
+with tile events and −0.24 with sharp steering. A regression
+on all four variables gives a standardized coefficient of 0.83
+for |∆z| and near zero for the events (R2 = 0.71 against
+0.44 for the 95th percentile of a time-shuffled null). At the
+intermediate setting (tolerances 10−5 and 10−6), sharp steering
+has a negative coefficient. We therefore find no evidence that
+solver effort tracks events once latent and action roughness
+are accounted for.
+e) Caveats.: The ODE-RNN and the CDE are single
+seeds. For the LSTM variants and the ODE-RNN the best
+TABLE VI
+SPEARMAN CORRELATION OF ENSEMBLE DISAGREEMENT WITH THE TRUE
+NEXT-LATENT ERROR AND WITH THE CALIBRATED TILE PROBABILITY, ON
+ON-ROAD VALIDATION WINDOWS WITH RECORDED ACTIONS, BY HORIZON
+BUCKET.
+τ = 0.5 τ = 1.2
+Steps vs. error vs. tile prob. vs. error vs. tile prob.
+1–10 0.41 −0.55 0.45 −0.54
+11–25 0.35 −0.52 0.41 −0.46
+26–50 0.53 −0.47 0.52 −0.34
+51–100 0.33 −0.07 0.34 0.04
+101–150 0.24 0.25 0.30 0.26
+151–200 0.23 0.35 0.29 0.26
+learning rate in our grid was its largest value (3 × 10−3). For
+the CDE we extended the grid to 10−2 and 3 × 10−2, which
+gave worse 10-epoch validation NLL (10.70 and 11.91 against
+10.34), so 3×10−3 stands; but the CDE still reached a higher
+NLL after 10 epochs (10.34) than the other models (about 9.4),
+so with one seed and short searches it may still be under-tuned.
+The conclusion is therefore “no benefit under this budget”,
+not “continuous-time memories cannot help”. We have not
+evaluated irregular frame sampling, where such models are
+usually motivated.
+G. Ensemble disagreement as a signal of dream error
+We form an ensemble from the three LSTM-MDN baseline
+seeds. One member (seed 43) generates each dream by sam-
+pling latents; the other two members are fed the same latents
+and actions with their own hidden states, and the disagreement
+at each step is the mean pairwise distance between the
+members’ predicted next-latent means. The members’ hidden
+states are not aligned (cosine similarity about −0.01), so we
+do not mix hidden states across members.
+a) Does disagreement track error?: On the 200 on-road
+validation windows driven by recorded actions, disagreement
+correlates positively with the true next-latent error at every
+horizon (Table VI): the Spearman correlation over all steps is
+0.27 at τ = 0.5 and 0.36 at τ = 1.2, it is highest between
+steps 26 and 50 (0.53 and 0.52) and falls to 0.23 to 0.29 over
+the last 50 steps. Its relation to the calibrated tile probability
+changes sign with the horizon: negative early in the rollout
+and positive late.
+b) Disagreement along optimized dreams.: Along
+dreams of the dream-trained controllers (those of Table IV,
+τ ∈ {0.5, 1.2}), disagreement grows more from the first to
+
+===== PAGE 6 =====
+the last 50 steps than along recorded actions: by a factor of
+1.11 against 1.04 at τ = 0.5 and 1.19 against 1.13 at τ = 1.2.
+The relation to tile hallucination also reverses. With recorded
+actions, disagreement is negatively correlated with the event
+that the calibrated tile probability exceeds the real on-road
+tile rate (−0.17 and −0.19). In optimized dreams the same
+correlation is positive (0.44 at τ = 0.5, 0.17 at τ = 1.2), and
+the correlation with tile probability itself is 0.49 and 0.22.
+These are correlations on a three-member ensemble and do
+not show that disagreement is a good penalty; they only show
+that it carries information about where an optimized dream
+becomes optimistic, more clearly at τ = 0.5 than at τ = 1.2.
+c) Penalized controllers.: We then tested whether the
+disagreement can be used to train better controllers. One
+member of the ensemble (seed 43, the same member that
+generated the dreams in Section IV-C) generates every dream,
+so the controller always reads latents and hidden states from
+one consistent coordinate system; the other two members only
+score the sampled latents and actions. The dream reward
+becomes ptile¯rtile−0.1−λ dt, where dt is the disagreement. We
+chose λ ∈ {0.0805, 0.3219, 0.8047} so that the mean penalty
+per step on the dreams of the unpenalized controllers is about
+5%, 20% and 50% of the mean absolute dream reward per
+step (0.586). With λ = 0 the code reproduces the virtual
+scores of the earlier controllers exactly (maximum absolute
+difference 0). We trained 2 CMA seeds per penalized setting,
+with the same CMA settings as before, and selected each final
+controller by its penalized virtual score.
+Table VII and Figure 3 show the result. No penalized setting
+reliably improved on the unpenalized controllers. At τ = 0.5
+the 5% and 20% penalties were indistinguishable from λ = 0
+(paired differences of −6.4 and −4.7 return, with intervals that
+include zero) and the 50% penalty was clearly worse (−43.6).
+At τ = 1.2 the 5% and 50% penalties were clearly worse
+(−41.8 and −54.6). The 20% penalty at τ = 1.2 looks best
+(real return 156.8 against 150.2, dream-to-real tile ratio 1.19
+against 1.33), but its paired difference of +6.7 has a 95%
+interval of [−0.1, +13.1], and its two seeds disagree: relative
+to the λ = 0 mean, one is +26.9 and the other −13.6. With
+only two seeds per setting we cannot separate a small benefit
+from noise. Every penalized controller still drove along the
+road; none showed the creeping failure.
+One plausible reading is that a penalty built from three
+similar members is too crude: disagreement is only moderately
+correlated with the true error (Table VI), and it also fires
+on states that are simply hard to predict, so the optimizer is
+pushed away from useful behavior as well as from exploited
+behavior. We have not tested this.
+V. DISCUSSION
+Five observations stand out.
+Exploitation here is a matter of degree. Dream-trained
+controllers are useful in reality at every temperature, yet the
+dream is optimistic by a factor of 1.3 to 2.3 in tiles, and the op-
+timism is smallest at the highest temperature. This agrees with
+the original suggestion that noisier dreams make exploitation
+harder [1], although with three CMA seeds we cannot resolve
+the ordering among the three lower temperatures.
+The dream is informative only over a short horizon. The
+LSTM’s rollouts beat the marginal baseline up to roughly 50
+steps, but by 200 steps, where we cut the dream, they are no
+better than it. This is qualitatively in line with the idea that a
+safe planning horizon shrinks as model error grows [2], [15],
+although that theory concerns finite MDPs and we have not
+tested its quantitative bound.
+Optimization, not the model alone, creates the optimism.
+With recorded real actions every memory we tested under-
+produces tiles late in a rollout, yet controllers optimized
+against the dream collect more tiles in the dream than in
+reality, and the model’s tile probability rises about fourfold
+along their rollouts. Start states and action distributions differ
+between these analyses, so this is suggestive, not conclusive.
+Selection by dream score is hard to trust, and a simple
+uncertainty penalty did not repair it. Without a penalty we
+found no relation between virtual and real score. Ensemble
+disagreement carries real information (it correlates with error
+and rises along optimized dreams), but turning it into a penalty
+did not reliably improve real return in any of six settings. This
+is a negative result for a three-member ensemble of identical
+architecture and two CMA seeds, and it does not rule out better
+uncertainty estimates.
+Continuous-time memories did not help on regular data.
+Changing the memory from an LSTM to an ODE-RNN or
+a Neural CDE did not improve the world model, and the
+CDE’s solver effort follows latent roughness. We therefore
+cannot recommend replacing the LSTM in this pipeline. The
+conclusion is limited by single seeds and short learning-rate
+searches, and it says nothing about irregular sampling.
+In practice, our results suggest keeping a small real-
+environment budget to check dream-selected controllers, and
+measuring speed and distance in addition to reward or on-road
+fraction, since the creeping controller stayed on the road.
+VI. LIMITATIONS
+(i) One environment. (ii) Only 3 CMA seeds per unpenal-
+ized setting and 2 per penalized setting; confidence intervals
+reflect environment seeds only, so the true uncertainty is larger.
+(iii) Scoring uses a 200-step window rather than full episodes,
+so scores are not comparable with the 906 reported for the
+original CarRacing controller. (iv) On-road training data come
+mainly from early episode steps because the road follower
+often loses the track. (v) The termination head is unreliable
+and dreams are truncated. (vi) The calibration of the tile head
+under rollouts is untested, and our explanation for the tile over-
+prediction is a hypothesis. (vii) The selection analysis involves
+few controllers, and its pooled versions mix temperatures and
+penalty levels. (viii) We did not train controllers on Round-
+1 data alone, so the effect of improved data coverage on
+controllers is not measured. (ix) The ODE-RNN and Neural
+CDE results use one seed and short learning-rate searches.
+(x) The ensemble has three members of the same architecture
+trained on the same data; their hidden states are not aligned,
+
+===== PAGE 7 =====
+TABLE VII
+ENSEMBLE-DISAGREEMENT PENALTY. λ IS GIVEN AS THE PERCENTAGE OF THE MEAN ABSOLUTE DREAM REWARD PER STEP THAT THE PENALTY TAKES
+ON AVERAGE. REAL SCORE: 20 PAIRED SEEDS, 200-STEP WINDOW. ∆ IS THE PAIRED DIFFERENCE TO THE 3-SEED λ = 0 MEAN WITH A BOOTSTRAP
+95% INTERVAL OVER ENVIRONMENT SEEDS. λ = 0 USES 3 CMA SEEDS, PENALIZED SETTINGS 2 (MEAN ± POPULATION STD OVER CMA SEEDS; WITH
+TWO SEEDS THIS EQUALS HALF THEIR DIFFERENCE, SO IT UNDERSTATES THE UNCERTAINTY).
+τ Penalty Real score ∆ real vs. λ = 0 Real tiles Dream tiles Dream/real
+0.5 0 135.9 ± 24.7 – 45.5 83.4 1.86 ± 0.21
+0.5 5% 129.4 ± 50.7 −6.4 [−17.2, +4.3] 43.4 76.1 1.98 ± 0.69
+0.5 20% 131.2 ± 24.0 −4.7 [−12.9, +4.2] 44.1 70.8 1.61 ± 0.03
+0.5 50% 92.3 ± 10.8 −43.6 [−54.7, −33.1] 32.4 58.9 1.83 ± 0.09
+1.2 0 150.2 ± 30.3 – 49.9 64.6 1.33 ± 0.19
+1.2 5% 108.4 ± 40.1 −41.8 [−53.7, −30.4] 37.5 64.3 1.89 ± 0.56
+1.2 20% 156.8 ± 20.3 +6.7 [−0.1, +13.1] 51.7 61.0 1.19 ± 0.07
+1.2 50% 95.6 ± 6.0 −54.6 [−60.9, −47.4] 33.8 54.9 1.64 ± 0.23
+Fig. 3. Left: real return against penalty level. Middle: dream-to-real tile ratio against penalty level (dashed line: ratio 1). Right: virtual against real score for
+all 18 controllers, using the penalized and the unpenalized virtual score.
+so one member generates every dream and the others only
+score it. (xi) Irregular frame sampling, where continuous-
+time models are usually motivated, was not evaluated. (xii)
+A first implementation of the penalized controllers chose the
+generating member at random for each rollout, which gave the
+controller hidden-state features from unaligned coordinates;
+we discarded it and report only the fixed-generator version.
+VII. CONCLUSION
+We built a dream-training baseline for CarRacing and
+measured how far the dream is from reality. Dream-trained
+controllers work, but the dream is optimistic by a factor of 1.3
+to 2.3, dream score is a poor guide to real performance when
+no penalty is used, a simple ensemble-disagreement penalty
+did not help, and continuous-time memories (an ODE-RNN
+and a Neural CDE) did not improve on the LSTM at matched
+size. These are small-scale results on one environment. The
+natural next steps are a second environment (VizDoom, where
+the original dream-training results exist), more seeds, irregular
+frame sampling, and better uncertainty estimates than a three-
+member ensemble.
+VIII. REPRODUCIBILITY AND COMPUTE
+Seeds are fixed for data collection, splits, drop masks, CMA-
+ES and evaluation; per-episode seeds are deterministic and
+split lists are saved. Code, result files and figures are at https:
+//github.com/arpittkhandelwal/time-warped-dreams. All exper-
+iments ran on a single Apple-silicon laptop. Training times we
+measured: the 12-run unpenalized controller suite took about
+43 minutes; the 12 penalized runs took 3.1 hours on the CPU;
+the Neural CDE gate run took 2.9 hours; the learning-rate
+sweep for the four memory models took 1.2 hours.
+APPENDIX A
+HYPERPARAMETERS
+TABLE VIII
+TRAINING AND EVALUATION SETTINGS.
+Component Setting
+VAE 3 epochs, batch 128, lr 10−4, β = 1, every 2nd frame, seed 42
+LSTM-MDN 256 units, 5 components, D = 12, windows of 64, lr 10−3,
+batch 64, early stopping (patience 8, cap 150)
+Other memories batch 256, lr 3 × 10−3 (from {3 × 10−4, 10−3, 3 × 10−3}
+by 10-epoch val. NLL), early stopping (patience 8, cap 100)
+Termination loss positive-class weight capped at 100
+CMA-ES population 64, 8 rollouts/candidate, σ0 = 0.5, 200 generations,
+selection on 128×2 fixed starts
+Dream 200 steps, 10 context steps, no early termination
+Real evaluation 60 warm-up steps, steps 60–259 scored, env seeds 10000–10019
+APPENDIX B
+PER-RUN CONTROLLER RESULTS
+TABLE IX
+UNPENALIZED CONTROLLERS: VIRTUAL SCORE (128×2 STARTS) AND
+REAL SCORE (20 PAIRED SEEDS) FOR EACH CMA SEED.
+seed 0 seed 1 seed 2
+τ virtual real virtual real virtual real
+0.1 92.6 153.8 106.5 144.5 106.4 100.1
+0.5 101.8 170.5 108.2 122.8 115.1 114.3
+1.0 99.4 128.1 90.6 3.6 91.7 129.8
+1.2 83.4 118.1 106.1 190.7 87.0 141.7
+
+===== PAGE 8 =====
+APPENDIX C
+SOLVER EFFORT OF THE NEURAL CDE
+TABLE X
+ADAPTIVE-SOLVER EVALUATIONS PER UNIT STEP ON 200 ON-ROAD
+VALIDATION WINDOWS (41,800 TRANSITIONS). SPEARMAN ρ:
+CORRELATIONS OF NFE WITH TILE EVENTS, SHARP STEERING, |∆z| AND
+|∆a|, IN THIS ORDER; >MIN: SHARE OF TRANSITIONS ABOVE THE
+MINIMUM NFE; R2 OF A STANDARDIZED REGRESSION ON ALL FOUR,
+WITH THE 95TH PERCENTILE OF A TIME-SHUFFLED NULL IN
+PARENTHESES.
+rtol/atol NFE mean ± std (range) >min Spearman ρ R2 (null)
+10−3/10−4 15.00 ± 0.00 (15–15) 0% undefined 0 (0)
+10−5/10−6 20.77 ± 1.33 (15–33) 95.6% +0.09,−0.37, +0.34, +0.28 0.16 (0.07)
+10−6/10−7 22.49 ± 2.78 (21–45) 23.6% −0.21,−0.24, +0.71, +0.37 0.71 (0.44)
+ACKNOWLEDGMENT
+Parts of this work used AI assistance. The code pipeline
+was developed with AI coding agents, and a conversational
+AI assistant (Claude, Anthropic) helped with literature search,
+analysis scripts and drafting and editing of this text. The author
+ran the experiments, checked the reported numbers against the
+saved result files, and takes responsibility for the contents.
+REFERENCES
+[1] D. Ha and J. Schmidhuber, “World models,” arXiv preprint
+arXiv:1803.10122, 2018.
+[2] L. M. Bhamidipaty, E. S. Whitammer, D. Abel, M. J. Kochenderfer, and
+S. Ramamoorthy, “Imperfect world models are exploitable,” in Advances
+in Neural Information Processing Systems, 2026, arXiv:2605.15960.
+[3] D. Ha and J. Schmidhuber, “Recurrent world models facilitate policy
+evolution,” in Advances in Neural Information Processing Systems, 2018.
+[4] D. P. Kingma and M. Welling, “Auto-encoding variational Bayes,” arXiv
+preprint arXiv:1312.6114, 2013.
+[5] C. M. Bishop, “Mixture density networks,” Aston University, Tech. Rep.,
+1994.
+[6] S. Hochreiter and J. Schmidhuber, “Long short-term memory,” Neural
+Computation, vol. 9, no. 8, pp. 1735–1780, 1997.
+[7] D. Hafner, T. Lillicrap, J. Ba, and M. Norouzi, “Dream to control:
+Learning behaviors by latent imagination,” in International Conference
+on Learning Representations, 2020.
+[8] D. Hafner, J. Pasukonis, J. Ba, and T. Lillicrap, “Mastering diverse
+control tasks through world models,” Nature, vol. 640, no. 8059, pp.
+647–653, 2025.
+[9] T. Kurutach, I. Clavera, Y. Duan, A. Tamar, and P. Abbeel, “Model-
+ensemble trust-region policy optimization,” in International Conference
+on Learning Representations, 2018.
+[10] K. Chua, R. Calandra, R. McAllister, and S. Levine, “Deep reinforce-
+ment learning in a handful of trials using probabilistic dynamics models,”
+in Advances in Neural Information Processing Systems, 2018.
+[11] M. Janner, J. Fu, M. Zhang, and S. Levine, “When to trust your model:
+Model-based policy optimization,” in Advances in Neural Information
+Processing Systems, 2019.
+[12] T. Yu, G. Thomas, L. Yu, S. Ermon, J. Zou, S. Levine, C. Finn, and
+T. Ma, “MOPO: Model-based offline policy optimization,” in Advances
+in Neural Information Processing Systems, 2020.
+[13] R. Kidambi, A. Rajeswaran, P. Netrapalli, and T. Joachims, “MOReL:
+Model-based offline reinforcement learning,” in Advances in Neural
+Information Processing Systems, 2020.
+[14] C. Lu, P. J. Ball, J. Parker-Holder, M. A. Osborne, and S. J. Roberts,
+“Revisiting design choices in offline model based reinforcement learn-
+ing,” in International Conference on Learning Representations, 2022.
+[15] N. Jiang, A. Kulesza, S. Singh, and R. Lewis, “The dependence of effec-
+tive planning horizon on model accuracy,” in International Conference
+on Autonomous Agents and Multiagent Systems, 2015.
+[16] J. Skalse, N. H. R. Howe, D. Krasheninnikov, and D. Krueger, “Defining
+and characterizing reward hacking,” in Advances in Neural Information
+Processing Systems, 2022.
+[17] J. Du, J. Futoma, and F. Doshi-Velez, “Model-based reinforcement
+learning for semi-Markov decision processes with neural ODEs,” in
+Advances in Neural Information Processing Systems, vol. 33, 2020.
+[18] C¸ . Yildiz, M. Heinonen, and H. L¨ahdesm¨aki, “Continuous-time model-
+based reinforcement learning,” in International Conference on Machine
+Learning, 2021.
+[19] K. Iten, L. Treven, B. Sukhija, F. D¨orfler, and A. Krause,
+“Sample-efficient and scalable exploration in continuous-time RL,”
+in International Conference on Learning Representations, 2026,
+arXiv:2510.24482.
+[20] A. N. Nhu, S. Son, and M. Lin, “Time-aware world model for adaptive
+prediction and control,” in International Conference on Machine Learn-
+ing, ser. Proceedings of Machine Learning Research, vol. 267, 2025, pp.
+46 265–46 287.
+[21] P. Kidger, J. Morrill, J. Foster, and T. Lyons, “Neural controlled
+differential equations for irregular time series,” in Advances in Neural
+Information Processing Systems, vol. 33, 2020, pp. 6696–6707.
+[22] J. Morrill, P. Kidger, L. Yang, and T. Lyons, “Neural controlled
+differential equations for online prediction tasks,” arXiv preprint
+arXiv:2106.11028, 2021.
+[23] S. Singh, F. McCann Ramirez, J. Varley, A. Zeng, and V. Sindhwani,
+“Multiscale sensor fusion and continuous control with neural CDEs,”
+arXiv preprint arXiv:2203.08715, 2022.
+[24] A. Neitz, G. Parascandolo, S. Bauer, and B. Sch¨olkopf, “Adaptive
+skip intervals: Temporal abstraction for recurrent dynamical models,”
+in Advances in Neural Information Processing Systems, 2018.
+[25] J. Kelly, J. Bettencourt, M. J. Johnson, and D. Duvenaud, “Learning
+differential equations that are easy to solve,” in Advances in Neural
+Information Processing Systems, 2020.
+[26] A. Pal, Y. Ma, V. Shah, and C. Rackauckas, “Opening the blackbox:
+Accelerating neural differential equations by regularizing internal solver
+heuristics,” in International Conference on Machine Learning, 2021.
+[27] E. Serov, I. Kuleshov, and A. Zaytsev, “Efficient neural controlled
+differential equations via attentive kernel smoothing,” arXiv preprint
+arXiv:2602.02157, 2026.
+[28] N. Hansen and A. Ostermeier, “Completely derandomized self-
+adaptation in evolution strategies,” Evolutionary Computation, vol. 9,
+no. 2, pp. 159–195, 2001.
+[29] T. Gneiting and A. E. Raftery, “Strictly proper scoring rules, prediction,
+and estimation,” Journal of the American Statistical Association, vol.
+102, no. 477, pp. 359–378, 2007.
