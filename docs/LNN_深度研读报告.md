@@ -2109,6 +2109,7 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（只需一次前�
 <!-- daily-lnn-index:start -->
 ## 4. 自动化追踪与待研读队列
 
+- **2026-12-22**：[[docs/daily/2026-12-22_LNN_research_digest.md|每日追踪]]，候选论文 102 篇，仓库 44 个，模型 0 个。
 - **2026-12-21**：[[docs/daily/2026-12-21_LNN_research_digest.md|每日追踪]]，候选论文 102 篇，仓库 44 个，模型 0 个。
 - **2026-12-20**：[[docs/daily/2026-12-20_LNN_research_digest.md|每日追踪]]，候选论文 102 篇，仓库 44 个，模型 0 个。
 - **2026-12-18**：[[docs/daily/2026-12-18_LNN_research_digest.md|每日追踪]]，候选论文 102 篇，仓库 44 个，模型 0 个。
@@ -2274,5 +2275,4 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（一次前向 + `
   - **研读 3 篇**（selector top-3 全部为已知误命中，已手动改选）：[[docs/reports/Relation_Aware_LNN_Transformer_Intersection_Next_Step_2508.01368_研读报告.md|Relation-Aware LNN–Transformer：CfC + 方位偏置注意力做路口中心下一步预测 (2508.01368)]]、[[docs/reports/BHP2NRMLSur_CfC_Black_Hole_Waveform_Mapping_2503.04534_研读报告.md|BHP2NRMLSur：CfC + NCP 把黑洞微扰理论波形标定到数值相对论波形 (2503.04534)]]、[[docs/reports/Physics_Informed_LTC_Aeromagnetic_Compensation_2401.09631_研读报告.md|物理信息 LTC 航空磁补偿标定：从强磁场噪声里剥出微弱磁异常信号 (2401.09631)]]。
 - **2026-11-05**：[[docs/daily/2026-11-05_LNN_research_digest.md|每日追踪]]，候选论文 97 篇，仓库 43 个，模型 17 个。
 - **2026-11-04**：[[docs/daily/2026-11-04_LNN_research_digest.md|每日追踪]]，候选论文 94 篇，仓库 43 个，模型 19 个。
-- **2026-11-03**：[[docs/daily/2026-11-03_LNN_research_digest.md|每日追踪]]，候选论文 93 篇，仓库 43 个，模型 16 个。
 <!-- daily-lnn-index:end -->
