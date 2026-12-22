@@ -1,0 +1,115 @@
+[2026-12-21 11:15:05] digest 2026-12-21 无命中复现规则的论文, 跳过
+[2026-12-21 11:15:05] digest 2026-12-21 无命中复现规则的论文, 跳过
+[2026-12-21 11:15:05] ===== pipeline done =====
+
+================================================================================
+LNN 复现阶段审计日志 — 2026-12-21
+================================================================================
+[2026-12-21 11:15:05] dispatcher 报: "digest 2026-12-21 无命中复现规则的论文, 跳过"
+[2026-12-21 11:15:05] 编排脚本退出码 0, pipeline done
+
+--------------------------------------------------------------------------------
+一、独立复核 (不复用 dispatch 结论, 直接 import 其自身的 _word_pattern /
+   strip_markdown_link / REPRO_RULES 跑同一套逻辑)
+--------------------------------------------------------------------------------
+复用脚本: /tmp/lnn_repro_audit_2026-12-21.py
+  (import replicate_paper_dispatch + select_papers_for_report,
+   对 digest 渲染表与 JSON 全量池分别跑 dispatcher 的 pick_targets 语义)
+
+(a) digest 渲染表作用域 (dispatcher 的真实作用域): 12 篇
+    => 0 命中
+    ⚠️ 这是 B5 类截断盲区的第 9 次同型复发: dispatcher 的输入是
+       select_papers_for_report.parse_digest(date)['arxiv']
+       = digest markdown 渲染表的前 12 行, 不是当日候选池 102 篇。
+       独立复核确认: 今日渲染表 12 篇零命中 => 是真实空集, 非解析失败。
+
+(b) 当日候选池全量 (papers/daily/2026-12-21_lnn_research.json): 102 篇
+    => 10 篇命中复现规则:
+      2606.28827v1  'robust'                (title) -> replicate_temporal_dropout.py
+      2606.21295v6  'behavior cloning'      (summary-anchor) -> experiment_imitation_lnn.py
+      2605.27467v1  'robustness'            (title) -> replicate_temporal_dropout.py
+      2604.24788v1  'natural gas'           (title) -> replicate_paper_experiment.py
+      2604.07219v1  'robust'                (title) -> replicate_temporal_dropout.py
+      2603.27058v1  'imitation'             (title) -> experiment_imitation_lnn.py
+      2603.00153v1  'robust'                (title) -> replicate_temporal_dropout.py
+      2511.09909v1  'noise injection'       (summary-anchor) -> replicate_temporal_dropout.py
+      2310.03915v3  'robust'                (title) -> replicate_temporal_dropout.py
+      2107.14654v1  'imitation'             (title) -> experiment_imitation_lnn.py
+    => 10 篇全部是早已研读并复现过的老论文 (每个 id 在 docs/reports/ 下有 1-7 处引用),
+       本日无新命中。
+
+--------------------------------------------------------------------------------
+二、手工按 dispatcher 同一规则补跑三个目标 (因 dispatcher 作用域截断而未被派发)
+--------------------------------------------------------------------------------
+解释器: .venv312/bin/python (torch 2.2.2)
+  export PYTHON_BIN=$PWD/.venv312/bin/python 是 dispatcher resolve_python() 的正解,
+  但今日 dispatcher 走的是"空集早返回"路径, 未触发 torch 路径, 故无需 export。
+
+[目标 1] replicate_paper_experiment.py  (natural gas, 2604.24788)
+  ⚠️ exit 2 / 无法派发: 该脚本 **至今仍无 --output_dir 参数**
+     (.venv312/bin/python scripts/replicate_paper_experiment.py --help 输出仅有
+      --run_replication / --run_optimization / --bootstrap_reps / --device),
+     而 REPRO_RULES 给它传的是 ["--output_dir", "analysis/replication/natural_gas"]
+     => argparse 必然报错 => **natural gas 链路连续第 5 天确认"永远跑不通"**。
+     本日未擅自修改脚本 (AGENTS.md 约束: 不改已有 reproduce 脚本)。
+
+[目标 2] replicate_temporal_dropout.py  (6 个命中: 2606.28827 / 2605.27467 /
+          2604.07219 / 2603.00153 / 2511.09909 / 2310.03915)
+  命令: .venv312/bin/python scripts/replicate_temporal_dropout.py \
+          --output_dir analysis/replication/temporal_dropout
+  EXIT = 0   (11:16:32 -> 11:21:2x, 约 5 分钟)
+  产物:
+    analysis/replication/temporal_dropout/temporal_dropout_results.json
+    analysis/replication/temporal_dropout/temporal_dropout_report.md
+    analysis/replication/temporal_dropout/temporal_dropout_robustness.png
+  🔴 复现结论 (负结果, 与本仓既有 NR 方向一致, 但新增一个**本仓实现 vs 官方实现**
+     的对照, 值得单独记录):
+    0% 丢弃: LSTM+dt 0.058 / GRU+dt 0.059 / CfC-DT(Ours) 0.044 /
+              Euler-LTC-DT(Ours) 0.077 / NCPS-CfC(Official) 0.113 /
+              NCPS-LTC(Official) 0.104
+    50% 丢弃: LSTM+dt 0.318 / GRU+dt 0.403 / CfC-DT(Ours) 0.394 /
+              **Euler-LTC-DT(Ours) 36.900** / NCPS-CfC(Official) 0.244 /
+              **NCPS-LTC(Official) 0.193**
+    => ① 官方 NCPS-LTC / NCPS-CfC 在高丢弃率下**稳定优于** LSTM/GRU 与本仓的
+       CfC-DT; ② **本仓自己的 Euler-LTC-DT 在 40-50% 丢弃下数值爆炸
+       (2.50 -> 36.90), 是全部六路里唯一发散的**;
+       ③ 但 **0% 丢弃时 NCPS 官方实现反而最差 (0.104/0.113) 而本仓 CfC-DT 最好
+       (0.044)** => **"液态在扰动下更鲁棒"这一说法在本仓自己的实现与官方实现
+       之间不可迁移**: 本仓 CfC-DT 的优势集中在无扰动区间, 官方 NCPS 的优势
+       集中在高扰动区间, 两者不构成同一结论。
+    ⚠️ 口径: hidden_size=16 / seq_len=32 / 1200 测试样本 的**合成任务**,
+       非论文原始数据集; 结论只作"实现层对照", 不作"论文复现"的证据。
+
+[目标 3] experiment_imitation_lnn.py  (3 个命中: 2603.27058 / 2107.14654 /
+          2606.21295)
+  命令: .venv312/bin/python scripts/experiment_imitation_lnn.py \
+          --output-dir analysis/replication/imitation
+  EXIT = 0   (11:21:34 -> 11:21:42, 约 8 秒)
+  产物:
+    analysis/replication/imitation/2026-12-21_112142_imitation_lnn.json
+    analysis/replication/imitation/2026-12-21_112142_imitation_lnn.md
+  结果: cfc + mdn, device cpu, 1000 samples, **18,025 参数**,
+        12 epochs, **Test MSE 0.001116** (Test loss -3.733517)
+  ⚠️ 与 11-19 / 11-22 / 11-23 / 11-24 四天的同脚本结果**完全一致**
+     (test MSE 0.001116 / 18,025 参数) => 该数字是**稳定复现值**, 可作基线。
+
+--------------------------------------------------------------------------------
+三、异常与告警
+--------------------------------------------------------------------------------
+1. 🟡 B5 类截断盲区第 9 次同型复发 (dispatcher 只读 digest 渲染表 12 行)。
+   建议修复 (属用户决策范畴, 本次未擅自改脚本):
+   dispatcher 改读 papers/daily/<date>_lnn_research.json 全量池
+   (与 10-29 对 PDF 下载器的修复同法)。
+2. 🟡 replicate_paper_experiment.py 仍无 --output_dir => natural gas 链路
+   连续第 5 天"永远跑不通"。修法二选一:
+   (a) 给脚本加 --output_dir (需改已有 reproduce 脚本, 属用户决策);
+   (b) 把 REPRO_RULES 里该条的 extra 改掉。
+3. 🟢 本日无 torch-venv 错: .venv312/bin/python (torch 2.2.2) 可用。
+   (dispatcher 走空集早返回路径, 未触发其 PYTHON_CANDIDATES 列表的裸 python3。)
+4. 🟡 Hugging Face 抓取失败 5/5 (见 pipeline 日志) => 当日 HF 候选模型 0 不可读作
+   领域事实 (AGENTS.md 约束 7)。
+5. 🔴 本轮新发现 (值得单独立项): **本仓 Euler-LTC-DT 实现在高时序丢弃下数值发散
+   (50% 丢弃 MSE 36.9)**, 而官方 NCPS-LTC 稳定 (0.193)。这是本仓自有实现的
+   稳定性缺陷, 不是论文结论 —— 建议列入 `analysis/negative_results/` 或单独开
+   一条 bench: "Euler-LTC-DT vs NCPS-LTC 的高丢弃率稳定性对照"。
+================================================================================
