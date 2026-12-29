@@ -8,6 +8,13 @@
 - **approx. source LOC**: 990,747
 - **status**: `active`
 - **path**: `/mnt/ssd/codespace/research/LNN`
+- **元数据 (.meta.yaml)**: status=active · priority=P0 · tags=[robotics,liquid,neural,pytorch,cfc]
+- **git**: master · 最后提交 2026-12-22 `634816c` — chore(daily): LNN digest + 研读报告 2026-12-22
+- **工作区**: 2 项未提交改动（2 修改）
+- **上游（本地记录）**: 与 origin/master 同步
+- **stash**: 2 条（保留，未动）
+- **冲突处理**: `scripts/daily_lnn_research.py` 的 stash 冲突已于 2026-12-29 解决（两侧注释合并保留，代码取上游写法），已暂存
+- **核对日期**: 2026-12-29 · 子文档生成于 2026-09-28，未重新生成
 
 ## Source-of-truth sub-docs
 
