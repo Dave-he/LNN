@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -171,6 +172,57 @@ class IndexEntryTests(unittest.TestCase):
         rows = ["- **2026-10-14**：a", "  - 子", "- **2026-10-06**：b", "  - 子2"]
         capped = daily.cap_index_entries(rows, max_days=1)
         self.assertEqual(capped, ["- **2026-10-14**：a", "  - 子"])
+
+
+class MarkedSectionTests(unittest.TestCase):
+    """``update_marked_section`` 不得把内容当**正则替换模板**解析.
+
+    2026-10-30 ~ 11-04 连续 6 天流水线崩在 ``update_indexes``:
+    旧实现写的是 ``pattern.sub(block, original)``, 而 ``block`` 会被 re 当成替换
+    模板解析 —— 研读条目里的 LaTeX ``$F\\equiv[1,\\dots,1]$`` 含 ``\\e``, 在
+    Python 3.10 的 re 模板里是**非法转义** → ``re.error: bad escape \\e``。
+    ``set -e`` 让整条流水线在产出 digest/JSON/watchlist 之后才崩, 于是 6 天的
+    产物都生成了却从未 commit, 深研报的索引也永远补不上。
+    """
+
+    LATEX = "  - 口径矛盾：离散时间 CfC 的 $F\\equiv[1,\\dots,1]$ 则退化为 RNN"
+
+    def _write(self, tmp: Path, body: str) -> Path:
+        path = tmp / "report.md"
+        path.write_text(
+            f"# 标题\n\n<!-- daily-lnn-index:start -->\n{body}\n<!-- daily-lnn-index:end -->\n\n尾部\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_backslash_escape_in_content_does_not_raise(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            path = self._write(tmp, "- **2026-10-29**：旧条目")
+            # 旧实现在这里抛 re.error: bad escape \e
+            daily.update_marked_section(path, "daily-lnn-index", self.LATEX)
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(self.LATEX, text, "LaTeX 内容必须被原样写入")
+
+    def test_rewriting_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            path = self._write(tmp, "- **2026-10-29**：旧条目")
+            daily.update_marked_section(path, "daily-lnn-index", self.LATEX)
+            first = path.read_text(encoding="utf-8")
+            daily.update_marked_section(path, "daily-lnn-index", self.LATEX)
+            self.assertEqual(first, path.read_text(encoding="utf-8"), "重复写同一区块不得改变文件")
+
+    def test_marker_section_is_replaced_not_duplicated(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            path = self._write(tmp, "- **2026-10-29**：旧条目")
+            daily.update_marked_section(path, "daily-lnn-index", self.LATEX)
+            text = path.read_text(encoding="utf-8")
+            self.assertEqual(text.count("<!-- daily-lnn-index:start -->"), 1)
+            self.assertEqual(text.count("<!-- daily-lnn-index:end -->"), 1)
+            self.assertNotIn("旧条目", text, "旧区块内容必须被替换掉")
+            self.assertIn("尾部", text, "标记区之外的内容必须保留")
 
 
 class DispatcherInterpreterTests(unittest.TestCase):

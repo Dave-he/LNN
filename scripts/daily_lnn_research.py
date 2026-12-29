@@ -59,7 +59,18 @@ ARXIV_TERM_GROUPS: list[tuple[str, list[str]]] = [
     ("主线-CfC", ['all:"closed-form continuous-time"', 'all:"closed form continuous time"']),
     ("主线-NCP", ['all:"neural circuit policy"', 'all:"neural circuit policies"']),
     ("主线-state-space", ['all:"liquid structural state-space"']),
-    ("基础模型", ['all:"liquid foundation model"', "all:LFM2"]),
+    # 基础模型组: `all:LFM2` **抓不到 LFM2.5** —— arXiv 的分词把 "LFM2.5" 当成
+    # "LFM2" + "." + "5" 之外的独立 token, `all:LFM2` 匹配不到 "LFM2.5" 这个词形。
+    # 实测 (2026-11-04): `all:LFM2` 6 条 / `all:LFM2.5` 4 条, 两集合**只交集 1 条**
+    # (2607.15232), 各自独有的 3 + 5 条全部是**真实 LFM2.5 相关论文**:
+    #   - all:LFM2.5 独有: 2610.41576 (LFM2.5-2.6B 的塔吉克语工具调用适配)
+    #     / 2606.13705 (神经元编辑修 repetition loop, 用 LFM2.5 做跨族验证)
+    #     / 2607.16204 (masked diffusion world model, 用 LFM2.5 当 agent backbone)
+    #   - all:LFM2 独有: 2511.23404 (LFM2 Technical Report) 等, 加新词**不会丢**。
+    # 不加这个词的代价: LFM2.5 是 HF 侧模型池的绝对主力 (14 个模型里 12 个是
+    # LFM2.5), 而论文侧对 LFM2.5 的可见度只有"顺带命中" —— 与 2026-10-20 审计
+    # 修掉的那类盲区同型。详见 docs/LNN_持续研究协议.md §3.2。
+    ("基础模型", ['all:"liquid foundation model"', "all:LFM2", "all:LFM2.5"]),
     ("相关方法", ['all:"continuous-time RNN"']),
     # 布尔式: LNN 缩写与场景词各自出现即命中 (实测 UI 计数 LNN time series=8,
     # LNN robotics=4, LNN forecasting=3, LNN edge=2, LNN medical=2)
@@ -999,6 +1010,13 @@ def update_marked_section(path: pathlib.Path, marker: str, content: str) -> None
         # 转义序列, 直接抛 `re.PatternError: bad escape \\e` (2026-11-04 实测:
         # 10-29 写进索引的 MIT CSAIL CfC 摘要含 `\\equiv`, 让 digest 脚本在
         # update_indexes 阶段整段崩掉)。lambda 返回的字面量不做转义解释。
+        # **必须用 lambda 替换, 不能把 block 直接当替换串**:
+        # str.replace 的第二参会被 re 当作**替换模板**解析, 里面的反斜杠序列
+        # 会被解释。研读条目里有 LaTeX (如 `$F\\equiv[1,\\dots,1]$`), 其中的
+        # `\\e` 在 Python 3.10 的 re 模板里是**非法转义** → `re.error: bad escape
+        # \\e` → 整条流水线在 update_indexes 崩掉 (2026-10-30 ~ 11-04 连续 6 天
+        # 的 digest 都生成了却从未 commit, deep report 的索引也永远补不上)。
+        # lambda 形式不解析模板, block 被当作字面量原样写入。
         updated = pattern.sub(lambda _m: block, original)
     else:
         suffix = "\n\n" if original and not original.endswith("\n\n") else ""
