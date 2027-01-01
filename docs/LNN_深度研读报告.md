@@ -2122,6 +2122,7 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（只需一次前�
 <!-- daily-lnn-index:start -->
 ## 4. 自动化追踪与待研读队列
 
+- **2027-01-02**：[[docs/daily/2027-01-02_LNN_research_digest.md|每日追踪]]，候选论文 108 篇，仓库 44 个，模型 18 个。
 - **2027-01-01**：[[docs/daily/2027-01-01_LNN_research_digest.md|每日追踪]]，候选论文 108 篇，仓库 44 个，模型 0 个。
 - **2026-12-30**：[[docs/daily/2026-12-30_LNN_research_digest.md|每日追踪]]，候选论文 108 篇，仓库 44 个，模型 22 个。
 - **2026-12-22**：[[docs/daily/2026-12-22_LNN_research_digest.md|每日追踪]]，候选论文 102 篇，仓库 44 个，模型 0 个。
@@ -2286,6 +2287,4 @@ angle$ 的符号，统计"违反 $L_fV<0$ 的时间点比例"（一次前向 + `
   - **⚠️ 本地/上游冲突处理（本日再次触发，已固化流程）**：GH Actions（`chore(daily): update LNN research digest 2026-11-07`，commit `4931fad`）与本地 cron（`chore(daily): LNN digest + 研读报告 2026-11-07`）**对同一日期各自生成 digest，内容不同**（upstream 数据源更全：97 篇论文 / 43 仓库 / 16 模型）。本地 `git fetch` 5 次全部失败 → `git pull --ff-only` 与 `--rebase` 均失败（non-fast-forward）→ **手动 `git rebase origin/master` 触发 2 个文件冲突**（`docs/LNN_深度研读报告.md` 与 `docs/Liquid_Neural_Networks_Latest_Papers_Summary.md`，均为 `<!-- daily-lnn-index:start/end -->` **自动生成索引区块**）。
     - **解法（本日验证有效，建议固化为仓库脚本 `scripts/resolve_lnn_rebase_conflicts.py`）**：用 **git index stage**（`:2:` = upstream/ours，`:3:` = local/theirs）而非解析冲突标记来取双方内容 —— 按既定规则逐文件处理：**自动生成产物**（digest / papers json / watchlist / benchmark）**取 upstream**；**两个手写索引 md** 取 **"upstream 的 marker 区块 + local 的手写散文 + local 在 upstream 缺失的日期子条目（salvage）"**。核心要点：**手写的 `### [日期]` 研读段落位于 marker 区块之外，必须保留**；marker 区块内的日期行则一律用 upstream 的完整 30 天版本（本地因 fetch 失败只重建出 2 天的残缺索引）。
     - **踩坑记录**：第一次实现用 `git checkout --ours <path>` 时**中文路径被 shell 转义成 `"docs/LNN_\346\267\261..."` 字面量而失败**（必须用 `git diff -z --name-only` 的 NUL 分隔读取真实路径）；另一版用正则删冲突标记的写法**会把 upstream 的 30 天索引整段误删**。最终版改为纯 stage 取数 + `MARK.sub()` 精确替换，区块行数 54→55（salvage +1 行 = 11-06 的"研读 3 篇"子条目），**11-06 的三段手写研读与上游的 30 天索引同时保住**。
-- **2026-11-06**：[[docs/daily/2026-11-06_LNN_research_digest.md|每日追踪]]，候选论文 97 篇，仓库 44 个，模型 17 个。
-  - **研读 3 篇**（selector top-3 全部为已知误命中，已手动改选）：[[docs/reports/Relation_Aware_LNN_Transformer_Intersection_Next_Step_2508.01368_研读报告.md|Relation-Aware LNN–Transformer：CfC + 方位偏置注意力做路口中心下一步预测 (2508.01368)]]、[[docs/reports/BHP2NRMLSur_CfC_Black_Hole_Waveform_Mapping_2503.04534_研读报告.md|BHP2NRMLSur：CfC + NCP 把黑洞微扰理论波形标定到数值相对论波形 (2503.04534)]]、[[docs/reports/Physics_Informed_LTC_Aeromagnetic_Compensation_2401.09631_研读报告.md|物理信息 LTC 航空磁补偿标定：从强磁场噪声里剥出微弱磁异常信号 (2401.09631)]]。
 <!-- daily-lnn-index:end -->
