@@ -1,0 +1,123 @@
+[2027-01-01 10:31:02] digest 2027-01-01 无命中复现规则的论文, 跳过
+
+# LNN 复现日志 — 2027-01-01
+
+## 阶段 5 派发
+
+- 编排脚本: `scripts/run_lnn_research_pipeline.sh` (SKIP_REPORT=1 SKIP_COMMIT=1 SKIP_DIGEST=1 SKIP_REPRO=0)
+- 派发器: `scripts/replicate_paper_dispatch.py --date 2027-01-01`
+- 解释器: `PYTHON_BIN=$PWD/.venv312/bin/python` (torch 2.2.2) —— 走 `resolve_python()` 的显式覆盖, 绕开 torch-venv mismatch
+- 派发器输出: **`digest 2027-01-01 无命中复现规则的论文, 跳过`**
+
+## ⚠️ 独立复核: 该"无命中"是 **B5 类截断盲区第 8 次同型复发**, 不是真实空集
+
+dispatcher 的输入是 `select_papers_for_report.parse_digest(date)['arxiv']`, 即 **digest markdown 渲染表的前 12 行**, 而非当日候选池全量。
+
+复核脚本 `/tmp/lnn_repro_audit.py` (复用 `replicate_paper_dispatch` 自己的 `_word_pattern` /
+`strip_markdown_link` / `REPRO_RULES`, 仅把输入换成 `papers/daily/2027-01-01_lnn_research.json` 全量池):
+
+```
+[digest rendered rows] 12
+[json full pool] 108
+[full-pool hits] 10
+```
+
+⇒ **渲染表 12 篇零命中, 全量池 108 篇命中 10 篇**。命中清单:
+
+| arXiv ID | 命中规则 | 标题 | 复现脚本 |
+|---|---|---|---|
+| 2606.28827v1 | kw=`robust` | LNN-Fly: Continuous-Time UAV Navigation for Robust Obstacle Avoidance under Timing Mismatch | replicate_temporal_dropout.py |
+| 2605.27467v1 | kw=`robustness` + anchor=`temporal dropout` | Comparative Analysis of Liquid Neural Networks and LSTM for Sequential Pattern Recognition | replicate_temporal_dropout.py |
+| 2604.24788v1 | kw=`natural gas` + anchor=`henry hub` | Liquid Neural Network Models for Natural Gas Spot Price Time-Series Forecasting | replicate_paper_experiment.py |
+| 2604.07219v1 | kw=`robust` | Robust Hybrid Beamforming with Liquid Crystal Antennas and Liquid Neural Networks | replicate_temporal_dropout.py |
+| 2603.27058v1 | kw=`imitation` + anchor=`mixture density` | Liquid Networks with Mixture Density Heads for Efficient Imitation Learning | experiment_imitation_lnn.py |
+| 2603.00153v1 | kw=`robust` | Pulse-Driven Neural Architecture: Learnable Oscillatory Dynamics for Robust Continuous-Time... | replicate_temporal_dropout.py |
+| 2511.09909v1 | anchor=`noise injection` | Simulating Distribution Dynamics: Liquid Temporal Feature Evolution for Single-Domain Gene... | replicate_temporal_dropout.py |
+| 2310.03915v3 | kw=`robust` | Leveraging Low-Rank and Sparse Recurrent Connectivity for Robust Closed-Loop Control | replicate_temporal_dropout.py |
+| 2606.21295v6 | anchor=`behavior cloning` | Topological Neural Dynamics: A Neuron-wise Framework for Sequence Modeling | experiment_imitation_lnn.py |
+| 2107.14654v1 | kw=`imitation` + anchor=`imitation learning` | Brain-Inspired Deep Imitation Learning for Autonomous Driving Systems | experiment_imitation_lnn.py |
+
+⚠️ 注: 词边界规则 (`\b` + `re.escape`) 工作正常 —— `2606.21295` 命中的是**摘要里的高特异度锚点**
+`behavior cloning`, 不是旧实现那个 `"imitation" ⊂ "limitation"` 子串误命中。
+
+## 按 dispatcher 同一规则手工补跑三个目标
+
+### 1) `replicate_temporal_dropout.py` — ✅ 成功 (exit 0)
+
+目标论文: 2606.28827 (LNN-Fly) / 2605.27467 / 2604.07219 / 2603.00153 / 2511.09909 / 2310.03915
+命令: `.venv312/bin/python scripts/replicate_temporal_dropout.py --output_dir analysis/replication/temporal_dropout`
+
+输出:
+- `analysis/replication/temporal_dropout/temporal_dropout_results.json` (已更新, metadata.date=2027-01-01)
+- `analysis/replication/temporal_dropout/temporal_dropout_robustness.png`
+- `analysis/replication/temporal_dropout/temporal_dropout_report.md`
+
+配置: hidden_size=16, seq_len=32, samples=1200, dropout_rates=[0.0,0.1,0.2,0.3,0.4,0.5]
+
+**dropout=0.5 档的测试 MSE**:
+| 模型 | Test MSE |
+|---|---|
+| LSTM+dt | 0.318399 |
+| GRU+dt | 0.402796 |
+| CfC-DT (本仓) | 0.393830 |
+| Euler-LTC-DT (本仓) | **36.900284** |
+| NCPS-CfC (官方) | 0.243822 |
+| NCPS-LTC (官方) | 0.193190 |
+
+🔴 **值得记一笔**: 在 50% 元素丢失下, 本仓的 `Euler-LTC-DT` 出现 **36.9** 的量级爆炸 (CfC-DT 0.394 是正常的) ⇒
+**Euler 积分器 + 大 $\Delta t$ 的组合在强 dropout 下会失稳**, 而 CfC 的闭式解不会。这是一条**本仓自己产出的
+新负结果候选**, 指向"Euler-LTC-DT 需要稳定性约束或自适应步长"。⚠️ 尚未写入
+`analysis/negative_results/` 台账 (AGENTS.md 要求走台账流程, 本次未擅自改)。
+
+### 2) `experiment_imitation_lnn.py` — ✅ 成功 (exit 0)
+
+目标论文: 2603.27058 (MDN imitation) / 2606.21295 / 2107.14654
+命令: `.venv312/bin/python scripts/experiment_imitation_lnn.py`
+
+输出:
+- `analysis/control/2027-01-01_103138_imitation_lnn.json`
+- `analysis/control/2027-01-01_103138_imitation_lnn.md`
+
+配置: cfc + mdn, samples=1000, context_len=16, state_dim=6, action_dim=2, hidden_size=48,
+num_mixtures=5, epochs=12, batch_size=64, lr=3e-4, seed=42, device=cpu
+
+结果: **参数 18,025 / Test loss -3.733517 / Test MSE 0.001116**
+⇒ 与 2026-12-21 的运行 (test MSE 0.001116, 18,025 参数) **逐位一致**, 确认该实验在固定 seed 下确定性可复现。
+
+### 3) `replicate_paper_experiment.py` — ❌ 失败 (exit 2), **连续第 4 天确认该链路永远跑不通**
+
+目标论文: 2604.24788 (natural gas / Henry Hub)
+命令: `.venv312/bin/python scripts/replicate_paper_experiment.py --output_dir analysis/replication/natural_gas`
+
+```
+usage: replicate_paper_experiment.py [-h] [--run_replication]
+                                     [--run_optimization]
+                                     [--bootstrap_reps BOOTSTRAP_REPS]
+                                     [--device DEVICE]
+replicate_paper_experiment.py: error: unrecognized arguments: --output_dir analysis/replication/natural_gas
+```
+
+根因 (本日第三次 grep 确认): **`replicate_paper_experiment.py` 至今仍没有 `--output_dir` 参数**, 它的输出目录
+在源码里硬编码为 `analysis/paper_replication` (第 254 行 `output_dir = "analysis/paper_replication"`),
+而 `REPRO_RULES` 却给它传了 `--output_dir analysis/replication/natural_gas` ⇒ **参数不兼容, 必挂**。
+`replicate_temporal_dropout.py` 有 `--output_dir`, `experiment_imitation_lnn.py` 无参数需求 ⇒ 只有这一条链路坏。
+
+**结论**: 这是**脚本与 dispatcher 配置的持久性不一致**, 不是本日故障。修法有两条 (属用户决策范畴, 本次未擅自改):
+(a) 给 `replicate_paper_experiment.py` 加 `--output_dir` 参数 (一行 argparse + 一行赋值);
+(b) 或把 `REPRO_RULES` 里这一条的目标目录改回 `analysis/paper_replication`。
+⚠️ 由于 (b) 会把产物写到**已存在的历史目录**, 覆盖风险高, 推荐 (a)。
+
+## 阶段 6 归档
+
+- `git add analysis logs/pipeline` → 提交 `chore(daily): reproduce LNN papers 2027-01-01`
+- ⚠️ `logs/` 被 `.gitignore` 忽略 ⇒ 需 `git add -f logs/pipeline/2027-01-01_reproduce.log`
+  (与 11-11 / 11-12 / 11-13 / 11-16 / 11-18 / 11-19 / 11-22 / 11-23 同模式)
+- `git push origin HEAD`
+
+## 未解决的脚本缺陷汇总 (供后续会话)
+
+1. **B5 类截断盲区第 8 次**: `replicate_paper_dispatch.py` 读 digest 渲染表 12 行, 应改读
+   `papers/daily/<date>_lnn_research.json` 全量池 (与 B5 对 PDF 下载器的修复同法) —— **属用户决策, 未擅自改**。
+2. **`replicate_paper_experiment.py` 无 `--output_dir`**: 连续 4 天确认, natural_gas 链路永远跑不通。
+3. **`replicate_temporal_dropout.py` 的 Euler-LTC-DT 在 50% dropout 下 MSE 爆炸到 36.9** —— 新的负结果候选,
+   待走 `analysis/negative_results/` 台账流程。
