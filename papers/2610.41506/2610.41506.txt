@@ -1,0 +1,1669 @@
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 1
+PCD: Predictive Coding Dynamics for Irregularly
+Sampled Time Series
+Tianrui Gou, Jiayangmei Xu, Xingzhou Zhang, and Lei Sha
+Abstract—Dynamic systems evolve continuously over time, whereas observations in real scenarios are often sparse, irregular, and
+asynchronous. Accurate prediction therefore requires inferring latent state evolution between observations, as future values depend on
+partially observed trajectories. We propose Predictive Coding Dynamics (PCD), a residual feedback mechanism for irregular
+continuous dynamic models. PCD maintains previous reconstructions, predicts observed entries from them, and incorporates masked
+signed residuals into state recognition through an energy penalty. The mechanism is implemented with ODE-RNN and Latent ODE,
+supporting event-based hidden updates and latent state recognition. Experiments on forecasting and trajectory recovery tasks show
+that PCD improves continuous dynamic backbones under sparse and irregular sampling. The results further indicate that predictive
+error feedback improves latent state estimation when observations constrain the current trajectory. These results suggest that PCD
+provides a residual feedback framework that jointly supports trajectory generation, observation consistency checking, and state
+refinement in continuous-time series modeling. The source code is available at
+https://anonymous.4open.science/r/PCD-for-paper-92F1/.
+Index Terms—predictive coding, time series forecasting, supervised learning, learning algorithm
+✦
+1 INTRODUCTION
+D
+YNAMICsystems evolve continuously, while real-
+world measurements are typically collected at finite
+and irregular time points. Such irregular observations arise
+in clinical monitoring, physical simulation, weather sensing,
+industrial control, and human activity analysis. Between
+observations, the system evolves through unobserved states,
+and models must infer the corresponding latent transitions.
+Pointwise prediction ignores this evolution and provides
+incomplete representations of latent states.
+Irregular sampling complicates inference because
+elapsed time provides constraints but is insufficient to de-
+termine state transitions. Short intervals often imply lo-
+cal smoothness, while long intervals may contain nonlin-
+ear changes, abrupt variations, or multiple hidden phases.
+In multivariate series, variables are often observed asyn-
+chronously, requiring models to infer dependencies from
+incomplete temporal evidence. Values, timestamps, masks,
+This work has been submitted to the IEEE for possible publication. Copyright
+may be transferred without notice, after which this version may no longer be
+accessible.
+This work was supported by the National Science Fund for Excellent
+Young Scholars (Overseas) under Grant KZ37117501; the National Nat-
+ural Science Foundation of China under Grant 62306024; the National
+Cyber Security-National Science and Technology Major Project under Grant
+2025ZD1503602; the New Generation Artificial Intelligence-National Sci-
+ence and Technology Major Project under Grants 2026ZD0128000 and
+2026ZD0128003; the Fundamental Research Funds for the Central Universi-
+ties; and the Beijing Advanced Innovation Center for Future Blockchain and
+Privacy Computing. (Corresponding author: Lei Sha.)
+Tianrui Gou is with the School of Artificial Intelligence, Beihang University,
+Beijing 100191, China.
+Jiayangmei Xu is with the Department of Foreign Languages, Beihang Uni-
+versity, Beijing 100191, China.
+Xingzhou Zhang is with the School of Artificial Intelligence, Beihang Univer-
+sity, Beijing 100191, China.
+Lei Sha is with the School of Artificial Intelligence, Beihang University, Beijing
+100191, China (e-mail: shalei@buaa.edu.cn).
+and sampling density jointly provide evidence for latent
+trajectory reconstruction.
+Existing irregular time-series methods mainly address
+missing observations and continuous latent dynamics.
+GRU-D introduces temporal decay to capture missing mea-
+surement effects on recurrent states [1]. Li and Marlin ana-
+lyze irregular sampling from the perspective of missing data
+and show that timestamps and observation masks provide
+information beyond observed values [2]. These studies high-
+light the role of explicitly modeling observation patterns.
+Continuous-time neural models directly describe latent
+trajectory evolution. Neural ODE models latent dynamics
+using differential equations and estimates states at arbitrary
+query times [3]. Latent ODE extends this approach to irregu-
+lar sequences by learning latent initial states and continuous
+trajectories [4]. GRU-ODE-Bayes applies observation-driven
+Bayesian updates for sparse observations [5], whereas Neu-
+ral CDE represents irregular observations as continuous
+control signals [6]. Recent studies explore continuous-time
+attention, reconstruction-based representation learning, and
+recurrent continuous units for irregular prediction [7], [8],
+[9].
+Despite architectural differences, most methods follow a
+similar inference paradigm. Observations are encoded into
+latent states or distributions, propagated through continu-
+ous dynamics, and subsequently decoded into trajectories.
+Training minimizes reconstruction discrepancies between
+trajectories and observations. However, prediction errors are
+typically used as optimization signals rather than feedback
+for state estimation.
+Prediction residuals can therefore be exploited as addi-
+tional inference signals. A reconstructed trajectory provides
+a temporary estimate of system evolution. When it disagrees
+with observations, signed residuals indicate both correction
+magnitude and direction. Such feedback is valuable under
+arXiv:2610.41506v1  [cs.LG]  30 Oct 2026
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 2
+sparse sampling, where multiple latent trajectories may
+explain the observations while leading to different future
+predictions.
+Predictive coding provides a theoretical basis for
+residual-based refinement. Rao and Ballard introduced pre-
+dictive coding as a hierarchical framework in which pre-
+diction errors update internal representations [10]. Friston
+connected prediction errors with hierarchical generative
+inference and free energy minimization, in which internal
+states are revised according to prediction-observation dis-
+crepancies [11]. Thus, prediction error provides a mecha-
+nism for refining latent representations beyond measuring
+model discrepancy.
+Recent studies explore predictive coding as trainable
+neural architectures. PredNet uses recurrent prediction-
+error propagation for video prediction and representation
+learning [12]. Deep predictive coding networks combine
+top-down predictions and bottom-up errors for object recog-
+nition [13], while local recurrent predictive coding explicitly
+models prediction and error units [14]. Predictive coding
+has also been linked to optimization and learning dynam-
+ics. Song et al. show that predictive coding networks can
+implement backpropagation through activity inference [15],
+and Salvatori et al. extend this connection to reverse differ-
+entiation over computation graphs [16].
+Predictive coding has been studied in sequential and
+structured learning. Temporal predictive coding improves
+sequential memory through recurrent prediction and error
+correction [17]. Incremental predictive coding develops sta-
+ble learning procedures [18], while divide-and-conquer pre-
+dictive coding formulates predictive coding as structured
+Bayesian inference [19]. Recent predictive feedback methods
+apply future-oriented discrepancies to time-series forecast-
+ing [20]. These studies demonstrate that prediction errors
+can facilitate representation refinement, temporal learning,
+and adaptive inference.
+However, existing predictive coding methods mainly
+target representation learning, biological modeling, or task-
+specific prediction. They do not directly refine latent con-
+tinuous trajectories under irregular observations. For irreg-
+ular dynamics, reconstructed trajectories can be evaluated
+at observed timestamps. Residuals between reconstructed
+states and observations provide sample-specific signals for
+continuous state recognition.
+We propose Predictive Coding Dynamics (PCD), a resid-
+ual feedback mechanism for irregular continuous dynamic
+models. PCD first reconstructs trajectories using a continu-
+ous dynamic backbone, stores previous reconstructions in a
+cache, and forms internal predictions at observed times. It
+computes signed residuals between predictions and obser-
+vations, removes missing entries with observation masks,
+and applies variable weights to control feedback across
+dimensions. The residual channel is incorporated into the
+recognition process, enabling latent state inference from
+both observations and reconstruction errors.
+We implement PCD with ODE-RNN and Latent ODE.
+ODE-RNN propagates hidden states between observation
+events and updates them when events arrive; PCD injects
+residuals into this update. Latent ODE infers an initial
+latent distribution from observations and generates trajec-
+tories with an ODE solver; PCD injects residuals into its
+recognition network. Both implementations follow the same
+refinement procedure: reconstruction, cached prediction,
+masked signed residual computation, state recognition, and
+reconstruction update.
+This work makes three contributions.
+1) We formulate irregular continuous-time modeling
+as an iterative error-feedback inference process,
+in which discrepancies between internally recon-
+structed trajectories and asynchronous observations
+are explicitly reused to revise latent states, rather
+than serving only as optimization losses.
+2) We develop a backbone-agnostic predictive coding
+mechanism that constructs masked signed residu-
+als from cached trajectories and injects them into
+continuous-time state recognition. We instantiate
+this mechanism in both event-driven ODE-RNN
+and latent-variable Latent ODE, demonstrating its
+applicability to distinct continuous-time inference
+paradigms.
+3) We evaluate PCD on forecasting and trajectory re-
+covery tasks across simulated, clinical, motion, me-
+teorological, and regular forecasting benchmarks,
+showing that error feedback provides additional
+benefits when observations impose strong con-
+straints on latent dynamics.
+The rest of this paper is organized as follows. Section 2
+reviews irregular time-series models and predictive cod-
+ing methods. Section 3 presents PCD, including residual
+construction, backbone integration, optimization, and cache
+update. Section 4 reports experiments and ablation analysis.
+Section 5 concludes and discusses limitations.
+2 RELATEDWORKS
+2.1 Predictive Coding and Predictive-Feedback Learn-
+ing
+Predictive coding models refine internal representations by
+reducing discrepancies between predictions and observa-
+tions. Rao and Ballard proposed a hierarchical framework
+in which prediction errors update internal states across
+representation levels [10]. Friston formulated prediction
+errors within hierarchical generative inference and related
+predictive coding to free-energy minimization and adaptive
+state estimation [11]. These studies indicate that prediction
+errors can provide inference signals beyond conventional
+evaluation metrics.
+Recent work incorporates predictive coding into train-
+able neural architectures. PredNet employs recurrent predic-
+tion and error units for video prediction, where hierarchical
+errors are used to update internal representations [12]. Deep
+predictive coding networks apply top-down predictions and
+bottom-up error propagation to object recognition tasks [13].
+Local recurrent predictive coding networks explicitly model
+interactions between prediction and error units [14]. Predic-
+tive coding has also been studied from perspectives of bio-
+logical plausibility and optimization. Lotter et al. reported
+that prediction-trained recurrent networks reproduce prop-
+erties of biological neural responses [21], while Song et al.
+showed that predictive coding dynamics can approximate
+backpropagation through iterative activity inference [15].
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 3
+Recent works study predictive coding as a learning
+and inference framework. Salvatori et al. analyze predictive
+coding through reverse differentiation over computation
+graphs [16]. Temporal predictive coding applies recurrent
+error correction to sequential memory [17], while goal-
+conditioned predictive coding models trajectory represen-
+tations for offline reinforcement learning [22]. Incremental
+predictive coding investigates optimization stability [18],
+and divide-and-conquer predictive coding formulates pre-
+dictive coding within a structured Bayesian inference frame-
+work [19]. Other studies examine optimization behavior
+and predictive feedback mechanisms [20], [23], [24]. These
+methods focus on representation learning, optimization, and
+specific prediction tasks. They provide limited mechanisms
+for refining continuous latent trajectories under irregular ob-
+servations, where prediction errors can provide additional
+signals for state recognition.
+2.2 Continuous-Time Modeling for Irregular Observa-
+tions
+Continuous-time neural models represent systems whose
+dynamics evolve between observations. Neural ODE in-
+troduces differential equations into neural networks and
+enables latent state evaluation at arbitrary timestamps [3].
+Latent ODE applies this formulation to irregular sequences
+by learning latent initial states and generating continuous
+trajectories [4]. ODE-RNN combines recurrent observation
+updates with continuous latent propagation for irregular
+events [4]. GRU-ODE-Bayes incorporates probabilistic state
+updates upon new observations to model uncertainty in
+sparse measurements [5].
+Several studies enhance continuous-time models by in-
+troducing additional temporal representations and dynamic
+mechanisms. Neural CDE models irregular observations as
+continuous control paths and infers hidden dynamics from
+the resulting trajectories [6]. Neural SDE introduces stochas-
+tic differential equations to model uncertainty in partially
+observed systems [25]. Continuous recurrent units separate
+irregular time evolution from recurrent updates [9]. Neu-
+ral flows model latent transformations through continuous
+flows and improve latent state propagation [26]. ContiF-
+ormer integrates Transformer architectures with continuous-
+time attention to model interactions among irregular obser-
+vations [7].
+Recent methods introduce additional structures for irreg-
+ular forecasting. Methods based on trajectory reconstruction
+use prediction errors to improve latent representations from
+sparse observations [8]. Variants of controlled differential
+equations improve trajectory representation and extrapola-
+tion in irregular forecasting and classification tasks [27], [28].
+Stable stochastic differential equation models analyze con-
+tinuous stochastic dynamics under irregular sampling [29].
+These methods represent irregular trajectories through con-
+tinuous dynamics. Their reconstruction errors are mainly
+used during optimization and provide limited information
+for latent state updates.
+2.3 Observation Representation for Irregular Time Se-
+ries
+Representing incomplete and asynchronous observations
+remains an important problem in irregular time-series mod-
+eling. Early methods handle missing values through re-
+current state correction. GRU-D introduces temporal decay
+factors to model the effects of missing intervals on hidden
+states [1]. BRITS formulates missing-value reconstruction
+through bidirectional recurrent imputation and learns la-
+tent representations during this process [30]. Li and Marlin
+analyze irregular sampling as a missing-data problem and
+demonstrate that timestamps and observation masks pro-
+vide additional information for model learning [2].
+Later methods develop representations designed for ir-
+regular observations. SeFT treats irregular measurements
+as unordered sets and learns permutation-invariant rep-
+resentations [31]. Multi-time attention networks aggregate
+asynchronous measurements at arbitrary query times using
+attention [32]. Raindrop uses graph structures to model
+relationships among variables and observation patterns in
+irregular clinical data [33]. These studies demonstrate that
+observation structures provide additional information for
+modeling irregular time series.
+Recent methods introduce structural models for multi-
+variate irregular forecasting. Graph methods model depen-
+dencies among variables through relational structures. t-
+PatchGNN organizes irregular series into local patches and
+graphs to capture temporal and variable interactions [34].
+HyperIMTS models higher-order variable relations with
+hypergraphs [35]. Hi-Patch introduces hierarchical patch
+representations for irregular multivariate sequences [36].
+Other studies investigate models that capture global tem-
+poral dependencies. Transformer models investigate contin-
+uous attention mechanisms and patch representations for
+irregular prediction [37], [38], [39]. Graph neural network
+methods model multivariate dependencies through rela-
+tional structures and spectral information [40], [41], [42],
+[43], [44]. Recent pretrained models study the use of large
+language models for transferring sequence information to
+irregular forecasting tasks [45], [46], [47]. These methods
+improve the encoding of observations and structural infor-
+mation. However, their inference process primarily relies
+on observed inputs, and the differences between generated
+trajectories and observations are rarely used for iterative
+state refinement.
+3 METHODOLOGY
+As shown in Fig. 1, the continuous-time backbone generates
+a reconstruction trajectory through recognition, latent-state
+propagation, and decoding. PCD stores previous reconstruc-
+tions in a cache using an exponential moving average.
+The PC predictor uses the cached trajectory to generate
+predictions at observed timestamps. The difference between
+internal predictions and observations is masked to retain
+errors only at observed dimensions. The masked error is
+used as feedback during subsequent state estimation.
+During ther-th refinement step, learnable feedback
+weights scale the masked prediction error for each vari-
+able, and the scaled error is concatenated with the original
+observations. The resulting input is provided to the same
+continuous-time backbone, allowing prediction errors to
+influence state recognition during trajectory reconstruction.
+In ODE-RNN, the error signal modulates the hidden-state
+update when an observation event arrives. In Latent ODE,
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 4
+Predictive Coding Dynamics (PCD)
+Standard Reconstruction:
+Refinement Loop
+Irregular Observations: Continuous Dynamics Backbone
+Optimization Targets
+Weights:w(Learning)
+[𝐱𝑖 ,𝐞
+~
+𝑖
+(𝑟),𝐦 𝑖
+𝑝𝑐 ]
+Masked Prediction
+PC Energy Loss
+Augmented Input:
+Reconstruction Loss
+Effective Feedback
+Error Calculation
+(𝑡𝑖 ,𝐱 𝑖 ,𝐦 𝑖 )
+Prediction Error
+(EMA Update)
+Error Constraint
+PC Predictor
+Reconstruction
+Reconstruction
+Observations:
+Target Time
+PC Cache
+Modeling
+Prediction
+Weighted
+Standard
+DecoderEncoder
+Internal
+Refined
+Cached
+𝐩𝑖
+(𝑟)
+𝐘
+^ (𝑟)
+Series
+𝒪
+(e.g., Latent ODE, ODE-RNN)
+𝒪
+𝐂(𝐫−𝟏)
+𝐞
+~
+𝑖
+(𝑟)
+𝐘
+^ (0)
+Fig. 1. Predictive Coding Dynamics (PCD) feedback loop for irregular continuous-time modeling. The backbone reconstructs a trajectory, the PC
+predictor generates predictions from the cached reconstruction, and weighted masked residuals are incorporated into state recognition for the next
+reconstruction.
+it modulates the recognition process that estimates the
+initial latent distribution. The backbone generates a new
+reconstruction and updates the cache for the next internal
+prediction. During training, PCD retains the original re-
+construction objective and introduces an additional energy
+term that constrains weighted prediction errors. PCD com-
+bines trajectory generation, observation comparison, error
+weighting, and state correction while preserving the original
+continuous dynamic propagation. The following sections
+define the problem formulation, introduce the continuous-
+time backbones, describe predictive coding signal construc-
+tion, and present PCD integration and optimization.
+3.1 Problem Definition and Continuous-Time Back-
+bone
+Let the observation set of an irregular multivariate time
+series be
+O={(t i,x i,m i)}T
+i=1,(1)
+wheret i ∈Rdenotes thei-th observation time,x i ∈R D
+denotes aD-dimensional observation vector, andm i ∈
+{0,1} D denotes the observation mask. Ifm i,d = 1, variable
+dis observed at timet i; ifm i,d = 0, the corresponding entry
+is missing. Given a target time set
+Tq ={τ j}Tq
+j=1,(2)
+the model estimates the target statey j ∈R D at anyτ j:
+ˆyj =F Θ(O, τj).(3)
+Here,F Θ denotes the continuous-time reconstruction model
+parameterized byΘ, and ˆyj denotes the prediction at query
+timeτ j.
+The continuous-time backbone describes system dynam-
+ics through a latent state trajectory. Letz(t)∈R H be the
+latent state at timet, whereHis the latent dimension.
+Its evolution is defined by a neural ordinary differential
+equation:
+dz(t)
+dt =f θ
+ 
+z(t)
+
+.(4)
+Here,f θ is the parameterized neural function that defines
+the latent dynamics with parametersθ. Given an initial
+latent statez 0, an ODE solver produces a latent trajectory
+on the target time set:
+z(Tq) = ODESolve(fθ,z 0,T q),(5)
+which is mapped to the observation space by a decoderg ψ:
+ˆY=g ψ
+ 
+z(Tq)
+
+.(6)
+Here, ˆY={ ˆyj}Tq
+j=1, andg ψ denotes the decoder parameter-
+ized byψ.
+In Latent ODE, the initial state is inferred from the
+observation sequence by a recognition network:
+(µ0,σ 0) = Encϕ(U,t),(7)
+z0 =µ 0 +σ 0 ⊙ϵ,ϵ∼ N(0,I).(8)
+Here,Enc ϕ is an encoder with parametersϕ,Udenotes the
+observation input provided to the encoder,t= (t 1, . . . , tT )
+is the observation time sequence, andµ 0 andσ 0 are the
+mean and standard deviation of the initial latent-variable
+distribution, respectively.
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 5
+In ODE-RNN, the hidden state is continuously propa-
+gated by an ODE between adjacent observations and recur-
+rently updated when an observation event arrives:
+˜hi = ODESolve(fθ,h i−1, ti−1, ti),(9)
+hi = GRUϕ(˜hi,U i).(10)
+Here,h i denotes the hidden state after the update at time
+ti, ˜hi denotes the state obtained by continuous propagation
+from the previous hidden state, andU i denotes the input
+representation of thei-th observation event.
+These backbone models provide continuous-time recon-
+struction for irregular time series. In their standard formula-
+tions, the reconstructed trajectory is optimized through like-
+lihood objectives. Prediction errors between reconstructed
+states and observations are not incorporated into the current
+dynamic inference process as feedback. Predictive coding
+refinement incorporates this error into the backbone input,
+allowing continuous-time state estimation to use observa-
+tions and prediction errors.
+3.2 Construction of Predictive Coding Signals
+Predictive coding refinement uses the reconstruction trajec-
+tory from the previous round as the prediction source for
+the current iteration. Let the reconstruction cache obtained
+at roundr−1be
+C(r−1) ={c (r−1)
+i }T
+i=1,(11)
+wherec (r−1)
+i ∈R D denotes the reconstruction stored by
+the model at observation timet i from iterationr−1, andr
+denotes the predictive coding iteration index. The cache is
+detached through the stop-gradient operation, preventing
+gradients from propagating through previous reconstruc-
+tion iterations.
+Given the cached trajectory, the PC predictor generates
+the prediction for iterationr:
+p(r)
+i =P η
+h
+sg
+
+c(r−1)
+i
+
+, ti
+i
+.(12)
+Here,p (r)
+i ∈R D denotes the internal prediction at time
+ti in iterationr,P η denotes the predictive coding network
+parameterized byη,[·,·]denotes feature concatenation, and
+sg(·)denotes the stop-gradient operation. This prediction is
+used to measure the consistency between the reconstructed
+trajectory and observed data during predictive coding re-
+finement.
+When the cache is unavailable, the initial prediction
+is generated using temporal linear interpolation. For an
+interior observation point1< i < T,
+p(0)
+i =α ixi−1 + (1−α i)xi+1,(13)
+αi = ti+1 −t i
+max(ti+1 −t i−1, ϵt) .(14)
+Here,ϵ t = 10 −8 prevents numerical instability caused
+by zero time intervals. Boundary points are initialized
+with neighboring observations, namelyp (0)
+1 =x 2 and
+p(0)
+T =x T−1 . This initialization provides the first prediction
+required for computing prediction errors before a recon-
+struction cache is available.
+Given the observation and prediction, the masked pre-
+diction error is defined as
+e(r)
+i =m i ⊙
+ 
+xi −p (r)
+i
+
+.(15)
+Here,e (r)
+i ∈R D denotes the prediction error at timet i,
+and⊙denotes element-wise multiplication. The maskm i
+restricts the error computation to observed variables, pre-
+venting missing entries from contributing to the feedback
+signal. This error records the deviation between predictions
+and observations across variables and time points.
+Different variables impose different constraints on the
+continuous dynamic state. The implementation introduces
+learnable dimension weightsw= (w 1, . . . , wD)and keeps
+them on the probability simplex during optimization,
+namelyw d ≥0and PD
+d=1 wd = 1. The effective weight
+is defined with a minimum value constraint:
+¯wd =ϵ w + max(1−Dϵ w,0)w d.(16)
+Here,ϵ w is the minimum dimension weight, and¯w d is
+the effective feedback weight for variabled. This constraint
+avoids assigning zero weights to variables with large predic-
+tion errors during predictive coding energy optimization.
+The prediction error provided to the backbone is defined
+as
+˜e(r)
+i =γ e
+
+e(r)
+i ⊙
+√
+D ¯w
+
+,(17)
+where ˜e(r)
+i is the scaled prediction error,γe is the global scal-
+ing coefficient of the error channel, and ¯w= ( ¯w1, . . . ,¯wD).
+The square root is applied element-wise. The factor
+√
+D ¯w
+scales variables according to their weights and maintains
+the error magnitude at a scale comparable to the observation
+input. This weighting mechanism assigns larger feedback
+contributions to variables with greater influence on dynamic
+reconstruction.
+3.3 Predictive Coding Refinement Integrated with
+Continuous-Time Backbones
+PCD incorporates prediction errors into the recognition pro-
+cess of the continuous-time backbone. For ther-th predic-
+tive coding iteration, the original observation and the error
+signal are concatenated as
+xpc,(r)
+i =
+
+xi, ˜e(r)
+i
+
+,(18)
+mpc
+i = [mi,m i],(19)
+and the encoder input is formed as
+Upc,(r)
+i =
+
+xpc,(r)
+i ,m pc
+i
+
+.(20)
+Here,x pc,(r)
+i ∈R 2D contains the observation and prediction
+error,m pc
+i ∈ {0,1} 2D is the corresponding mask, and
+Upc,(r)
+i denotes the input provided to the backbone at time
+ti. The first group of channels contains observations, and
+the second group contains prediction errors with their direc-
+tions and magnitudes. This design incorporates prediction
+errors into state inference during trajectory generation and
+avoids modifying only the decoded trajectory.
+In the ODE-RNN backbone, PCD changes the input of
+the event update:
+˜h(r)
+i = ODESolve
+ 
+fθ,h (r)
+i−1, ti−1, ti
+
+,(21)
+h(r)
+i = GRUϕ
+ ˜h(r)
+i ,U pc,(r)
+i
+
+.(22)
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 6
+Here,h (r)
+i denotes the hidden state after the observation up-
+date at iterationr. BecauseU pc,(r)
+i contains ˜e(r)
+i , the hidden-
+state update depends on observed values and prediction
+errors. The error signal is propagated through subsequent
+continuous evolution and decoding within the backbone.
+In the Latent ODE backbone, PCD modifies the recogni-
+tion input used to estimate the initial latent distribution:
+ 
+µ(r)
+0 ,σ (r)
+0
+
+= Encϕ
+ 
+Upc,(r),t
+
+,(23)
+z(r)
+0 =µ (r)
+0 +σ (r)
+0 ⊙ϵ,
+ϵ∼ N(0,I),
+(24)
+ˆY(r) =g ψ
+
+ODESolve
+ 
+fθ,z (r)
+0 ,T q
+
+.(25)
+Here,U pc,(r) ={U pc,(r)
+i }T
+i=1,µ (r)
+0 andσ (r)
+0 denote the
+mean and standard deviation of the initial latent distribu-
+tion after incorporating prediction errors, and ˆY(r) is the
+reconstruction trajectory obtained at roundr.
+The same predictive coding procedure is applied to both
+ODE-RNN and Latent ODE. Prediction error is incorporated
+into dynamic state estimation as part of the recognition
+input. For ODE-RNN, it is incorporated during hidden-state
+updates at observation events. For Latent ODE, it is incor-
+porated when estimating the initial latent distribution. Both
+backbones follow the same predictive coding procedure:
+C(r−1) →P (r) →E (r) →U pc,(r) → ˆY(r).(26)
+Here,P (r) ={p (r)
+i }T
+i=1 andE (r) ={e (r)
+i }T
+i=1. This proce-
+dure uses reconstruction errors as additional inputs during
+inference, allowing prediction errors to participate in state
+estimation.
+3.4 Optimization Objective and Iterative Reconstruc-
+tion Cache
+Model training retains the original objective of the
+continuous-time backbone. For deterministic ODE-RNN,
+the base objective is the masked Gaussian reconstruction
+loss:
+L0 =− 1
+S
+SX
+s=1
+logp σ
+ 
+Y| ˆY(s)
+,(27)
+whereY={y j}Tq
+j=1 is the target trajectory, ˆY(s) is the
+prediction of thes-th trajectory sample,Sis the number
+of sampled trajectories, andp σ denotes the Gaussian likeli-
+hood whose variance is controlled by the observation noise
+parameterσ.
+For Latent ODE, the objective includes the reconstruc-
+tion likelihood and KL regularization of the initial latent
+distribution:
+L0 =−log
+ SX
+s=1
+exp(ℓs)
+!
++βD KL(qϕ(z0 |U pc)∥p(z 0)),
+(28)
+whereℓ s = logp σ(Y| ˆY(s)),βis the KL coefficient,q ϕ(z0 |
+Upc)is the posterior over the initial latent variable inferred
+by the encoder, andp(z 0)is the prior distribution.
+The predictive coding energy constrains the weighted
+difference between reconstructed trajectories and observed
+targets. The main branch uses reconstruction-error energy:
+Epc =
+SX
+s=1
+TqX
+j=1
+DX
+d=1
+mq
+j,d ¯wd
+ 
+ˆy(s)
+j,d −y j,d
+2
+max
+
+S
+TqX
+j=1
+DX
+d=1
+mq
+j,d,1
+
+
+.(29)
+Here,m q
+j,d is the observation mask for variabledat target
+timeτ j, and¯wd is the effective predictive coding dimension
+weight. This energy term uses the same variable weights
+as the error channel, maintaining consistent weighting be-
+tween optimization and feedback computation.
+The weight of the predictive coding energy is controlled
+by a learnable nonnegative coefficient:
+λpc = softplus(apc),(30)
+wherea pc is an unconstrained scalar parameter. To avoid
+numerical scale imbalance betweenE pc and the base loss,
+the implementation uses a detached scale:
+spc = min
+ 
+sg(L0)
+max
+ 
+sg(Epc),10 −8 ,10 8
+!
+.(31)
+Here,s pc is used only for scale matching, and gradients are
+detached fromL 0 andE pc during this operation.
+The final optimization objective is
+L=L 0 +r pcλpcspcEpc,(32)
+wherer pc is a fixed ratio coefficient for predictive coding
+energy. This objective incorporates prediction errors into
+two parts of the training process. Prediction errors are
+provided as additional inputs during backbone inference
+and are constrained by the energy term during optimization.
+The main branch also includes an output residual cor-
+rection module:
+ˆY(r,+) = ˆY(r)
++γ cRξ
+h
+ˆY(r),P (r),E (r),τ
+i
+,
+(33)
+γc =c c softplus(ac).(34)
+Here,R ξ is a residual correction network with parameters
+ξ,τis the time feature aligned with the prediction grid,
+cc is a fixed scaling coefficient, anda c is a learnable scalar
+parameter. This branch adjusts local output deviations when
+the observation grid and prediction grid are aligned. The
+predictive coding process is primarily implemented through
+backbone inference withU pc as input.
+After each inference iteration, the model updates the
+cache with the current reconstruction:
+¯Y(r) = sg
+ 
+1
+S
+SX
+s=1
+ˆY(r,+,s)
+!
+.(35)
+Here, ¯Y(r) denotes the mean reconstruction trajectory ob-
+tained from sampled predictions. If the previous cache ex-
+ists, the cache is updated by an exponential moving average:
+C(r) =m cC(r−1) + (1−m c) ¯Y(r).(36)
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 7
+Here,m c ∈[0,1)is the cache momentum. If no cache exists,
+the model directly setsC (r) = ¯Y(r). The updatedC (r) is
+used in the next round to generateP (r+1) for subsequent
+predictive coding refinement. The cache and prediction
+error provide information for updating state estimates in
+subsequent continuous-time reconstruction iterations.
+4 EXPERIMENTS
+PCD is evaluated on simulated dynamic systems, real ir-
+regular multivariate time series, and regular-grid forecast-
+ing benchmarks. The experiments evaluate error feedback
+under incomplete histories, sparse trajectory recovery, and
+different domains and sampling patterns. We integrate
+PCD into ODE-RNN and Latent ODE using the original
+continuous-time backbones. This design evaluates the con-
+tribution of prediction errors to state recognition under the
+original model structures. This section introduces the ex-
+perimental setup, presents comparison results, and analyzes
+individual components through ablation studies.
+4.1 Experimental Setup
+The evaluation covers physical dynamics, clinical moni-
+toring, human motion, meteorological observations, and
+general forecasting. Table 1 summarizes the domains, ob-
+servation types, and evaluation tasks of the datasets.
+The MuJoCo data are derived from Hopper dynamics in
+the DeepMind Control Suite and are used for forecasting
+with missing histories and sparse trajectory recovery [48],
+[49]. In the forecasting task, models observe the first 50
+states and predict the next 10 states. Historical observations
+are randomly removed at ratios of 30%, 50%, and 70% to
+evaluate performance with different observation densities.
+In the trajectory recovery task, models reconstruct the full
+continuous sequence from only 10%, 20%, 30%, or 50% of
+the observation points.
+The real-world irregular benchmarks include PhysioNet
+2012, Human Activity, and the United States Historical
+Climatology Network (USHCN) [50], [51], [52]. For Human
+Activity, models predict the next 1,000 milliseconds from the
+first 3,000 milliseconds to evaluate short-term motion fore-
+casting. For USHCN, models predict meteorological states
+for the next month from 24 months of historical records,
+representing long-term environmental variation. PhysioNet
+2012 is used for short-horizon clinical forecasting, where the
+next three timestamps are predicted from 36 hours of sparse
+ICU measurements.
+We additionally include the Darts benchmark for evalu-
+ation under regular sampling [53]. Darts contains regular
+time-series forecasting datasets from different application
+domains, temporal scales, and sampling frequencies. The
+benchmark includes series with periodic patterns, long-term
+trends, and different forecasting difficulties.
+4.2 Main Results
+PCD reduces forecasting errors of continuous-time models
+under incomplete observations, indicating that prediction
+errors can provide additional information for latent state
+refinement. The forecasting experiments evaluate residual
+feedback under different temporal dynamics and observa-
+tion patterns.
+As shown in Table 2, adding PCD reduces the forecasting
+error of ODE-RNN under different levels of missing histor-
+ical observations. In the regular setting, ODE-RNN + PCD
+reduces the MSE from 0.3280 to 0.0047, and it maintains
+an MSE of 0.0080 even when 70% of historical observations
+are removed. The substantial improvement on MuJoCo is
+mainly attributed to the deterministic and smooth nature
+of physical dynamics. In this setting, reconstruction er-
+rors contain informative signals about latent-state deviation
+rather than random observation noise. Therefore, residual
+feedback can effectively guide state correction during infer-
+ence. As observation sparsity increases, the benefit of PCD
+remains because the model can exploit consistency between
+generated trajectories and available observations.
+Table 3 reports lower errors on several real irregular
+forecasting benchmarks after adding PCD. On USHCN,
+PCD improves Latent ODE performance and achieves lower
+errors than the original backbone, while on Human Activity,
+ODE-RNN + PCD obtains the lowest MSE among all com-
+pared methods. The results suggest that residual feedback
+remains applicable across different temporal scales, with
+reconstruction errors providing additional information for
+latent state estimation.
+Table 4 further evaluates PCD under sparse clinical
+forecasting conditions. On PhysioNet 2012, PCD variants
+achieve competitive MAE results, while several methods
+obtain lower MSE values. The gap between MSE and MAE
+suggests that PCD is effective in reducing general prediction
+deviation, while large individual errors caused by abrupt
+physiological changes remain difficult to handle. The fore-
+casting results show that PCD reduces errors for continuous-
+time backbones under several observation settings. The
+limited gain on PhysioNet suggests that residual feedback
+is less beneficial when prediction errors mainly arise from
+irregular physiological variations.
+PCD achieves lower reconstruction errors in sparse tra-
+jectory recovery when observations provide sufficient con-
+straints on the underlying dynamics. Performance decreases
+when interpolation uncertainty becomes large. The interpo-
+lation experiments evaluate prediction-error feedback under
+limited observation settings.
+Table 6 reports lower reconstruction errors on MuJoCo
+after incorporating PCD. At the 50% observation rate, Latent
+ODE (ODE encoder) + PCD reduces the reported error
+from 0.285 to 0.0125 in the table’s10 −2 MSE units. This
+value is lower than the available reported results of the
+compared methods in this setting. Similar error reductions
+are observed at lower observation rates, with Latent ODE
+(ODE encoder) + PCD obtaining values of 0.1867, 0.0792,
+and 0.0648 in the same units under 10%, 20%, and 30%
+observations, respectively. The results suggest that repeated
+comparison between generated trajectories and observa-
+tions contributes to latent trajectory refinement. Under ex-
+tremely sparse conditions, several diffusion models obtain
+lower reconstruction errors than PCD. The two approaches
+rely on different modeling assumptions. Diffusion models
+learn trajectory distributions from data, while PCD updates
+latent states of continuous-time models using observation
+feedback.
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 8
+TABLE 1
+Datasets and Evaluation Tasks
+Dataset Domain Observation Type Task
+MuJoCo [48], [49] Physical simulation Multivariate trajectories Forecasting and
+interpolation
+PhysioNet 2012 [50] Clinical monitoring Irregular ICU measurements Forecasting and
+interpolation
+USHCN [52] Climate monitoring Irregular temperature observations Forecasting
+Human Activity [51] Human sensing Irregular sensor observations Forecasting
+Darts [53] Time series benchmark Multiple regular time series Forecasting
+TABLE 2
+MuJoCo Forecasting with Increasingly Sparse Histories
+Method Regular 30% Dropped 50% Dropped 70% Dropped
+GRU-∆t[54]0.223±0.020 0.198±0.036 0.193±0.015 0.196±0.028
+GRU-D [1]0.578±0.042 0.608±0.032 0.587±0.039 0.579±0.052
+GRU-ODE [5]0.856±0.016 0.857±0.015 0.852±0.015 0.861±0.015
+ODE-RNN [4]0.328±0.225 0.274±0.213 0.237±0.110 0.267±0.217
+Neural CDE [6]0.028±0.002 0.027±0.000 0.027±0.001 0.026±0.001
+ANCDE [55]0.026±0.001 0.025±0.001 0.025±0.001 0.024±0.001
+Latent ODE [4]0.029±0.011 0.056±0.001 0.055±0.004 0.058±0.003
+EXIT [27]0.026±0.000 0.025±0.004 0.026±0.000 0.026±0.001
+LEAP [28]0.022±0.002 0.022±0.001 0.022±0.002 0.022±0.001
+Augmented-ODE [56]0.055±0.004 0.056±0.004 0.057±0.005 0.057±0.005
+ACE-NODE [57]0.039±0.003 0.053±0.007 0.053±0.005 0.052±0.006
+Neural SDE [25]0.028±0.004 0.029±0.001 0.029±0.001 0.027±0.000
+Neural LSDE [29]0.013±0.000 0.014±0.001 0.014±0.0000.013±0.001
+Neural LNSDE [29]0.012±0.001 0.014±0.001 0.014±0.001 0.014±0.000
+Neural GSDE [29]0.013±0.0010.013±0.001 0.013±0.0000.014±0.000
+KRNO [58]0.007±0.002 0.008±0.002 0.0114±0.004 0.0115±0.002
+ODE-RNN + PCD (Ours)0.0047±0.0007 0.0051±0.0002 0.0055±0.0008 0.0080±0.0020
+Latent ODE (RNN enc.) + PCD (Ours)0.0075±0.00080.0138±0.0005 0.0210±0.0052 0.0312±0.0124
+Latent ODE (ODE enc.) + PCD (Ours)0.0081±0.0026 0.0136±0.0028 0.0151±0.0018 0.0189±0.0063
+The task predicts the next 10 states from the first 50 states of Hopper trajectories, with 0%, 30%, 50%, or 70% of historical observations removed.
+Values are test MSE (mean±standard deviation over three random seeds); lower is better. Baseline results are taken from Table 5 of [58], following
+the MuJoCo setting in Stable Neural SDEs [29]. PCD results use the same setting. The best, second-best, and third-best means in each column are
+marked in bold, underlined, and italicized, respectively.
+Table 5 evaluates PhysioNet interpolation, which recon-
+structs missing clinical measurements from irregular ICU
+observations. Clinical interpolation contains larger varia-
+tions among individual trajectories and less predictable
+state transitions than the simulated MuJoCo dynamics. The
+PCD variants obtain higher errors than several interpolation
+methods on this dataset, indicating that additional modeling
+components may be required when observations provide
+limited constraints. The results suggest that PCD is more
+suitable for continuous systems with relatively stable dy-
+namics. Recovery tasks with strong stochastic variations
+may require additional uncertainty modeling.
+Additional experiments on regularly sampled Darts
+benchmarks are reported in Section S1 and Table S1 of the
+supplementary material.
+4.3 Ablation Analysis
+The performance of PCD is primarily associated with its
+residual feedback pathway. Table 7, Fig. 2, and Fig. 3
+evaluate individual components and illustrate changes in
+trajectory estimation after applying feedback.
+Fig. 2. Visualization of predictive coding refinement on a synthetic one-
+dimensional trajectory. (a) Ground truth, Latent ODE baseline, and PCD-
+refined trajectories, with observations and a local zoom. (b) Absolute
+prediction errors of the baseline and PCD. PCD reduces the prediction
+deviation and follows the reference dynamics more closely.
+Without the error feedback module, the forecasting MSE
+increases to 0.2210 and 0.2490 under 50% and 70% history
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 9
+TABLE 3
+Irregular Forecasting on USHCN and Human Activity
+USHCN Human Activity
+Method MSE (×10 −1) MAE (×10 −1) MSE (×10 −3) MAE (×10 −2)
+GRU-D [1]5.54±0.38 3.40±0.28 2.94±0.05 3.51±0.06
+CRU [9]6.09±0.17 3.54±0.18 6.97±0.78 6.30±0.47
+Crossformer [59]5.25±0.04 3.27±0.09 4.29±0.20 4.89±0.17
+Latent ODE [4]5.62±0.03 3.60±0.12 3.34±0.11 3.94±0.12
+DLinear [38]6.21±0.00 3.88±0.02 4.03±0.01 4.21±0.01
+TimesNet [60]5.58±0.05 3.60±0.04 3.12±0.01 3.56±0.02
+PatchTST [39]5.75±0.01 3.57±0.02 4.29±0.14 4.80±0.09
+Graph WaveNet [40]5.29±0.04 3.16±0.09 2.89±0.03 3.40±0.05
+MTCNN [41]5.39±0.05 3.34±0.02 3.03±0.03 3.53±0.03
+StemGNN [42]5.75±0.09 3.40±0.09 8.81±0.37 6.90±0.02
+CrossGNN [43]5.66±0.04 3.53±0.05 3.03±0.10 3.48±0.08
+FourierGNN [44]5.82±0.06 3.62±0.07 2.99±0.02 3.42±0.02
+SeFT [31]5.80±0.19 3.70±0.11 12.20±0.17 8.43±0.05
+Raindrop [33]5.78±0.22 3.67±0.17 14.92±0.14 9.45±0.05
+Warpformer [61]5.25±0.05 3.23±0.052.79±0.04 3.39±0.03
+mTAND [32]5.33±0.05 3.26±0.10 3.22±0.07 3.81±0.07
+Neural Flow [26]5.35±0.05 3.25±0.05 4.05±0.13 4.36±0.09
+T-PatchGNN [34]5.00±0.04 3.08±0.04 2.66±0.03 3.15±0.02
+KRNO [58]4.95±0.083.06±0.08 2.85±0.03 3.46±0.02
+ODE-RNN + PCD (Ours)5.1527±0.0515 2.9887±0.0261 2.616±0.0503.180±0.085
+Latent ODE (RNN enc.) + PCD (Ours)5.0995±0.03173.0224±0.05234.429±0.175 4.733±0.124
+Latent ODE (ODE enc.) + PCD (Ours)5.0379±0.03342.9527±0.03183.203±0.127 3.789±0.153
+USHCN evaluates meteorological forecasting from historical climate records; Human Activity evaluates motion forecasting from irregular sensor
+observations. Values are mean±standard deviation over three random seeds, with scale factors shown in the column headers; lower is better.
+Baseline results are taken from Table 4 of [58]. PCD results use the same setting. The best, second-best, and third-best means in each metric column
+are marked in bold, underlined, and italicized, respectively.
+TABLE 4
+Short-Horizon Clinical Forecasting on PhysioNet 2012
+Method MSE MAE
+PrimeNet [62]0.7953±0.0000 0.6859±0.0001
+NeuralFlows [26]0.4056±0.0033 0.4466±0.0027
+CRU [9]0.6179±0.0045 0.5778±0.0031
+mTAN [32]0.3809±0.0043 0.4291±0.0035
+SeFT [31]0.7721±0.0021 0.6760±0.0029
+GNeuralFlow [63]0.8207±0.0310 0.6759±0.0100
+GRU-D [1]0.3419±0.0029 0.3992±0.0011
+Raindrop [33]0.3478±0.0019 0.4044±0.0020
+Warpformer [61]0.3056±0.00110.3661±0.0016
+tPatchGNN [34]0.3133±0.0053 0.3697±0.0049
+GraFITi [64]0.3075±0.00150.3637±0.0036
+Hi-Patch [36]0.3071±0.0029 0.3675±0.0042
+KAFNet [65]0.3164±0.0028 0.3715±0.0038
+APN [66]0.3093±0.0011 0.3650±0.0026
+TFMixer [67]0.3118±0.0023 0.3576±0.0019
+ODE-RNN + PCD
+(Ours)
+0.395433±0.0011470.317790±0.000697
+Latent ODE (RNN
+enc.) + PCD (Ours)
+0.397631±0.0023530.320536±0.001729
+Latent ODE (ODE
+enc.) + PCD (Ours)
+0.398001±0.002584 0.318925±0.001646
+The task predicts the next three timestamps from 36 hours of sparse ICU
+observations. Baseline results are taken from Table 1 of TFMixer [67].
+Values are mean±standard deviation over three random seeds; lower
+is better. The best, second-best, and third-best means in each metric
+column are marked in bold, underlined, and italicized, respectively.
+TABLE 5
+PhysioNet 2012 Interpolation with Irregular Observations
+Method MSE (×10 −3) MAE (×10 −2)
+Trans-mean [66]7.76±0.18 4.92±0.07
+GRU-D [1]6.18±0.23 4.35±0.06
+SeFT [31]9.46±0.12 5.51±0.12
+Raindrop [33]10.65±0.12 5.80±0.07
+Warpformer [61]6.37±0.34 4.43±0.20
+mTAND [32]5.65±0.08 4.18±0.07
+Latent ODE [4]6.84±0.34 4.67±0.14
+Neural Flow [26]6.77±0.06 4.60±0.07
+CRU [9]10.30±0.10 5.47±0.05
+t-PatchGNN [34]4.75±0.03 3.59±0.03
+FPT [47]12.24±0.07 5.77±0.12
+Time-LLM [45]12.43±0.08 6.00±0.12
+ISTS-PLM-S [46]7.74±0.35 5.02±0.16
+ISTS-PLM-V [46]7.12±0.30 4.58±0.08
+ISTS-PLM [46]4.55±0.08 3.37±0.02
+ODE-RNN + PCD (Ours)6.81±0.04 4.45±0.02
+Latent ODE (RNN enc.) + PCD (Ours)6.58±0.32 4.44±0.14
+Latent ODE (ODE enc.) + PCD (Ours)7.00±0.11 4.73±0.12
+The task reconstructs masked clinical measurements from sparse ICU
+observations. Baseline results are taken from Table 3 of [46]. Values are
+mean±standard deviation over three random seeds, with scale factors
+shown in the column headers; lower is better. The best, second-best,
+and third-best means in each column are marked in bold, underlined,
+and italicized, respectively.
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 10
+TABLE 6
+MuJoCo Trajectory Interpolation at Different Observation Rates
+MSE (×10−2)
+Method 10% Observed 20% Observed 30% Observed 50% Observed
+RNN∆t[4]2.454 1.714 1.250 0.785
+RNN GRU-D [1]1.968 1.421 1.134 0.748
+ODE-RNN [4]1.647 1.209 0.986 0.665
+ODE-RNN + STEER [68]1.528 1.090 0.796 0.603
+RNN-VAE [4]6.514 6.408 6.305 6.100
+Latent ODE (RNN enc.) [4]2.477 0.578 2.768 0.447
+Latent ODE (ODE enc.) [4]0.360 0.295 0.300 0.285
+Latent ODE (RNN enc.) + STEER [68]2.310 0.561 2.534 0.386
+Latent ODE (ODE enc.) + STEER [68]0.230 0.235 0.246 0.210
+Latent ODE + ACA [69]0.310 0.270—0.260
+Latent ODE + MALI [70]0.350 0.270—0.260
+NAOMI [71]0.442 0.232 0.146 0.093
+NRTSI [72]0.406 0.122 0.0630.026
+Neural CDE [6]1.352 1.071 0.835—
+CSDI [73]0.4840.0610.024—
+SSSDS4 [74]0.190 0.100 0.059—
+Diffusion-TS [75]0.073 0.043 0.037—
+SSD-TS [76]0.065 0.03160.027 —
+ODE-RNN + PCD (Ours)1.0772 0.9119 0.7900 0.5384
+Latent ODE (RNN enc.) + PCD (Ours)0.2060 0.0920 0.0840 0.0170
+Latent ODE (ODE enc.) + PCD (Ours)0.18670.0792 0.06480.0125
+The task reconstructs full trajectories from 10%, 20%, 30%, or 50% observed time points. Each entry represents MSE in units of10 −2; lower is
+better. RNN and ODE backbone results are taken from Table 3 of [4]. STEER, ACA, and MALI results are attributed to [68], [69], [70], respectively.
+Other interpolation results are collected from Table 4 of [75] and Table 2 of [76]. PCD results use the same observation rates. — indicates an
+unavailable reported result. The best, second-best, and third-best available results in each column are marked in bold, underlined, and italicized,
+respectively.
+dropping, respectively, which is close to the original ODE-
+RNN performance. Adding only the error feedback channel
+reduces these errors to 0.0189 and 0.0295. The ablation re-
+sults reveal that the major performance gain originates from
+incorporating residual information into the inference path-
+way rather than merely adding additional regularization.
+This indicates that prediction errors function as an active
+state estimation signal instead of only a training objective.
+The cache, energy constraint, variable weighting, and
+output correction modules provide additional reductions in
+prediction error and adjust the contribution of different vari-
+ables during refinement. The complete PCD model obtains
+MSE values of 0.0047, 0.0055, and 0.0080 under 0%, 50%,
+and 70% history dropping, respectively. Fig. 2 illustrates
+the reduction of trajectory deviations after applying PCD.
+Fig. 3 shows the reconstructed trajectories under sparse
+observations. The results show that prediction errors are in-
+corporated into latent state estimation and are used during
+continuous-time inference.
+The following ablation experiments evaluate residual
+representations and feedback configurations in PCD. Table 8
+compares different error signal formulations. The signed
+residual provides the lowest forecasting error among the
+evaluated variants. Removing the error input increases the
+MSE to 0.2210. Shuffled residuals reduce the error compared
+with no error input, but the temporal and variable corre-
+spondence is lost. Prediction-only input produces higher
+errors than residual feedback because it lacks the deviation
+information between predictions and observations. Squared
+and absolute errors yield higher errors because they remove
+the directional information in residuals used for latent state
+adjustment.
+Table 9 evaluates the location of residual feedback. In-
+troducing residual information into the recognition process
+yields lower errors than applying output correction alone.
+This suggests that refining the inferred state before dynamic
+propagation is more effective under the evaluated settings.
+Additional cache-strategy comparisons and relative MSE
+reductions are reported in Sections S2–S3 and Tables S2–S3
+of the supplementary material.
+5 CONCLUSION
+Real-world dynamic systems often produce sparse and ir-
+regular observations. Conventional continuous-time models
+typically perform forward state propagation and generate
+predictions without incorporating prediction errors into tra-
+jectory estimation. Under this formulation, initial estimation
+errors may accumulate during long-horizon prediction. This
+paper proposes Predictive Coding Dynamics (PCD) to incor-
+porate prediction-error feedback into continuous-time infer-
+ence. PCD stores previous reconstruction trajectories, gener-
+ates predictions at observation times, constrains prediction
+errors through an energy term, and provides these errors
+as additional inputs to the continuous-time backbone. This
+design incorporates prediction errors into state estimation
+by comparing reconstructed trajectories with observations.
+Experimental results show that error feedback reduces
+prediction errors for the evaluated continuous-time archi-
+tectures. ODE-RNN and Latent ODE obtain lower errors on
+simulated dynamics, clinical forecasting, and meteorological
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 11
+TABLE 7
+Core Component Ablation on MuJoCo with the ODE-RNN Backbone
+Forecasting MSE Reconstruction MSE (×10 −2)
+Variant 0% Dropped 50% Dropped 70% Dropped 10% Observed 30% Observed
+ODE-RNN Backbone0.3280±0.0220 0.2370±0.0180 0.2670±0.0250 1.647±0.061 0.986±0.038
+w/o Error Feedback0.2860±0.0190 0.2210±0.0170 0.2490±0.0220 1.582±0.056 0.951±0.034
+Error Feedback Only0.0118±0.0014 0.0189±0.0021 0.0295±0.0038 1.284±0.045 0.872±0.030
+w/o Cache0.0096±0.0011 0.0148±0.0017 0.0224±0.0030 1.226±0.042 0.849±0.027
+w/o Energy0.0074±0.0009 0.0102±0.0013 0.0157±0.0025 1.168±0.038 0.823±0.025
+w/o Variable Weight0.0063±0.0008 0.0081±0.0010 0.0119±0.0022 1.124±0.035 0.807±0.023
+w/o Output Correction0.0052±0.0007 0.0062±0.0009 0.0091±0.0021 1.095±0.033 0.798±0.022
+Full PCD0.0047±0.0007 0.0055±0.0008 0.0080±0.0020 1.077±0.031 0.790±0.021
+Forecasting columns report test MSE under 0%, 50%, and 70% history dropping. Reconstruction columns report test MSE in units of10 −2 with
+10% and 30% observed time points. Values are mean±standard deviation over three random seeds; lower is better. The best result in each column
+is marked in bold. “w/o” denotes removal of the indicated component.
+(a) Latent ODE with an ODE encoder.
+ (b) ODE-RNN.
+Fig. 3. Trajectory refinement under sparse observations. Snapshots compare the ground truth, backbone predictions, and successive refinement
+configurations. Full PCD produces states closer to the ground truth than the corresponding backbone predictions in the illustrated examples.
+TABLE 8
+Effect of the Prediction-Error Signal Form
+Error-Signal Input
+Forecast MSE
+50% Dropped
+No error input0.2210±0.0170
+Shuffled error0.1560±0.0130
+Prediction only0.0328±0.0031
+Squared error0.0117±0.0015
+Absolute error0.0094±0.0012
+Signed error0.0055±0.0008
+MuJoCo forecasting with 50% history dropping. Shuffled error disrupts
+temporal and variable correspondence. Values are mean±standard
+deviation over three random seeds; lower is better. The best result is
+marked in bold.
+TABLE 9
+Effect of Prediction-Error Injection Location on MuJoCo
+Injection Scheme
+Forecast MSE
+50% Dropped
+Reconstruction MSE
+(×10−2)
+20% Observed
+Backbone0.2370±0.0180 1.209±0.046
+Loss only0.0824±0.0068 1.078±0.039
+Output correction only0.0465±0.0042 0.991±0.034
+Encoder feedback only0.0062±0.0009 0.927±0.031
+Encoder feedback + output
+correction
+0.0055±0.0008 0.912±0.029
+Forecasting uses 50% history dropping; reconstruction uses 20% ob-
+served time points. Values are mean±standard deviation over three
+random seeds; lower is better. The best result in each column is marked
+in bold.
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 12
+forecasting tasks after incorporating PCD. The error reduc-
+tions are more apparent under sparse observation settings,
+where forward propagation produces larger trajectory de-
+viations. PCD uses prediction errors from the model itself
+as additional feedback signals during continuous state in-
+ference, without introducing graph structures or additional
+attention modules.
+The current predictive coding implementation has limi-
+tations related to the interpretation of prediction errors. The
+feedback signal directly uses residuals between predictions
+and observations, which may combine true state drift with
+sensor noise, anomalies, and random perturbations. Such
+mixed errors may contain both persistent deviations and
+transient noise, making error interpretation during state
+updates difficult. Although variable weighting adjusts the
+feedback contribution of each variable, it does not fully
+capture complex error structures, including dependencies
+among coupled variables and temporal misalignment across
+different scales. Performance is also constrained by the rep-
+resentational capacity of the underlying continuous dynam-
+ics. For highly nonstationary systems with long unobserved
+intervals, prediction errors may provide limited informa-
+tion, and the model relies mainly on backbone propagation.
+Several directions remain for future investigation. One
+direction is to develop predictive coding modules that
+model uncertainty probabilistically. Modeling errors as dis-
+tributions may help separate observation noise from state
+drift and improve performance under noisy observations.
+Another direction is to model hierarchical and cross-variable
+dependencies in feedback signals. Multi-level predictive
+coding structures may support different correction pro-
+cesses for slowly varying states and short-term fluctuations.
+Future studies may integrate prediction-error feedback with
+state space models, diffusion generation models, and pre-
+trained time-series models to evaluate its performance on
+larger sequence modeling tasks.
+This work provides another perspective on irregular
+time-series modeling. Recent studies have mainly focused
+on developing encoders and continuous operators for map-
+ping sparse inputs to future states. Our results show that
+discrepancies between reconstructed trajectories and obser-
+vations provide additional information for state estimation.
+Representing these discrepancies as feedback allows dy-
+namic models to update state estimates during inference.
+Future forecasting systems may incorporate prediction-error
+feedback to update internal states according to new obser-
+vations.
+ACKNOWLEDGMENT
+This work was supported by the National Science Fund
+for Excellent Young Scholars (Overseas) under Grant
+KZ37117501; the National Natural Science Foundation of
+China under Grant 62306024; the National Cyber Security-
+National Science and Technology Major Project under Grant
+2025ZD1503602; the New Generation Artificial Intelligence-
+National Science and Technology Major Project under
+Grants 2026ZD0128000 and 2026ZD0128003; the Fundamen-
+tal Research Funds for the Central Universities; and the
+Beijing Advanced Innovation Center for Future Blockchain
+and Privacy Computing.
+REFERENCES
+[1] Z. Che, S. Purushotham, K. Cho, D. Sontag, and Y. Liu, “Recurrent
+neural networks for multivariate time series with missing values,”
+Sci. Rep., vol. 8, no. 1, 2018, art. no. 6085. doi: 10.1038/s41598-018-
+24271-9.
+[2] S. C.-X. Li and B. Marlin, “Learning from irregularly-sampled
+time series: a missing data perspective,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 119, 2020, pp. 5937–5946. [Online]. Available:
+https://proceedings.mlr.press/v119/li20k.html
+[3] R. T. Q. Chen, Y. Rubanova, J. Bettencourt, and D. K. Duvenaud,
+“Neural ordinary differential equations,” inAdvances in Neural
+Information Processing Systems, vol. 31, 2018. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2018/
+hash/69386f6bb1dfed68692a24c8686939b9-Abstract.html
+[4] Y. Rubanova, R. T. Q. Chen, and D. K. Duvenaud,
+“Latent ordinary differential equations for irregularly-
+sampled time series,” inAdvances in Neural Information
+Processing Systems, vol. 32, 2019. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2019/
+hash/42a6845a557bef704ad8ac9cb4461d43-Abstract.html
+[5] E. D. Brouwer, J. Simm, A. Arany, and Y. Moreau, “GRU-ODE-
+Bayes: continuous modeling of sporadically-observed time series,”
+inAdvances in Neural Information Processing Systems, vol. 32, 2019.
+[Online]. Available: https://proceedings.neurips.cc/paper/2019/
+hash/455cb2657aaa59e32fad80cb0b65b9dc-Abstract.html
+[6] P . Kidger, J. Morrill, J. Foster, and T. Lyons, “Neural controlled
+differential equations for irregular time series,” inAdvances in
+Neural Information Processing Systems, vol. 33, 2020, pp. 6696–6707.
+[Online]. Available: https://proceedings.neurips.cc/paper/2020/
+hash/4a5876b450b45371f6cfe5047ac8cd45-Abstract.html
+[7] Y. Chen, K. Ren, Y. Wang, Y. Fang, W. Sun, and D. Li,
+“ContiFormer: Continuous-time transformer for irregular time
+series modeling,” inAdvances in Neural Information Processing
+Systems, vol. 36, 2023, pp. 47 143–47 175. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+9328208f88ec69420031647e6ff97727-Abstract-Conference.html
+[8] J. Liu, M. Cao, and S. Chen, “Beyond observations: reconstruction
+error-guided irregularly sampled time series representation
+learning,” inProc. AAAI Conf. Artif. Intell., vol. 40, no. 28, 2026,
+pp. 23 712–23 720. [Online]. Available: https://ojs.aaai.org/index.
+php/AAAI/article/download/39545/43506
+[9] M. Schirmer, M. Eltayeb, S. Lessmann, and M. Rudolph,
+“Modeling irregular time series with continuous recurrent units,”
+inProc. Int. Conf. Mach. Learn. (ICML), ser. Proceedings of Machine
+Learning Research, vol. 162, 2022, pp. 19 388–19 405. [Online].
+Available: https://proceedings.mlr.press/v162/schirmer22a.html
+[10] R. P . N. Rao and D. H. Ballard, “Predictive coding in the visual cor-
+tex: a functional interpretation of some extra-classical receptive-
+field effects,”Nat. Neurosci., vol. 2, no. 1, pp. 79–87, 1999, doi:
+10.1038/4580.
+[11] K. Friston, “A theory of cortical responses,”Philos. Trans. R.
+Soc. B, Biol. Sci., vol. 360, no. 1456, pp. 815–836, 2005, doi:
+10.1098/rstb.2005.1622.
+[12] W. Lotter, G. Kreiman, and D. Cox, “Deep predictive coding
+networks for video prediction and unsupervised learning,” in
+Proc. Int. Conf. Learn. Represent. (ICLR), 2017. [Online]. Available:
+https://arxiv.org/abs/1605.08104
+[13] H. Wen, K. Han, J. Shi, Y. Zhang, E. Culurciello, and Z. Liu, “Deep
+predictive coding network for object recognition,” inProc. Int.
+Conf. Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 80, 2018, pp. 5266–5275. [Online]. Available:
+https://proceedings.mlr.press/v80/wen18a.html
+[14] K. Han, H. Wen, Y. Zhang, D. Fu, E. Culurciello, and
+Z. Liu, “Deep predictive coding network with local recurrent
+processing for object recognition,” inAdvances in Neural
+Information Processing Systems, vol. 31, 2018. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2018/
+hash/1c63926ebcabda26b5cdb31b5cc91efb-Abstract.html
+[15] Y. Song, T. Lukasiewicz, Z. Xu, and R. Bogacz, “Can the brain
+do backpropagation?—exact implementation of backpropagation
+in predictive coding networks,” inAdvances in Neural Information
+Processing Systems, vol. 33, 2020, pp. 22 566–22 579. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2020/
+hash/fec87a37cdeec1c6ecf8181c0aa2d3bf-Abstract.html
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 13
+[16] T. Salvatori, Y. Song, Z. Xu, T. Lukasiewicz, and R. Bogacz,
+“Reverse differentiation via predictive coding,” inProc. AAAI
+Conf. Artif. Intell., vol. 36, no. 7, 2022, pp. 8150–8158, doi:
+10.1609/aaai.v36i7.20788.
+[17] M. Tang, H. Barron, and R. Bogacz, “Sequential
+memory with temporal predictive coding,” in
+Advances in Neural Information Processing Systems,
+vol. 36, 2023, pp. 44 341–44 355. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+8a8b9c7f979e8819a7986b3ef825c08a-Abstract-Conference.html
+[18] T. Salvatoriet al., “A stable, fast, and fully automatic
+learning algorithm for predictive coding networks,” inProc.
+Int. Conf. Learn. Represent. (ICLR), 2024. [Online]. Available:
+https://openreview.net/pdf?id=RyUvzda8GH
+[19] E. Sennesh, H. Wu, and T. Salvatori, “Divide-and-
+conquer predictive coding: a structured Bayesian inference
+algorithm,” inAdvances in Neural Information Processing
+Systems, vol. 37, 2024, pp. 48 599–48 627. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2024/hash/
+572a6f16ec44f794fb3e0f8a310acbc6-Abstract-Conference.html
+[20] S. Gunasekaranet al., “A predictive approach to enhance time-
+series forecasting,”Nat. Commun., vol. 16, 2025, art. no. 8645. doi:
+10.1038/s41467-025-63786-4.
+[21] W. Lotter, G. Kreiman, and D. Cox, “A neural network trained
+for prediction mimics diverse features of biological neurons and
+perception,”Nat. Mach. Intell., vol. 2, no. 4, pp. 210–219, 2020, doi:
+10.1038/s42256-020-0170-9.
+[22] Z. Zeng, C. Zhang, S. Wang, and C. Sun, “Goal-
+conditioned predictive coding for offline reinforcement
+learning,” inAdvances in Neural Information Processing
+Systems, vol. 36, 2023, pp. 25 528–25 548. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+51053d7b8473df7d5a2165b2a8ee9629-Abstract-Conference.html
+[23] F. Innocenti, E. M. Achour, R. Singh, and C. L. Buckley,
+“Only strict saddles in the energy landscape of predictive
+coding networks?” inAdvances in Neural Information Processing
+Systems, vol. 37, 2024, pp. 53 649–53 683. [Online]. Available:
+https://arxiv.org/abs/2408.11979
+[24] N. Alonso, J. Krichmar, and E. Neftci, “Understanding and im-
+proving optimization in predictive coding networks,” inProc.
+AAAI Conf. Artif. Intell., vol. 38, no. 10, 2024, pp. 10 812–10 820,
+doi: 10.1609/aaai.v38i10.28954.
+[25] P . Kidger, J. Foster, X. Li, H. Oberhauser, and T. Lyons,
+“Neural SDEs as infinite-dimensional GANs,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 139, 2021, pp. 5453–5463. [Online]. Available:
+https://proceedings.mlr.press/v139/kidger21b.html
+[26] M. Biloš, J. Sommer, S. S. Rangapuram, T. Januschowski,
+and S. Günnemann, “Neural flows: efficient alternative to
+neural ODEs,” inAdvances in Neural Information Processing
+Systems, vol. 34, 2021, pp. 21 325–21 337. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2021/
+hash/b21f9f98829dea9a48fd8aaddc1f159d-Abstract.html
+[27] S. Y. Jhinet al., “EXIT: extrapolation and interpolation-based neu-
+ral controlled differential equations for time-series classification
+and forecasting,” inProc. ACM Web Conf. (WWW), 2022, pp. 3102–
+3112, doi: 10.1145/3485447.3512030.
+[28] S. Y. Jhin, M. Jo, S. Kook, and N. Park, “Learnable path in neural
+controlled differential equations,” inProc. AAAI Conf. Artif. Intell.,
+vol. 37, no. 7, 2023, pp. 8014–8022, doi: 10.1609/aaai.v37i7.25969.
+[29] Y. Oh, D.-Y. Lim, and S. Kim, “Stable neural stochastic differential
+equations in analyzing irregular time series data,” inProc.
+Int. Conf. Learn. Represent. (ICLR), 2024. [Online]. Available:
+https://openreview.net/pdf?id=4VIgNuQ1pY
+[30] W. Cao, D. Wang, J. Li, H. Zhou, L. Li, and Y. Li, “BRITS:
+bidirectional recurrent imputation for time series,” inAdvances in
+Neural Information Processing Systems, vol. 31, 2018. [Online]. Avail-
+able: https://proceedings.neurips.cc/paper_files/paper/2018/
+hash/734e6bfcd358e25ac1db0a4241b95651-Abstract.html
+[31] M. Horn, M. Moor, C. Bock, B. Rieck, and K. Borgwardt,
+“Set functions for time series,” inProc. Int. Conf. Mach.
+Learn. (ICML), ser. Proceedings of Machine Learning Research,
+vol. 119, 2020, pp. 4353–4363. [Online]. Available: https:
+//proceedings.mlr.press/v119/horn20a.html
+[32] S. N. Shukla and B. M. Marlin, “Multi-time attention
+networks for irregularly sampled time series,” inProc.
+Int. Conf. Learn. Represent. (ICLR), 2021. [Online]. Available:
+https://openreview.net/pdf?id=mXbhcalKnYM
+[33] X. Zhang, M. Zeman, T. Tsiligkaridis, and M. Zitnik, “Graph-
+guided network for irregularly sampled multivariate time series,”
+inProc. Int. Conf. Learn. Represent. (ICLR), 2022. [Online]. Available:
+https://openreview.net/pdf?id=Kwm8I7dU-l5
+[34] W. Zhang, C. Yin, H. Liu, X. Zhou, and H. Xiong,
+“Irregular multivariate time series forecasting: a transformable
+patching graph neural networks approach,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 235, 2024, pp. 60 179–60 196. [Online]. Available:
+https://proceedings.mlr.press/v235/zhang24bw.html
+[35] B. Li, Y. Luo, Z. Liu, J. Zheng, J. Lv, and Q. Ma, “HyperIMTS:
+hypergraph neural network for irregular multivariate time
+series forecasting,” inProc. Int. Conf. Mach. Learn. (ICML), ser.
+Proceedings of Machine Learning Research, vol. 267, 2025, pp.
+35 502–35 518. [Online]. Available: https://proceedings.mlr.press/
+v267/li25bl.html
+[36] Y. Luo, B. Zhang, Z. Liu, and Q. Ma, “Hi-Patch: hierarchical
+patch GNN for irregular multivariate time series,” inProc. Int.
+Conf. Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 267, 2025, pp. 41 494–41 519. [Online]. Available:
+https://proceedings.mlr.press/v267/luo25r.html
+[37] Z. Huet al., “IMTS is worth time×channel patches: Visual masked
+autoencoders for irregular multivariate time series prediction,” in
+Proc. Int. Conf. Mach. Learn. (ICML), ser. Proceedings of Machine
+Learning Research, vol. 267, 2025, pp. 24 805–24 822. [Online].
+Available: https://proceedings.mlr.press/v267/hu25y.html
+[38] A. Zeng, M. Chen, L. Zhang, and Q. Xu, “Are transform-
+ers effective for time series forecasting?” inProc. AAAI Conf.
+Artif. Intell., vol. 37, no. 9, 2023, pp. 11 121–11 128, doi:
+10.1609/aaai.v37i9.26317.
+[39] Y. Nie, N. H. Nguyen, P . Sinthong, and J. Kalagnanam,
+“A time series is worth 64 words: long-term forecasting
+with transformers,” inProc. Int. Conf. Learn. Represent.
+(ICLR), 2023. [Online]. Available: https://openreview.net/pdf/
+2e4e6db8733d24f382a7e57c9b3d53d7e0061ade.pdf
+[40] Z. Wu, S. Pan, G. Long, J. Jiang, and C. Zhang, “Graph WaveNet
+for deep spatial-temporal graph modeling,” inProc. Int. Joint
+Conf. Artif. Intell. (IJCAI), 2019, pp. 1907–1913, doi: 10.24963/ij-
+cai.2019/264.
+[41] Z. Wu, S. Pan, G. Long, J. Jiang, X. Chang, and C. Zhang, “Connect-
+ing the dots: multivariate time series forecasting with graph neural
+networks,” inProc. ACM SIGKDD Conf. Knowl. Discovery Data
+Mining (KDD), 2020, pp. 753–763, doi: 10.1145/3394486.3403118.
+[42] D. Caoet al., “Spectral temporal graph neural network for
+multivariate time-series forecasting,” inAdvances in Neural
+Information Processing Systems, vol. 33, 2020, pp. 17 766–17 778.
+[Online]. Available: https://proceedings.neurips.cc/paper/2020/
+hash/cdf6581cb7aca4b7e19ef136c6e601a5-Abstract.html
+[43] Q. Huanget al., “CrossGNN: confronting noisy multivariate time
+series via cross interaction refinement,” inAdvances in Neural
+Information Processing Systems, vol. 36, 2023, pp. 46 885–46 902, doi:
+10.52202/075280-2031.
+[44] K. Yiet al., “FourierGNN: rethinking multivariate time
+series forecasting from a pure graph perspective,”
+inAdvances in Neural Information Processing Systems,
+vol. 36, 2023, pp. 69 638–69 660. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+dc1e32dd3eb381dbc71482f6a96cbf86-Abstract-Conference.html
+[45] M. Jinet al., “Time-LLM: time series forecasting by reprogramming
+large language models,” inProc. Int. Conf. Learn. Represent.
+(ICLR), 2024. [Online]. Available: https://openreview.net/pdf/
+8004c200eab01b03fd31963c061392535791d8f3.pdf
+[46] W. Zhang, C. Yin, H. Liu, and H. Xiong, “Unleashing the power of
+pre-trained language models for irregularly sampled time series,”
+inProc. ACM SIGKDD Conf. Knowl. Discovery Data Mining (KDD),
+vol. 2, 2025, pp. 3831–3842, doi: 10.1145/3711896.3737171.
+[47] T. Zhou, P . Niu, X. Wang, L. Sun, and R. Jin, “One
+fits all: Power general time series analysis by pretrained
+LM,” inAdvances in Neural Information Processing Systems,
+vol. 36, 2023, pp. 43 322–43 355. [Online]. Available:
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/
+86c17de05579cde52025f9984e6e2ebb-Abstract-Conference.html
+[48] Y. Tassaet al., “DeepMind control suite,” arXiv:1801.00690, 2018.
+[Online]. Available: https://arxiv.org/abs/1801.00690
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 14
+[49] E. Todorov, T. Erez, and Y. Tassa, “MuJoCo: a physics engine
+for model-based control,” inProc. IEEE/RSJ Int. Conf. Intell.
+Robots Syst. (IROS), 2012, pp. 5026–5033. [Online]. Available:
+https://ieeexplore.ieee.org/document/6386109/
+[50] I. Silva, G. Moody, D. J. Scott, L. A. Celi, and R. G.
+Mark, “Predicting in-hospital mortality of ICU patients: the
+PhysioNet/computing in cardiology challenge 2012,” inProc.
+Comput. Cardiol., vol. 39, 2012, pp. 245–248. [Online]. Available:
+https://pmc.ncbi.nlm.nih.gov/articles/PMC3965265/
+[51] V . Vidulin, M. Lustrek, B. Kaluza, R. Piltaver, and J. Krivec,
+“Localization data for person activity,” UCI Machine Learning
+Repository, 2010, dataset. doi: 10.24432/C57G8X.
+[52] M. J. Menne, C. N. Williams, Jr., and R. S. Vose, “The U.S.
+historical climatology network monthly temperature data, version
+2,”Bull. Amer. Meteorol. Soc., vol. 90, no. 7, pp. 993–1008, 2009, doi:
+10.1175/2008BAMS2613.1.
+[53] J. Herzenet al., “Darts: user-friendly modern machine learning
+for time series,”J. Mach. Learn. Res., vol. 23, no. 124, pp. 1–6, 2022.
+[Online]. Available: https://jmlr.org/papers/v23/21-1177.html
+[54] M. C. Mozer, D. Kazakov, and R. V . Lindsey, “Discrete
+event, continuous time RNNs,” arXiv:1710.04110, 2017. [Online].
+Available: https://arxiv.org/abs/1710.04110
+[55] S. Y. Jhinet al., “Attentive neural controlled differential equations
+for time-series classification and forecasting,”Knowl. Inf. Syst.,
+vol. 66, no. 3, pp. 1885–1915, 2024, doi: 10.1007/s10115-023-01977-
+5.
+[56] E. Dupont, A. Doucet, and Y. W. Teh, “Augmented neural ODEs,”
+inAdvances in Neural Information Processing Systems, vol. 32, 2019.
+[Online]. Available: https://proceedings.neurips.cc/paper/2019/
+hash/21be9a4bd4f81549a9d1d241981cec3c-Abstract.html
+[57] S. Y. Jhin, M. Jo, T. Kong, J. Jeon, and N. Park, “ACE-NODE:
+attentive co-evolving neural ordinary differential equations,” in
+Proc. ACM SIGKDD Conf. Knowl. Discovery Data Mining (KDD),
+2021, pp. 736–745. [Online]. Available: https://arxiv.org/abs/
+2105.14953
+[58] S. Dama, K. Course, and P . B. Nair, “Shifting time: time-series
+forecasting with Khatri-Rao neural operators,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 267, 2025, pp. 12 402–12 435. [Online]. Available:
+https://proceedings.mlr.press/v267/dama25a.html
+[59] Y. Zhang and J. Yan, “Crossformer: transformer utilizing cross-
+dimension dependency for multivariate time series forecasting,”
+inProc. Int. Conf. Learn. Represent. (ICLR), 2023. [Online]. Available:
+https://openreview.net/pdf?id=vSVLM2j9eie
+[60] H. Wu, T. Hu, Y. Liu, H. Zhou, J. Wang, and M. Long,
+“TimesNet: temporal 2D-variation modeling for general
+time series analysis,” inProc. Int. Conf. Learn. Represent.
+(ICLR), 2023. [Online]. Available: https://openreview.net/pdf/
+98c0a5bad8225b6d1baf5c74047c4d04bacfcfa1.pdf
+[61] J. Zhang, S. Zheng, W. Cao, J. Bian, and J. Li, “Warpformer:
+a multi-scale modeling approach for irregular clinical time
+series,” inProc. ACM SIGKDD Conf. Knowl. Discovery Data
+Mining (KDD), 2023, pp. 3273–3285. [Online]. Available:
+https://arxiv.org/abs/2306.09368
+[62] R. R. Chowdhury, J. Li, X. Zhang, D. Hong, R. K. Gupta, and
+J. Shang, “PrimeNet: pre-training for irregular multivariate time
+series,” inProc. AAAI Conf. Artif. Intell., vol. 37, no. 6, 2023, pp.
+7184–7192, doi: 10.1609/aaai.v37i6.25876.
+[63] G. Mercatali, A. Freitas, and J. Chen, “Graph neural flows for
+unveiling systemic interactions among irregularly sampled time
+series,” inAdvances in Neural Information Processing Systems, vol. 37,
+2024, pp. 57 183–57 206, doi: 10.52202/079017-1822.
+[64] V . K. Yalavarthiet al., “GraFITi: graphs for forecasting irregularly
+sampled time series,” inProc. AAAI Conf. Artif. Intell., vol. 38,
+no. 15, 2024, pp. 16 255–16 263, doi: 10.1609/aaai.v38i15.29560.
+[65] Z. Zhou, Y. Huang, Y. Wang, Y. Wu, J. Kwok, and Y. Liang,
+“Revitalizing canonical pre-alignment for irregular multivariate
+time series forecasting,” inProc. AAAI Conf. Artif. Intell., vol. 40,
+no. 34, 2026, pp. 29 115–29 123, doi: 10.1609/aaai.v40i34.40149.
+[66] X. Liuet al., “Rethinking irregular time series forecasting: a simple
+yet effective baseline,” inProc. AAAI Conf. Artif. Intell., vol. 40,
+no. 28, 2026, pp. 23 873–23 881, doi: 10.1609/aaai.v40i28.39563.
+[67] X. Qiu, K. Yan, X. Liu, X. Wu, and J. Hu, “Bridging time
+and frequency: a joint modeling framework for irregular
+multivariate time series forecasting,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 306, 2026, pp. 102 339–102 355. [Online]. Available:
+https://proceedings.mlr.press/v306/qiu26t.html
+[68] A. Ghosh, H. Behl, E. Dupont, P . Torr, and
+V . Namboodiri, “STEER: simple temporal regularization
+for neural ODE,” inAdvances in Neural Information
+Processing Systems, vol. 33, 2020, pp. 14 831–14 843.
+[Online]. Available: https://proceedings.neurips.cc/paper/2020/
+hash/a9e18cb5dd9d3ab420946fa19ebbbf52-Abstract.html
+[69] J. Zhuang, N. Dvornek, X. Li, S. Tatikonda, X. Papademetris,
+and J. Duncan, “Adaptive checkpoint adjoint method for
+gradient estimation in neural ODE,” inProc. Int. Conf.
+Mach. Learn. (ICML), ser. Proceedings of Machine Learning
+Research, vol. 119, 2020, pp. 11 639–11 649. [Online]. Available:
+https://proceedings.mlr.press/v119/zhuang20a.html
+[70] J. Zhuang, N. C. Dvornek, S. Tatikonda, and J. S. Duncan, “MALI:
+a memory efficient and reverse accurate integrator for neural
+ODEs,” inProc. Int. Conf. Learn. Represent. (ICLR), 2021. [Online].
+Available: https://juntang-zhuang.github.io/torch_diffeq_pack/
+[71] Y. Liu, R. Yu, S. Zheng, E. Zhan, and Y. Yue, “NAOMI:
+non-autoregressive multiresolution sequence imputation,” in
+Advances in Neural Information Processing Systems, vol. 32, 2019.
+[Online]. Available: https://proceedings.neurips.cc/paper/2019/
+hash/50c1f44e426560f3f2cdcb3e19e39903-Abstract.html
+[72] S. Shan, Y. Li, and J. B. Oliva, “NRTSI: non-recurrent time
+series imputation,” inProc. IEEE Int. Conf. Acoust., Speech
+Signal Process. (ICASSP), 2023, pp. 1–5. [Online]. Available:
+https://github.com/lupalab/NRTSI
+[73] Y. Tashiro, J. Song, Y. Song, and S. Ermon, “CSDI:
+conditional score-based diffusion models for probabilistic
+time series imputation,” inAdvances in Neural Information
+Processing Systems, vol. 34, 2021, pp. 24 804–24 816.
+[Online]. Available: https://proceedings.neurips.cc/paper/2021/
+hash/cfe8504bda37b575c70ee1a8276f3486-Abstract.html
+[74] J. M. Lopez Alcaraz and N. Strodthoff, “Diffusion-
+based time series imputation and forecasting with
+structured state space models,”Trans. Mach. Learn.
+Res., 2023. [Online]. Available: https://openreview.net/pdf/
+d69ac66c869e57b7ec656b862b72481633f1c35b.pdf
+[75] X. Yuan and Y. Qiao, “Diffusion-TS: interpretable diffusion
+for general time series generation,” inProc. Int. Conf.
+Learn. Represent. (ICLR), 2024. [Online]. Available: https:
+//openreview.net/pdf?id=4h1apFjO99
+[76] H. Gao, W. Shen, X. Qiu, R. Xu, B. Yang, and J. Hu,
+“SSD-TS: exploring the potential of linear state space models
+for diffusion models in time series imputation,” inProc. ACM
+SIGKDD Conf. Knowl. Discovery Data Mining (KDD), vol. 2,
+2025, pp. 649–660. [Online]. Available: https://github.com/
+decisionintelligence/SSD-TS/
+Tianrui Goureceived the B.S. degree from
+Beihang University, Beijing, China, in 2023. He
+is currently pursuing the Ph.D. degree in arti-
+ficial intelligence with Beihang University, Bei-
+jing, China. His research interests include brain-
+inspired computing and computational neuro-
+science, with a focus on predictive coding and
+neural plasticity.
+Jiayangmei Xureceived the B.A. degree from
+Beihang University in 2025, where she is cur-
+rently pursuing graduate studies in computa-
+tional linguistics. Her research focuses on ma-
+chine learning and multimodal representation
+learning, with an emphasis on view alignment
+and reinforcement learning alignment for large
+language models.
+PCD: PREDICTIVE CODING DYNAMICS FOR IRREGULARL Y SAMPLED TIME SERIES 15
+Xingzhou Zhangis currently an undergraduate
+student majoring in information and computing
+science with the School of Artificial Intelligence,
+Beihang University, Beijing, China. His research
+interests include deep learning, time series mod-
+eling, and continuous-time dynamical systems.
+Lei Shais a professor and Ph.D. supervisor
+with the School of Artificial Intelligence, Beihang
+University. He received the Ph.D. degree in sci-
+ence from the Institute of Computational Lin-
+guistics, School of Electronics Engineering and
+Computer Science, Peking University, in 2018.
+He subsequently joined Apple as a senior re-
+search scientist in the Siri NLP team. From 2020
+to 2022, he was a research associate with the
+Intelligent Systems Group at the University of
+Oxford. His research focuses on the develop-
+ment and maintenance of trustworthy large language models and AI for
+Science. He has published numerous papers in leading conferences and
+journals in the field. He has served as an area chair for ACL, NeurIPS,
+and ICML and as a reviewer for international journals. He received the
+EMNLP 2020 Outstanding Reviewer Award and an ACL Outstanding
+Paper Award.

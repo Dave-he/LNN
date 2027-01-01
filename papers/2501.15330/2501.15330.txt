@@ -1,0 +1,723 @@
+Assessing the Impact of Sampling Irregularity in
+Time Series Data: Human Activity Recognition As
+A Case Study
+Mengxi Liu ∗, Daniel Geißler ∗, Sizhen Bian ∗, Bo Zhou ∗†,and Paul Lukowicz ∗†
+∗German Research Center for Artificial Intelligence (DFKI), Kaiserslautern, Germany
+†Department of Computer Science, RPTU Kaiserslautern-Landau, Kaiserslautern, Germany
+Email: firstname.lastname@dfki.de
+Abstract—Human activity recognition (HAR) ideally relies
+on data from wearable or environment-instrumented sensors
+sampled at regular intervals, enabling standard neural network
+models optimized for consistent time-series data as input. How-
+ever, real-world sensor data often exhibits irregular sampling due
+to, for example, hardware constraints, power-saving measures, or
+communication delays, posing challenges for deployed static HAR
+models. This study assesses the impact of sampling irregularities
+on HAR by simulating irregular data through two methods:
+introducing slight inconsistencies in sampling intervals (times-
+tamp variations) to mimic sensor jitter, and randomly removing
+data points (random dropout) to simulate missing values due
+to packet loss or sensor failure. We evaluate both discrete-time
+neural networks and continuous-time neural networks, which are
+designed to handle continuous-time data, on three public datasets.
+We demonstrate that timestamp variations do not significantly
+affect the performance of discrete-time neural networks, and the
+continuous-time neural network is also ineffective in addressing
+the challenges posed by irregular sampling, possibly due to
+limitations in modeling complex temporal patterns with missing
+data. Our findings underscore the necessity for new models or
+approaches that can robustly handle sampling irregularity in
+time-series data, like the reading in human activity recognition,
+paving the way for future research in this domain.
+Index Terms —Human Activity Recognition, Irregular Sam-
+pling Signal Processing.
+I. I NTRODUCTION
+The integration of Artificial Neural Networks (ANNs) into
+mobile systems has gained significant traction as a research
+direction, aligning with the contemporary trend of migrating
+artificial intelligence (AI) computations closer to the data
+sources [1]. However, deploying ANNs on edge devices poses
+challenges that extend beyond computational complexity [2].
+Specifically, the inherent variability in sampling rates across
+diverse edge devices and sensors, operating under disparate
+conditions, necessitates either extensive model re-tuning with
+supplementary data or the development of more sophisticated
+models designed to accommodate the adaptability [3]. In real-
+ity, sampling rates of sensors additionally vary unpredictably
+due to unexpected factors such as hardware scheduling and
+interrupts [4]. Irregular sampling rates in mobile systems can
+arise from a multitude of factors, including sensor-related
+issues such as noise, errors, saturation, and limited range [5];
+network-related problems like communication link failures,
+packet loss or corruption, and congestion [6], [7]; system-
+related constraints like power management, and operating
+system scheduling [8], [9]; and design-related limitations such
+as insufficient margins, lack of robustness in algorithm design,
+and inadequate testing [10]. These diverse factors can interact
+and compound each other, making it challenging to maintain
+a consistent sampling rate and requiring careful consideration
+and mitigation strategies to ensure reliable data collection and
+system performance. However, mainstream ANNs powering
+such intelligent mobile systems typically assume a uniform
+time granularity of input samples [11]–[13], an assumption
+which is often over-optimistic when developing on GPU-based
+infrastructure with pre-processed datasets that do not reflect
+the reality of mobile systems.
+Nonetheless, recent advancements in sensor-based HAR
+have yielded significant improvements across various fields,
+including gesture recognition and health monitoring [14]–[16].
+For wearable and mobile activity recognition applications,
+energy efficiency and battery life are paramount to ensure a
+seamless user experience. Notably, also the energy demand
+for data transmission varies with complex tasks requiring
+higher sampling rates, whereas simpler activities can be accu-
+rately identified at lower rates [17]. Consequently, an adaptive
+sampling rate strategy is essential for achieving energy effi-
+ciency in edge device applications [18]. However, modeling
+time series sensor data with non-uniform intervals remains
+a formidable challenge for discrete ANNs such as Recurrent
+Neural Networks (RNNs) [19].
+As a promising solution, Liquid Time-Constant Neural
+Networks (LTNNs) obtain an architecture designed to process
+continuous-time signals and theoretically accommodate irreg-
+ular sampling [20]. LTNNs adjust their internal time constants
+based on the input data, allowing them to model temporal
+dynamics more flexibly than their discrete-time counterparts.
+Despite these advancements, there remains a gap in under-
+standing how well such models perform under different types
+of sampling irregularities commonly encountered in HAR
+tasks. Moreover, there is a need to systematically evaluate
+the impact of such irregularities on the performance of both
+traditional discrete-time neural networks and continuous-time
+models like LTNNs. Within this work, we evaluate the impact
+of irregular sampling on HAR by simulating irregularities in
+arXiv:2501.15330v1  [eess.SP]  25 Jan 2025
+otherwise regular datasets through two methods: (1) Times-
+tamp Variations, which introduce minor interval inconsisten-
+cies, and (2) Random Dropout, which removes data points to
+emulate missing values. Using three publicly available HAR
+datasets, we investigate the usefulness of both, discrete-time
+neural networks and LTNNs.
+II. R ELATED WORK
+Interpolation is a common approach for dealing with ir-
+regular sampling at the data level, where missing values
+are estimated to reconstruct a regularly sampled time series.
+Methods such as linear interpolation, spline interpolation,
+and statistical imputation have been widely used [21]. While
+interpolation can be effective for small, random amounts of
+missing data, it may introduce biases or distort temporal
+dynamics when dealing with irregularities obtaining extensive
+durations [22] and inefficiency during training [23]. At the
+model level, Recurrent Neural Networks (RNNs) have been
+adapted to handle missing data by incorporating masking and
+time interval information into their architectures. Che et al.
+[24] proposed the GRU-D model, which modifies the Gated
+Recurrent Unit (GRU) to account for missing values and
+irregular time intervals by decaying the hidden states. This
+approach allows the model to learn temporal patterns despite
+irregularities in the data. However, GRU-D and similar models
+primarily focus on healthcare data and may not generalize
+well to HAR tasks, where sensor data can be more com-
+plex and exhibit different patterns of irregularity. Continuous-
+time models, such as Neural Ordinary Differential Equations
+(Neural ODEs), have been introduced to handle irregularly
+sampled data by modeling the continuous dynamics underlying
+the observations [19], [25]. These models define the hidden
+state dynamics as a continuous function parameterized by
+neural networks, naturally allowing them to process data with
+irregular time stamps. Rubanova et al. [19] extended Neural
+ODEs to latent variable models for time series with irregular
+sampling. Liquid Time-Constant Neural Networks (LTNNs)
+have been proposed as an alternative continuous-time model
+that adapts the time constants of neurons based on input data,
+aiming to capture temporal dynamics more effectively [20].
+LTNNs adjust their internal dynamics in response to incoming
+signals, potentially making them suitable for processing irreg-
+ularly sampled time series. Hasani et al. [20] demonstrated
+LTNNs’ capability in modeling complex temporal patterns
+and suggested their applicability to various time-series tasks.
+Despite their theoretical advantages, their performance in the
+presence of significant amounts of missing data or highly
+irregular sampling intervals has not been thoroughly evaluated.
+Therefore, we proposed this work to comprehensively assess
+the impact of sampling irregularity on time series data using
+both discrete and continuous time ANNs, and with the HAR
+applications as the target case study.
+III. M ETHODOLOGY
+Most of the existing research about HAR benchmarking was
+conducted on public datasets with the assumption of sensor
+data sampling under the constant time interval, with datasets
+like PAMAP2 [26], MHEALTH [27] and MotionSense [28].
+However, sampling irregularity are often ignored, wherefore
+we propose two methods to simulate the potential sampling
+irregularity occurring on realistic occasions:
+• Timestamp variations : Introducing slight inconsisten-
+cies in sampling intervals to mimic sensor jitter.
+• Random dropout : Randomly removing data points to
+simulate missing values due to packet loss or sensor
+failure.
+Timestamp Variation: Given a regularly sampled time
+series D = {(ti, xi, yi) | i = 1 , 2, . . . , N}, where ti is the
+timestamp of sample i, xi ∈ Rd represents the feature vector
+corresponding to sample i (with d features), yi is the label
+corresponding to sample i. The original timestamps of the
+time series with a fixed sampling interval ∆t, i.e.,
+ti = t1 + (i − 1)∆t (1)
+The goal of the timestamp variations method is to generate a
+set of irregular timestamps t′
+i, where:
+t′
+i = ti + δi, i = 1, 2, . . . , N (2)
+δi represents a random offset for each timestamp, here sampled
+from a uniform distribution δi ∼ U (−ϵ, ϵ), where ϵ is a
+small value that controls the magnitude of the irregularity.
+We defined the ϵ as the timestamp variation rate. Thus, the
+irregular timestamps are:
+t′
+i = t1 + (i − 1)∆t + δi (3)
+After the generation of the new irregular timestamps, the next
+step is to find the corresponding values at the new irregular
+timestamps t′
+i: to obtain x′
+i, the new value of the time series at
+the irregular time t′
+i, the linear interpolation was implemented
+in this work:
+x′
+i = X(t′
+i) (4)
+Where X(t) is an interpolation function based on the original
+time series values (ti, xi). For linear interpolation, X(t) is
+defined piecewise between each consecutive pair of points
+(ti, xi) and (ti+1, xi+1):
+X(t) = xi + (xi+1 − xi)
+(ti+1 − ti) (t − ti), t i ≤ t ≤ ti+1 (5)
+The new values x′
+i can be obtained for the irregular timestamps
+t′
+i by the following interpolation function:
+x′
+i = X(t′
+i) (6)
+Thus, the resulting irregularly sampled time series is rep-
+resented by the pairs (t′
+i, x′
+i), where i = 1 , 2, . . . , N. This
+process converts a regular time series into an irregular one,
+preserving the temporal order while introducing irregular
+spacing between samples. The label yi remains the same.
+Random Dropout: We further implemented the random
+dropout method to simulate the packet loss or sensor failure
+occasions with unavailable data and reduced number of sam-
+ples. We defined the random dropout rate α, the number of
+0.2 0.3 0.4 0.5 0.6 0.7
+Time (s)
+0.9
+1.0
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6Acc_x (m/s^2)
+Regular Simpling (50Hz)
+Timestamp variations =0.9
+(a) Samples with timestamp
+0 5 10 15 20 25
+Sample
+0.9
+1.0
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6Acc_x (m/s^2)
+Regular Simpling (50Hz)
+Timestamp variations =0.9
+ (b) Samples without timestamp
+Fig. 1: Signal example of the results from timestamp variation.
+0.2 0.3 0.4 0.5 0.6 0.7 0.8
+Time (s)
+0.9
+1.0
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6Acc_x (m/s^2)
+Regular Simpling (50Hz)
+Random dropout (0.2)
+(a) Samples with timestamp
+0 5 10 15 20 25
+Sample
+0.9
+1.0
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6Acc_x (m/s^2)
+Regular Simpling (50Hz)
+Random dropout (0.2) (b) Samples without timestamp
+Fig. 2: Signal example of the results from random dropout
+the samples to drop is Ndrop = ⌊α × N ⌋, where ⌊·⌋ denotes
+the floor function to ensure an integer value. Next, randomly
+selecting Ndrop indices from the set {1, 2, . . . , N} without
+replacement: Idrop ⊂ { 1, 2, . . . , N}, |Idrop| = Ndrop. Then,
+removing the samples with the selected indices from the time
+series dataset:
+D′ = D \ {(ti, xi, yi) | i ∈ Idrop} (7)
+where D′ is the resulting dataset after dropping the selected
+elements.
+Figure 1 and Figure 2 present the signal comparison be-
+tween the original regular sampling data and irregular signal
+resulting produced by the timestamp variation and random
+dropout methods. Two kinds of X-axis were used to visualize
+the signals, such as the actual time in seconds and sample
+indices, highlighting that the timestamp information plays
+an important role in signal representation, which is only
+considered in continual time ANNs, while the standard ANNs
+ignore it. As shown in Figure 1a and Figure 2a, the trend of
+the irregular sampling signal caused by timestamp variation
+and random dropout almost retains the same as the regular
+sampling signal when the timestamp information is added into
+the signal visualization. However, there is an obvious variation
+between the regular and irregular sampling signal when time
+information is not available as Figure 1b and Figure 2b. In
+addition, it can be observed that the random drop method
+can cause more intensive signal variation than the timestamp
+variation.
+IV. E VALUATION
+Datasets: We used three public datasets to evaluate the
+impact of sampling irregularity on Human Activity Recog-
+nition (HAR) tasks: PAMAP2 [26], MHEALTH [27], and
+MotionSense [28].
+PAMAP2: In this study, we used only the motion sensor
+data from the PAMAP2 dataset, creating a customized dataset
+with 18 channels (three 3-axis accelerometers and three 3-
+axis gyroscopes) from seven subjects. The dataset contains 12
+activity classes, such as walking, running, cycling, and ironing,
+along with a null class. The original sampling rate is 100 Hz.
+MHEALTH: For the MHEALTH dataset, all signal channels
+except the electrocardiogram were used, spanning data from
+10 subjects. It includes 13 daily human activities (with a
+null class), such as climbing stairs and jumping. The original
+sampling rate is 50 Hz. Since timestamps are not provided in
+this dataset, we generated timestamps, as they are necessary
+for training continual-time artificial neural networks (ANNs).
+MotionSense: The MotionSense dataset includes 12 sensor
+channels with a sampling rate of 50 Hz, providing rotation,
+Euler angle, and acceleration information. Data from the first
+10 subjects was utilized, covering six activity classes. Similar
+to MHEALTH, we added manually generated timestamps to
+this dataset.
+Neural Networks: We evaluated three popular discrete-
+time ANNs for HAR tasks, namely DeepConvLSTM [29],
+TinyHAR, and ConvDense, and one continual-time ANN,
+LTC-NN [20], to assess the sampling irregularity impact.
+DeepConvLSTM: This model is a general deep framework
+for activity recognition, combining convolutional and LSTM
+recurrent units to explicitly model the temporal dynamics of
+feature activations. Our implementation includes four one-
+dimensional convolutional layers, one LSTM layer, and one
+linear layer.
+TABLE I: Average Performance Loss Results with Different Timestamp Variation (Sampling rate of the training dataset is 50
+Hz)
+Dataset Model Macro F1 Score Performance Loss with Different Timestamp Variation (%)
+0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+PAMAP2
+ConvDense 0.622 0.34 -0.53 0.84 0.05 1.33 1.38 0.88 0.77 1.79
+DeepConvLSTM 0.582 0.35 0.71 1.07 1.11 1.07 1.42 3.77 1.57 2.80
+TinyHAR 0.647 -2.28 -2.26 -2.28 -1.97 -3.03 -2.66 -2.46 -2.37 -2.70
+CFC Solver 0.573 0.15 0.29 0.48 0.45 0.78 0.96 1.37 1.70 1.97
+MHEALTH
+ConvDense 0.635 -0.27 -0.60 -0.35 -0.21 -0.03 0.06 -0.03 0.69 0.24
+DeepConvLSTM 0.600 -0.26 -0.52 -0.85 -0.40 -0.68 -0.48 -0.48 0.31 0.31
+TinyHAR 0.651 0.03 0.27 0.35 0.52 0.62 0.68 0.77 0.85 0.52
+CFC Solver 0.605 -0.08 -0.18 -0.20 -0.07 -0.11 0.03 0.01 0.16 0.07
+MOTIONSENSE
+ConvDense 0.849 0.11 0.24 0.34 0.37 0.55 0.56 0.86 0.72 0.62
+DeepConvLSTM 0.870 0.12 0.24 0.38 0.48 0.56 0.49 1.04 1.06 0.82
+TinyHAR 0.871 -0.10 0.01 -0.09 0.16 0.14 0.24 0.43 0.44 0.72
+CFC Solver 0.819 -0.04 -0.05 0.02 -0.01 -0.00 0.10 0.12 0.23 0.28
+10 20 30 40 50
+Sampling Frequnecy
+10
+5
+0
+5
+10
+Performance Loss (%)
+PAMAP2
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+10 20 30 40 50
+Sampling Frequnecy
+5
+0
+5
+10
+15
+MHEALTH
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+10 20 30 40 50
+Sampling Frequnecy
+0
+5
+10
+15
+20
+MOTIONSENSE
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+Fig. 3: Performance loss caused by timestamp variation of 0.9 when training the model with different sampling rate datasets
+0.0 0.2 0.4 0.6 0.8
+Timestamp Variation
+10
+5
+0
+5
+10
+15
+Performance Loss (%)
+PAMAP2
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+0.0 0.2 0.4 0.6 0.8
+Timestamp Variation
+0
+5
+10
+15
+MHEALTH
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+0.0 0.2 0.4 0.6 0.8
+Timestamp Variation
+0
+5
+10
+15
+20
+MOTIONSENSE
+ConvDense
+DeepConvLSTM
+TinyHAR
+CFC_Solver
+Fig. 4: Performance loss with different timestamp variation (The sampling rate of the training dataset is 10 Hz)
+TinyHAR: TinyHAR is an efficient deep learning model for
+sensor-based HAR tasks. It integrates convolutional and trans-
+former layers to extract spatial information from multi-sensor
+channels and LSTM layers to enhance temporal information.
+We used this model directly to recognize activities from the
+datasets, leveraging its proven efficiency and performance.
+ConvDense: This model omits recurrent neural network
+(RNN) layers, focusing solely on spatial information. It con-
+sists of three one-dimensional convolutional layers followed
+by two linear layers.
+LTC-NN: LTC-NN is a continual-time recurrent neural
+network model based on linear first-order dynamical systems
+modulated through nonlinear gates. Outputs are computed
+using numerical differential equation solvers, with time con-
+stants adapting to hidden states. We employed an efficient
+closed-form solution (referred to as CFC Solver) instead
+of numerical solvers, as proposed in [30]. This model has
+demonstrated superior performance in addressing sampling
+irregularity compared to other models such as RNN-Impute
+[19] and GRU-D [24]. However, previous studies evaluated
+this model on one small HAR dataset only, motivating its
+selection for our study.
+A sliding window with the length of 2 seconds and step size
+of 1 second was generated as the input of the neural networks.
+Validation Method: We used leave-one-person-out cross-
+validation to evaluate model performance. In each iteration,
+data from one individual served as the test dataset, while
+data from the remaining individuals formed the training set.
+A subset of the training data was randomly selected for
+validation. The macro F1 score was chosen as the evaluation
+metric. Performance loss (Ploss) was calculated as:
+Ploss = Pregular − Pirregular
+Pregular
+where Pregular is the macro F1 score on regularly sampled data,
+and Pirregular is the score on irregularly sampled data.
+Test Strategy: Given that training data collection can occur
+under controlled conditions (e.g., in a laboratory) with higher
+data quality than real-world scenarios, we trained the models
+0.0 0.1 0.2 0.3 0.4 0.5
+Random Dropout Rate
+0
+5
+10
+15
+20Performance Loss (%)
+PAMAP2
+Sampling rate: 10 Hz
+Sampling rate: 20 Hz
+Sampling rate: 30 Hz
+Sampling rate: 40 Hz
+Sampling rate: 50 Hz
+0.0 0.1 0.2 0.3 0.4 0.5
+Random Dropout Rate
+0
+5
+10
+15
+20
+MHEALTH
+Sampling rate: 10 Hz
+Sampling rate: 20 Hz
+Sampling rate: 30 Hz
+Sampling rate: 40 Hz
+Sampling rate: 50 Hz
+0.0 0.1 0.2 0.3 0.4 0.5
+Random Dropout Rate
+0
+2
+4
+6
+8
+10
+12
+14
+MOTIONSENSE
+Sampling rate: 10 Hz
+Sampling rate: 20 Hz
+Sampling rate: 30 Hz
+Sampling rate: 40 Hz
+Sampling rate: 50 Hz
+Fig. 5: Performance loss of the CFC Solver model caused by sample random dropout (Tested with different sampling rates)
+on regularly sampled datasets and tested their performance
+on simulated irregular datasets generated using our proposed
+methods. Additionally, we investigated the effect of training
+dataset sampling rates on HAR performance under irregular
+sampling during testing. Public datasets were down-sampled
+from their original frequencies to 10 Hz, with steps of 10 Hz.
+Results: Table I presents a summary of the average perfor-
+mance loss incurred by various HAR models when subjected
+to increasing levels of timestamp variation in the test data. All
+models were trained on datasets sampled at 50 Hz regularly,
+and the test datasets were artificially altered to introduce
+sampling irregularities by varying timestamps. Across all
+conditions, the impact of timestamp variation on HAR perfor-
+mance is generally modest, with performance losses remaining
+below 3%. As the level of timestamp variation increases, the
+severity of performance degradation tends to rise, indicating a
+direct relationship between timestamp irregularity and reduced
+HAR accuracy. Nevertheless, some unexpected improvements
+are also observed; for example, certain moderate timestamp
+variations appear to enhance the discriminatory patterns for
+specific activities. This result is particularly obvious in the
+TinyHAR model when evaluated on the PAMAP2 dataset,
+where slight timestamp alterations lead to marginal perfor-
+mance gains rather than losses. In terms of model comparisons,
+the CFC Solver typically shows lower performance degrada-
+tion than the other models under high timestamp variation,
+except in the case of the PAMAP2 dataset. However, despite its
+robustness to timestamp irregularities, the CFC Solver often
+achieves a lower overall macro F1 score than its counterparts.
+This suggests that while CFC Solver may handle irregular
+temporal input more gracefully, it may not always reach the
+same peak performance as other models under ideal conditions
+(regular sampling inputs).
+Since the sampling frequency of the training dataset can
+influence the model’s robustness to timestamp variation, we
+conducted experiments using datasets sampled at several rates,
+decreasing from 50 Hz to 10 Hz in steps of 10 Hz. Figure 3
+shows the performance loss results at a fixed timestamp
+variation rate of 0.9. The results indicate that models trained
+on higher sampling rates demonstrate better robustness to
+timestamp variation during inference. Focusing specifically
+on models trained at 10 Hz, we observe an interesting
+comparison between time-discrete DeepConvLSTM and the
+time-continuous CFC Solver model. In both the MHEALTH
+and MotionSense datasets, DeepConvLSTM exhibits lower
+performance loss than CFC Solver, despite being a time-
+discrete model that does not explicitly leverage timestamp
+information. This suggests that, under certain conditions, a
+time-discrete model can outperform a time-continuous model
+in terms of robustness when faced with significant timestamp
+variation.
+Figure 4 shows the performance loss caused by different
+timestamp variation with sampling rate of the training dataset
+set to 10 Hz. It can be observed that the average performance
+loss has more significant increase than the model trained on 50
+Hz data when the timestamp variation rate is increased. Among
+all experiements, the biggest performance loss often occurred
+with the largest timestamp variation by the TinyHAR model,
+showing its low robustness to the irregular dataset, although
+it achieved the highest macro F1 score as shown in Table I.
+As the timestamp variation method still keeps and only
+moves the sampling data timestamps around, the random
+dropout method was implemented to simulate the complete
+sample loss. We fixed the window size in 2 seconds, whereas
+the feature number within the window can be varied along
+to the random dropout rate. Noteworthy, different from the
+discrete time ANNs, the CFC Solver can process the input
+instance with flexible length of the window size. Figure 5
+presents the results of the experiment, indicating that random
+dropout in test data adversely affects model performance
+across different wearable-sensor datasets. Although all models
+suffer some degree of performance loss when sensor data is
+randomly removed, the impact is not uniform. Higher data
+sampling rates during training tend to provide a buffer against
+the negative effects of dropout, helping to maintain more stable
+performance even as more data points are lost. Therefore,
+optimizing sampling rates and implementing strategies to
+handle missing data effectively can enhance model resilience
+and ensure more reliable performance despite unpredictable
+data availability.
+V. L ESSIONS LEARNED
+The time-continuous neural network did not demonstrate
+obviously better performance against the sampling irregularity
+issues than the standard discrete-time ANNs. and the former
+also did not achieve as good an macro F1 score as the latter
+in the experiments on the regular dataset, Despite inputting
+additional timestamp information in the time-continuous neu-
+ral network, which is not what we expected. This result
+emphasizes the necessity for developing new models or adapt-
+ing existing ones to better accommodate irregular time-series
+data in this domain. The discrete-time ANNs still obtain a
+robust performance against the sample irregularity caused by
+timestamp variation. If the overall sampling rate is around 50
+Hz, less than 1 % performance is lost in the experiments on the
+MHEALTH and MOTIONSENSE datasets as Table I shows,
+which is also out of our expectation. The results reveal that
+the time-discrete ANNs also have good robustness against the
+sampling irregularity caused by the sensor jitter if the sensor
+data can be read at a relatively high sampling rate. As the
+higher sampling rate may lead to hardware inefficiency, a
+trade-off between the model’s robustness and efficiency should
+be considered during model design.
+VI. C ONCLUSION
+In this work, we explored the challenges of irregular sam-
+pling in HAR datasets through simulated scenarios using
+timestamp variations and random dropout. Comprehensive
+evaluations demonstrated that discrete-time neural networks
+exhibit robustness to minor sampling inconsistencies (sensor
+jitter). Additionally, despite their design, LTNNs (CFC Solver
+model) fail to effectively address irregular sampling, exposing
+limitations in their current formulation. These results underline
+a critical need for developing or adapting models specifically
+tailored to handle irregular time-series data, paving the way
+for more reliable and accurate HAR systems in real-world
+applications.
+REFERENCES
+[1] T. Sipola, J. Alatalo, T. Kokkonen, and M. Rantonen, “Artificial intel-
+ligence in the iot era: A review of edge ai hardware and software,”
+in 2022 31st Conference of Open Innovations Association (FRUCT) .
+IEEE, 2022, pp. 320–331.
+[2] R. Singh, R. Sukapuram, and S. Chakraborty, “A survey of mobility-
+aware multi-access edge computing: Challenges, use cases and future
+directions,” Ad Hoc Networks , vol. 140, p. 103044, 2023.
+[3] T. Hasegawa, “Smartphone sensor-based human activity recognition
+robust to different sampling rates,” IEEE Sensors Journal, vol. 21, no. 5,
+pp. 6930–6941, 2020.
+[4] Y . Hamouda and M. Msallam, “Variable sampling interval for energy-
+efficient heterogeneous precision agriculture using wireless sensor net-
+works,” Journal of King Saud University-Computer and Information
+Sciences, vol. 32, no. 1, pp. 88–98, 2020.
+[5] G. Coviello, G. Avitabile, A. Florio, and C. Talarico, “A study on imu
+sampling rate mismatch for a wireless synchronized platform,” in 2020
+IEEE 63rd International Midwest Symposium on Circuits and Systems
+(MWSCAS). IEEE, 2020, pp. 229–232.
+[6] A. Chinaev, G. Enzner, T. Gburrek, and J. Schmalenstroeer, “Online
+estimation of sampling rate offsets in wireless acoustic sensor networks
+with packet loss,” in 2021 29th European Signal Processing Conference
+(EUSIPCO). IEEE, 2021, pp. 1110–1114.
+[7] I. L. Vasconcelos, I. C. Martins, C. M. Figueiredo, and A. L. Aquino, “A
+data sample algorithm applied to wireless sensor network with disruptive
+connections,” Computer Networks, vol. 146, pp. 1–11, 2018.
+[8] Y . He and E. K. Chong, “Sensor scheduling for target tracking: A monte
+carlo sampling approach,” Digital Signal Processing, vol. 16, no. 5, pp.
+533–545, 2006.
+[9] Y . Zhang, S. He, J. Chen, Y . Sun, and X. S. Shen, “Distributed sampling
+rate control for rechargeable sensor nodes with limited battery capacity,”
+IEEE Transactions on Wireless Communications , vol. 12, no. 6, pp.
+3096–3106, 2013.
+[10] F. Wang and J. Liu, “Networked wireless sensor data collection: issues,
+challenges, and approaches,” IEEE Communications Surveys & Tutori-
+als, vol. 13, no. 4, pp. 673–687, 2010.
+[11] G. Ananthanarayanan, P. Bahl, P. Bod ´ık, K. Chintalapudi, M. Philipose,
+L. Ravindranath, and S. Sinha, “Real-time video analytics: The killer
+app for edge computing,” computer, vol. 50, no. 10, pp. 58–67, 2017.
+[12] M. Liu, S. Bian, B. Zhou, and P. Lukowicz, “ikan: Global incremental
+learning with kan for human activity recognition across heterogeneous
+datasets,” in Proceedings of the 2024 ACM International Symposium on
+Wearable Computers, 2024, pp. 89–95.
+[13] S. Bian, M. Liu, B. Zhou, and P. Lukowicz, “The state-of-the-art sensing
+techniques in human activity recognition: A survey,” Sensors, vol. 22,
+no. 12, p. 4596, 2022.
+[14] S. Bian and P. Lukowicz, “Capacitive sensing based on-board hand
+gesture recognition with tinyml,” in Adjunct Proceedings of the 2021
+ACM International Joint Conference on Pervasive and Ubiquitous
+Computing and Proceedings of the 2021 ACM International Symposium
+on Wearable Computers, 2021, pp. 4–5.
+[15] N. Phukan, S. Mohine, A. Mondal, M. S. Manikandan, and R. B. Pa-
+chori, “Convolutional neural network-based human activity recognition
+for edge fitness and context-aware health monitoring devices,” IEEE
+Sensors Journal, vol. 22, no. 22, pp. 21 816–21 826, 2022.
+[16] K. Chen, D. Zhang, L. Yao, B. Guo, Z. Yu, and Y . Liu, “Deep learning
+for sensor-based human activity recognition: Overview, challenges, and
+opportunities,” ACM Computing Surveys (CSUR) , vol. 54, no. 4, pp.
+1–40, 2021.
+[17] K.-C. Liu, C.-Y . Hsieh, S. J.-P. Hsu, and C.-T. Chan, “Impact of sampling
+rate on wearable-based fall detection systems based on machine learning
+models,” IEEE Sensors Journal , vol. 18, no. 23, pp. 9882–9890, 2018.
+[18] X. Qi, M. Keally, G. Zhou, Y . Li, and Z. Ren, “Adasense: Adapting
+sampling rates for activity recognition in body sensor networks,” in
+2013 IEEE 19th Real-Time and Embedded Technology and Applications
+Symposium (RTAS). IEEE, 2013, pp. 163–172.
+[19] Y . Rubanova, R. T. Chen, and D. K. Duvenaud, “Latent ordinary
+differential equations for irregularly-sampled time series,” in Advances
+in Neural Information Processing Systems , vol. 32, 2019.
+[20] R. Hasani, M. Lechner, A. Amini, D. Rus, and R. Grosu, “Liquid time-
+constant networks,” in Proceedings of the AAAI Conference on Artificial
+Intelligence, vol. 35, no. 9, 2021, pp. 7657–7666.
+[21] J. L. Schafer and J. W. Graham, “Missing data: our view of the state of
+the art,” Psychological Methods, vol. 7, no. 2, pp. 147–177, 2002.
+[22] J. M. Nelson and D. E. Myers, “Modeling missing data in environmental
+monitoring using multiple imputation,” Journal of Statistical Computa-
+tion and Simulation , vol. 58, no. 1, pp. 29–43, 1997.
+[23] D. Geißler, B. Zhou, M. Liu, S. Suh, and P. Lukowicz, “The power
+of training: How different neural network setups influence the energy
+demand,” in International Conference on Architecture of Computing
+Systems. Springer, 2024, pp. 33–47.
+[24] Z. Che, S. Purushotham, K. Cho, D. Sontag, and Y . Liu, “Recurrent
+neural networks for multivariate time series with missing values,”
+Scientific Reports, vol. 8, no. 1, p. 6085, 2018.
+[25] R. T. Q. Chen, Y . Rubanova, J. Bettencourt, and D. K. Duvenaud, “Neu-
+ral ordinary differential equations,” in Advances in Neural Information
+Processing Systems, vol. 31, 2018, pp. 6571–6583.
+[26] A. Reiss and D. Stricker, “Introducing a new benchmarked dataset for
+activity monitoring,” in 2012 16th international symposium on wearable
+computers. IEEE, 2012, pp. 108–109.
+[27] O. Banos, R. Garcia, J. A. Holgado-Terriza, M. Damas, H. Pomares,
+I. Rojas, A. Saez, and C. Villalonga, “mhealthdroid: a novel framework
+for agile development of mobile health applications,” inAmbient Assisted
+Living and Daily Activities: 6th International Work-Conference, IWAAL
+2014, Belfast, UK, December 2-5, 2014. Proceedings 6. Springer, 2014,
+pp. 91–98.
+[28] M. Malekzadeh, R. G. Clegg, A. Cavallaro, and H. Haddadi, “Protecting
+sensory data against sensitive inferences,” in Proceedings of the 1st
+Workshop on Privacy by Design in Distributed Systems , 2018, pp. 1–6.
+[29] F. J. Ord ´o˜nez and D. Roggen, “Deep convolutional and lstm recurrent
+neural networks for multimodal wearable activity recognition,” Sensors,
+vol. 16, no. 1, p. 115, 2016.
+[30] R. Hasani, M. Lechner, A. Amini, L. Liebenwein, A. Ray,
+M. Tschaikowski, G. Teschl, and D. Rus, “Closed-form continuous-time
+neural networks,” Nature Machine Intelligence, vol. 4, no. 11, pp. 992–
+1003, 2022.

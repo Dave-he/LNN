@@ -1,0 +1,896 @@
+When Does a Learned Residual Help
+a Physics-Based EKF? A Leak-Free Study on NCLT
+Vishnu Rudrasamudram
+IEEE Member, USA
+vishnu.rudrasamudram@gmail.com
+Prathamesh Dinesh Joshi
+Vizuara AI Labs
+prathamesh@vizuara.com
+Raj Abhijit Dandekar
+Vizuara AI Labs
+raj@vizuara.com
+Rajat Dandekar
+Vizuara AI Labs
+rajatdandekar@vizuara.com
+Sreedath Panat
+Vizuara AI Labs
+sreedath@vizuara.com
+Abstract—A learned residual in a filter’s process model is
+fitted offline to per-step targets but used online, in closed loop,
+on the filter’s own estimates. We study when such a residual
+helps an Extended Kalman Filter (EKF): a small neural network
+inside a universal differential equation (UDE) for a robot’s speed,
+evaluated on all 27 sessions of the NCLT dataset. Every fitted
+component is fitted only on sessions other than the one it is
+scored on, in leave-one-session-out (LOSO) and chronological-
+shift evaluations, and the primary test is fixed before the reported
+runs. The UDE is worse than its own physics model on all 27
+LOSO sessions (mean position RMSE 7.90 m to 12.20 m; nominal
+exact Wilcoxonp= 1.5×10 −8), although a synthetic positive
+control shows that the same pipeline recovers a residual when one
+exists. Diagnoses point to two contributing factors. Ground-truth
+oracles find little headroom in speed (+3.8%) against+33.7%in
+heading, and the trained residual weakens the physics model’s
+damping, so the speed estimate drifts into states where the
+network extrapolates. An out-of-distribution gate brings the UDE
+back close to the physics model in LOSO evaluation, but it is
+still worse on all 11 later sessions.
+Index Terms—State estimation, extended Kalman filter, hybrid
+physics–machine learning, universal differential equations, local-
+ization, negative results.
+I. INTRODUCTION
+Process-model errors can bias the predictions of an Ex-
+tended Kalman Filter (EKF) between observations [1], [2].
+Real vehicles have effects the model leaves out (actuator lag,
+slip, drag, sensor scale errors), and these matter most when
+exteroceptive corrections such as GPS are sparse and the
+filter dead-reckons on the model alone. A common remedy
+is to keep the physics and learn what it misses: a learned
+model predicts a residual that is added to the physics model’s
+prediction [3]–[5]. Universal differential equations (UDEs)
+make this precise by placing the learned term inside a known
+differential equation [3].
+Residual learning is attractive because the filter keeps its
+structure: the Kalman gain, the measurement model and the
+covariance update stay as they are. That same property makes
+it easy to over-trust. The network is fitted offline, by regression
+on ground-truth targets, but it is used online, inside a closed-
+loop filter that feeds it the filter’s own estimates. A residual
+that fits its targets well can still change the filter’s dynamics.
+And the benefit is easy to overstate if any part of the pipeline
+(the network, its input scaling, a novelty detector, or the noise
+settings) has seen the session it is scored on.
+This paper is an empirical study of one such hybrid: a
+learned residual acceleration in the speed equation of a planar
+EKF, evaluated on the NCLT dataset [6]. 1 We askwhen the
+residual helps, when it hurts, and why. The study and its failure
+analysis are the contribution; an out-of-distribution (OOD)
+gate is evaluated as a mitigation, not as the method.
+Contributions:
+1) A leak-free evaluation protocol for learned components
+in a filter. Every fitted component is fitted per fold on
+training sessions only, each scored result records the ses-
+sions each component saw, and the primary metric and
+test are fixed before the reported runs. It covers leave-
+one-session-out (LOSO) evaluation over 27 sessions and
+a fixed chronological-shift evaluation.
+2) The result under that protocol: the UDE is worse than
+the physics scaffold on every session (p= 1.5×10 −8
+in LOSO evaluation), while a synthetic positive control
+shows that the pipeline recovers an injected residual
+(p= 1.0×10 −6).
+3) A failure analysis. Ground-truth oracles estimate what a
+correction could win:+3.8%for speed against+33.7%
+for heading. The learned residual weakens the scaffold’s
+damping on every fold. An ablation that trains on a
+filtered speed, closer to what the filter feeds the network,
+makes the regression worse, and no session condition we
+measured correlates with it.
+4) An evaluation of a Mahalanobis OOD gate as a mitiga-
+tion: in LOSO evaluation it brings the UDE back close
+to the physics scaffold, with no significant difference
+(which is not equivalence); under the chronological shift
+it is slightly worse than the scaffold on all 11 sessions.
+Its closure rates suggest that it closes mostly on states
+the residual itself created.
+1An earlier, unpublished version of this work reported that the residual
+improved localization on NCLT. Its evaluation let training, noise tuning and
+scoring share a session and used a marginally stable discretization; with both
+corrected (Sections III–IV), the improvement does not survive.
+arXiv:2612.18814v1  [cs.RO]  11 Dec 2026
+II. RELATEDWORK
+Hybrid physics–ML dynamics:Neural ODEs [7] learn
+continuous-time dynamics outright; UDEs [3] embed learned
+components in a known differential equation [8]; in our model,
+the learned component is an additive residual acceleration.
+Hamiltonian and Lagrangian networks [9]–[11] encode me-
+chanical structure in the architecture, while physics-informed
+networks [12], [13] penalize the residuals of governing equa-
+tions during training. Surveys of the wider field include [13],
+[14]. These methods are mostly evaluated in simulation or
+system identification; we study a UDE residual inside a
+recursive filter, where the network’s input comes from the
+filter’s own estimate.
+Learned components in filters:Several works learn the
+error model of a filter’s proprioceptive inputs. Brossard and
+Bonnabel learn wheel-odometry and IMU errors for an EKF
+with Gaussian processes, on NCLT itself [4], AI-IMU learns
+the noise parameters of an invariant EKF for dead reckon-
+ing [15], and gyroscope denoising learns a correction to the an-
+gular rate before integration [16]. AirIMU learns IMU correc-
+tions with their uncertainty [17], and neural compensators have
+been added to invariant EKFs for legged robots [18]. Neural
+EKFs learn the process model end to end [19], and Backprop
+KF [20] and differentiable particle filters [21] train through the
+filter. Tutorials and surveys cover AI-aided Kalman filters [22],
+[23]. Brossard and Bonnabel report gains on NCLT with
+sessions held out in time (the first 19 for training, the next
+four for validation, the last four for testing) [4]. Their Gaussian
+process predicts the pose increment from a window of sensor
+inputs alone, and their EKF propagates the heading with the
+fiber-optic gyro. Our residual sits in the state equation and
+takes the filter’s own speed as an input, the feedback path
+our diagnoses implicate. Our residual is trained by regression
+on ground-truth targets, not through the filter; Section V-D
+examines what that does to the filter.
+Learned filters and the KalmanNet comparison:Kalman-
+Net [24] and its extensions [25], [26] replace the Kalman
+gain with a recurrent network, which changes the update
+step instead of the process model. KalmanNet’s own NCLT
+experiment uses a single session [24]; Song et al. apply it
+to wheel-odometry and GPS fusion on all of NCLT and
+release a trained checkpoint [27]. A comparison belongs in
+this study, but a fair one is not possible with that checkpoint:
+the repository’s default preprocessing builds its training files
+from 22 of the 27 NCLT sessions, with 2 more for validation
+and 3 for testing, so it would be scored mostly on data it was
+fitted on, and it uses NCLT’s consumer-grade GPS while we
+use the RTK GPS stream. 2 A comparison with KalmanNet
+retrained under our protocol is planned for a later version.
+Evaluation practice:Distribution shift degrades learned
+models in ways in-distribution tests do not reveal [28]. We
+2The split is indata/NCLT/preprocess.py; the checkpoint
+and its configuration are inweights/kalman560/; and
+configs/nclt/fusion/wheel_gpsfusion_split.pyreads
+the GPS files without the_rtksuffix; all in https://github.com/SongJgit/
+KalmanNet4SensorFusion, commit87acdbc.
+follow the standard remedy of scoring on sessions no fitted
+component has seen, and we fix a single primary test before
+the reported runs.
+III. METHOD
+A. Filter
+The EKF estimates the planar statex= [p x, p y, ψ, v] ⊤:
+position, heading and forward speed. Its inputs at each step
+are the mean wheel-encoder speedv enc and the yaw rateωof
+NCLT’s IMU (ms25.csv); we do not use the dataset’s fiber-
+optic gyro (kvh.csv), and the state has no gyro-bias term.
+Its measurement is a GPS position fixz= [p x, p y]⊤ +ν,
+ν∼ N(0,R), soH= [I 2 0]. The filter runs at a fixed step
+∆t= 0.1s and applies a correction, in Joseph form [29], at
+each step where a new fix arrives. The prediction isx − =
+f(x+,u)andP − =FP +F⊤ +Q∆t, whereF=∂f /∂x
+andQis a process-noise intensity per second, so that noise
+settings mean the same at any rate. The filter starts at the
+ground-truth pose withv= 0andP 0 = diag(1,1,0.01,1).
+The physics scaffold and the UDE share the position and
+heading prediction,
+p+
+x =p x +vcosψ∆t, p +
+y =p y +vsinψ∆t,
+ψ+ =ψ+ω∆t, (1)
+and differ only in how they predict the speed.
+B. Baseline, physics scaffold and UDE
+TheBaselinesetsv + =v enc and usesv enc in place ofv
+in (1): it integrates the wheel speed with no velocity dynamics.
+We report it for context only.
+Thephysics scaffoldtreats speed as a state that lags the
+wheel speed with time constantτ. TheUDEadds a learned
+residual accelerationg θ(h)to that lag:
+˙v=− v−v enc
+τ +g θ(h),(2)
+whereh∈R 12 is the feature vector of Table I. Withg θ = 0
+it is the physics scaffold. Holdingv enc andg θ constant over
+a step (zero-order hold), the exact solution of (2) is
+v+ =v enc + (v−v enc)e −∆t/τ +g θ τ
+(︁
+1−e −∆t/τ )︁
+,(3)
+and the velocity row of the Jacobian is
+∂v+
+∂v =e −∆t/τ +τ
+(︁
+1−e −∆t/τ )︁∂gθ
+∂v .(4)
+Without the residual this factor lies in(0,1)for every∆t/τ:
+the scalar speed-lag transition is contractive for every positive
+step size. The other rows ofFare analytic. The speedv
+enters the network through three features (v,v enc −vand
+|venc −v|), and∂g θ/∂vis the one scalar computed by
+automatic differentiation; every other feature is a function of
+the sensor inputs alone. The model is discretized the same way
+everywhere it is used: in the filter, in the training targets and
+in the synthetic sessions.
+TABLE I
+RESIDUAL-NETWORK FEATURESh∈R 12. ALL ARE CAUSAL IN THE
+INPUTS:DIFFERENCES ARE BACKWARD AND ROLLING MEANS TRAIL.vIS
+THE GROUND-TRUTH SPEED IN TRAINING,SMOOTHED OVER A CENTRED
+WINDOW(SECTIONIII-C),AND THE FILTER’S ESTIMATE IN FILTERING.
+# Feature Definition
+1vspeed (state)
+2v enc mean wheel-encoder speed
+3a x IMU forward acceleration
+4ωIMU yaw rate
+5|ω|turn magnitude
+6v enc ωspeed–turn coupling
+7˙v enc backward difference ofv enc
+8v enc −vtracking error
+9¯v enc 3-sample trailing mean ofv enc
+10¯ω3-sample trailing mean ofω
+11|v enc −v|absolute tracking error
+12 ˙ψimu backward difference of IMU heading
+C. Residual network and training targets
+The residualg θ is a multilayer perceptron with two hidden
+layers of 64 ReLU units (12→64→64→1; 5,057
+parameters), applied to features standardized with statistics
+from the sessions it is fitted on. Its output is an acceleration
+in m/s2.
+Training targets invert (3). Ground-truth speedv ⋆ is com-
+puted from NCLT’s ground-truth positions by central differ-
+ences and a Savitzky–Golay filter [30] (window 51 samples,
+order 2). The target for the step fromk−1tokis the residual
+that carriesv ⋆
+k−1 tov ⋆
+k exactly:
+g⋆
+k = v⋆
+k −v enc,k −(v ⋆
+k−1 −v enc,k)e −∆t/τ
+τ
+(︁
+1−e −∆t/τ )︁ ,(5)
+with the features built fromv ⋆
+k−1 and the step’s inputs, so
+training uses ground-truth speed where the filter uses its own
+estimate. Each session’s targets are clipped to±3σabout
+zero, withσthe standard deviation of that session’s targets.
+The network is trained with Adam [31] (learning rate10 −3,
+batch 256, at most 200 epochs, learning rate halved when
+15 epochs pass without a new best) on mean squared error.
+Whole sessions are held out from the training sessions for
+early stopping: about 15% of them, at least two, drawn with
+the fold’s seed. The network and its scaler are fitted on the
+remaining sessions, training stops after 30 epochs without a
+new best on the held-out sessions, and the best epoch’s weights
+are kept.
+D. Numerical fallback and OOD gate
+If the residual or its derivative is not finite, thenumerical
+fallbackuses the physics scaffold for that step. TheOOD gate
+does the same when the step’s features are far from those the
+physics scaffold produces on the training sessions. It measures
+the squared Mahalanobis distance [32]d 2 of the features from
+their training mean, using 11 of the 12 features (v enc −v
+is dropped because it is an exact linear combination of two
+others) and a Ledoit–Wolf shrinkage covariance [33] of the
+Inputs at the step:
+venc,ω
+Previous estimate
+x+,P +
+Featuresh∈R 12 (Table I):
+sensor inputs, andv,v enc −v,|v enc −v|
+OOD detector
+d2(h)on 11 features
+Residual networkg θ
+(12→64→64→1);∂g θ/∂v
+by autograd
+g, gv ←0ifd 2 >24.7(OOD gate)
+or if not finite (numerical fallback);
+otherwiseg←g θ,g v ←∂g θ/∂v
+Predict fromx + and the inputs:p x, py, ψby (1);
+vby the exact zero-order-hold step (3), lagτplus residualg
+Fvv by (4) withg v;P − =FP +F⊤ +Q∆t
+RTK GPS fixz Joseph-form correction
+withR, if a fix arrived
+Estimatex +,P + at the step
+v
+next
+step
+Fig. 1. One filter step of the UDE with OOD gate, at∆t= 0.1s
+(Algorithm 1). Grey: the physics scaffold, which is this step withg=g v = 0;
+blue: the learned residual; orange: the OOD gate and the numerical fallback.
+The fold suppliesτ,Q,R, the network, its scaler and the detector (Fig. 2).
+Algorithm 1One filter step with the UDE and OOD gate
+Require:x +,P +; inputsv enc, ωand featuresh; fold’s
+τ,Q,R;g θ, scaler, detector
+1:d 2 ←Mahalanobis distance ofh(11 features)
+2:ifd 2 >24.7then
+3:g←0;g v ←0(OOD gate closed)
+4:else
+5:g←g θ(h);g v ←∂g θ/∂v(autograd)
+6:ifgorg v not finitethen
+7:g←0;g v ←0(numerical fallback)
+8:end if
+9:end if
+10:Predictp x, py, ψby (1) andvby (3)
+11:F←analytic rows;F vv ←e −∆t/τ +τ(1−e −∆t/τ)g v
+12:P − ←FP +F⊤ +Q∆t
+13:ifa new GPS fixzarrivedthen
+14:Joseph-form correction ofx −,P − withz,R
+15:end if
+features standardized by the detector’s own mean and standard
+deviation. The detector is fitted on features the physics scaffold
+produces on the training sessions, with its own filtered speed.
+The gate closes, settingg θ = 0and∂g θ/∂v= 0, whend 2
+exceeds the 99th percentile ofχ 2
+11,24.7; the threshold was
+fixed before the reported runs.
+Figure 1 and Algorithm 1 summarize one step.
+IV. EXPERIMENTALSETUP
+A. Data
+NCLT [6] contains 27 sessions of a Segway robot on the
+University of Michigan North Campus, recorded from January
+2012 to April 2013. We use all 27. They are, in 2012, 01-08,
+01-15, 01-22, 02-02, 02-04, 02-05, 02-12, 02-18, 02-19, 03-
+17, 03-25, 03-31, 04-29, 05-11, 05-26, 06-15, 08-04, 08-20,
+09-28, 10-28, 11-04, 11-16, 11-17 and 12-01, and in 2013, 01-
+10, 02-23 and 04-05. Each session is synchronized to a single
+10Hz rate, which the targets, the network and the filter all
+share. The GPS measurements are NCLT’s RTK GPS stream.
+Its file logs each position solution as two or three rows with
+the same position, which we count as one fix; we keep the
+fixes of fix mode 3 or better that fall inside a bounding box
+around the campus, and the filter applies a correction whenever
+a fix arrives. Errors are measured against NCLT’s ground-
+truth poses, a SLAM solution over all sessions built with lidar
+scan matching and the RTK GPS, with odometry interpolating
+between graph nodes [6]; six ground-truth files open with up
+to 0.9 s of missing poses, which we drop.
+B. Protocols
+LOSO evaluation:Each of the 27 sessions is scored once,
+by components fitted on the other 26. This gives 27 folds and
+27 paired scores per model. It is the headline evaluation.
+Chronological-shift evaluation:One fold, fixed before
+the reported runs: the components are fitted on the 16 sessions
+from January to June 2012 (01-08 through 06-15) and scored
+on the 11 from August 2012 to April 2013. It measures
+behaviour as conditions drift after deployment. Earlier runs of
+the protocol used 21 sessions, the ones we then believed had
+wheel data, with training through May 2012; when we found
+that the other six have it too, we extended both protocols to all
+27 before the reported runs. It is not a seasonal comparison:
+NCLT’s condition labels record snow on only 6 of the 27
+sessions.
+C. What each fold fits
+Every fitted component sees only the fold’s training sessions
+(Fig. 2).
+•Measurement noiseR: the covariance of GPS minus
+ground truth at new fixes, pooled over the training ses-
+sions.
+•Process noise and lag:Q= diag(1,1,0.001, q v)per
+second, withq v ∈ {10 −3,10 −2,10 −1,1}andτ∈
+{0.125,0.25,0.5,1,2}s from a grid fixed before the
+reported runs. The physics scaffold is run on each training
+session at each grid point with the fold’sR, and the fold
+takes the point with the lowest mean position RMSE. All
+models in the fold share it.
+•Residual network and scaler: fitted on the training
+sessions’ targets at the fold’sτ, less the early-stopping
+sessions drawn from them (Section III-C).
+•OOD detector: fitted on the physics scaffold’s features
+over the training sessions, at the fold’s(q v, τ).
+network and scaler early stopping scored
+the fold’s 26 training sessions
+Measurement noiseR: covariance of GPS minus ground
+truth at the fixes
+Process noise and lag(q v, τ): physics scaffold on every
+grid point withR; lowest mean RMSE
+OOD detector: the
+scaffold’s features at(q v, τ)
+Network and scaler: targets
+atτ, early stopping on
+held-out training sessions
+Score the held-out session: Baseline, physics scaffold, UDE,
+UDE with OOD gate
+Provenance check: the scored session is in no fitted set
+τ
+Fig. 2. What one LOSO fold fits, and on which sessions (illustrative strip).
+Every component is fitted on the fold’s training sessions only; the network
+and its scaler use them less the early-stopping sessions (about 15%, at least
+two). The held-out session is used only for scoring. The chronological-shift
+evaluation is one such fold, fitted on the 16 sessions from January to June
+2012 and scored on the 11 later ones.
+Each scored result records the sessions every component was
+fitted on, and an automatic check confirms that the scored
+session is in none of them. Each fold uses one recorded seed
+(seed 0). A saved configuration replays every run exactly; the
+code, the configurations and the protocol decisions are at https:
+//github.com/vvrs/ekf-ude.
+D. Models compared
+In every fold we score, with the same settings and on
+the same sessions: the Baseline (context only), the physics
+scaffold, the UDE, and the UDE with OOD gate.
+E. Metric and tests
+Theprimary metric, fixed before the reported runs, is the
+mean over scored sessions of each session’s position RMSE.
+Theprimary testis a two-sided exact paired Wilcoxon signed-
+rank test [34] of the UDE against the physics scaffold over
+the LOSO sessions, because that difference is the network’s
+contribution. There is exactly one primary test. The metric,
+the test, the(q v, τ)grid and the gate threshold were fixed
+before the reported 27-session runs, not before we had seen
+any result: earlier runs on 21 sessions (Section IV-B) and
+the earlier version of this work preceded them. The test’s
+p-value is nominal. Two LOSO folds share all but one of
+their training sessions, and the sessions repeat routes on one
+campus, so the paired differences are not fully independent;
+the count of sessions on which the UDE loses, and the mean
+difference, describe the result directly. A session’sresidual
+gainis the relative reduction in its position RMSE from adding
+the residual to the physics scaffold; a negative residual gain is
+a regression. Secondary results are the median residual gain,
+the win rate, the worst-case regression, and the UDE with
+OOD gate against the physics scaffold and against the UDE.
+Baseline-relative numbers are context only.
+A filter whose state or covariance stops being finite has
+diverged. It is scored rather than dropped: its RMSE is infinite,
+so it loses every comparison and its model’s mean RMSE is
+infinite. We then also give the mean over finished sessions,
+labelled as such. If the reference diverges the session counts
+as a win for the candidate, and if both diverge it is a tie.
+F . Positive control and diagnoses
+Synthetic positive control:To check that the pipeline can
+find a residual when one exists, we run LOSO evaluation on
+27 synthetic sessions of 30 s each. The true speed follows (2),
+stepped with (3), withτ= 0.5s and an injected residual inside
+the network’s model class,g=−3|ω|+(v enc −v)(braking in
+turns and faster tracking of the wheel speed). Wheel, IMU and
+1 Hz GPS streams are generated with noise. A second control
+injects no residual, so the UDE should do no harm.
+Diagnoses:These vary a fold while keeping its sessions
+and settings; they are reported as diagnostics, not as tests.
+•Speed headroom: the physics scaffold with its speed
+prediction replaced by the smoothed ground-truth speed
+v⋆. Its gain over the scaffold is an oracle estimate of
+what a speed correction could win, not a bound:v ⋆ is
+smoothed over a centred 5.1 s window (Section III-C), so
+this oracle sees the future and is not exact.
+•Filter-speed ablation: the network is trained on features
+built from the physics scaffold’s filtered speed on the
+training sessions instead ofv ⋆, partially reducing the mis-
+match between training and filtering inputs. The targets
+stay those of (5), from the ground-truth speed.
+•Gate without gating: the rate at which the OOD gate
+would close, and the mean Mahalanobis distance, on
+the physics scaffold’s own speed and on the UDE’s
+own speed, neither of which is gated. The scaffold’s
+rate separates closures caused by the data from closures
+caused by the residual.
+•GPS outages: the speed headroom with GPS withheld
+forL∈ {30,60,120}s after every 60 s of GPS, where
+dead reckoning matters more. The outages apply to every
+session of the fold, soR,(q v, τ)and the detector are
+fitted under them too.
+•Heading headroom: the same oracle for the other chan-
+nel, the physics scaffold with its heading prediction
+replaced by the ground-truth heading, with and without
+GPS outages. Its gain estimates what a correction of the
+yaw rate could win.
+V. RESULTS
+A. Primary result: LOSO evaluation
+The UDE is worse than the physics scaffold on all 27 of
+the 27 sessions. The primary metric, mean per-session position
+RMSE, rises from 7.90 m to 12.20 m, and the exact two-sided
+Wilcoxon test givesp= 1.5×10 −8, the smallest value possible
+TABLE II
+POSITIONRMSEPER SESSION(M):MEAN(THE PRIMARY METRIC)AND
+MEDIAN OVER THE SCORED SESSIONS.
+LOSO (n= 27) Chrono. shift (n= 11)
+Model Mean Median Mean Median
+Baseline (context) 7.89 7.23 9.80 7.41
+Physics scaffold 7.90 7.33 9.80 7.41
+UDE 12.20 10.58 17.55 15.64
+UDE with OOD gate 7.93 7.33 9.95 7.51
+12-01-08
+12-01-15
+12-01-22
+12-02-02
+12-02-04
+12-02-05
+12-02-12
+12-02-18
+12-02-19
+12-03-17
+12-03-25
+12-03-31
+12-04-29
+12-05-11
+12-05-26
+12-06-15
+12-08-04
+12-08-20
+12-09-28
+12-10-28
+12-11-04
+12-11-16
+12-11-17
+12-12-01
+13-01-10
+13-02-23
+13-04-05
+−150
+−100
+−50
+0
+residual gain (%)
+LOSO evaluation
+UDE
+UDE with OOD gate
+12-08-04
+12-08-20
+12-09-28
+12-10-28
+12-11-04
+12-11-16
+12-11-17
+12-12-01
+13-01-10
+13-02-23
+13-04-05
+−150
+−100
+−50
+0
+residual gain (%)
+Chronological-shift evaluation
+Fig. 3. Residual gain per session: the relative change in position RMSE from
+adding the residual to the physics scaffold (negative is a regression), for the
+UDE and the UDE with OOD gate, in LOSO evaluation (top) and under the
+chronological shift (bottom). Sessions are labelled YY-MM-DD.
+with 27 pairs (Table II); it is nominal, because the folds share
+training sessions (Section IV-E). The median residual gain is
+−47.6%, and the worst regression is−136.7%(session 2012-
+11-17). Every fold’s components are fitted on the other 26
+sessions (the network on those less its early-stopping sessions),
+spread over the whole 15 months, so the regression is not an
+artefact of the chronological split. The UDE with OOD gate
+comes back close to the physics scaffold: it beats the UDE on
+all 27 sessions (median residual gain over the UDE+32.2%)
+and does not differ significantly from the physics scaffold
+(p= 0.077; mean 7.93 m against 7.90 m, median−0.2%,
+worst−2.0%). No significant difference is not evidence of
+equivalence.
+As context, all 27 folds selected the same grid point,
+(qv, τ) = (0.001,0.125 s), the lower corner of the grid.
+The physics scaffold is then practically the Baseline (median
+difference−0.1%,p= 0.50, worst−2.8%): on NCLT, the lag
+model adds nothing over integrating the wheel speed.
+TABLE III
+HEADROOM:MEDIAN GAIN IN POSITIONRMSEOVER THE PHYSICS
+SCAFFOLD OF THE PHYSICS SCAFFOLD WITH THE GROUND-TRUTH SPEED
+OR THE GROUND-TRUTH HEADING,WITHGPSWITHHELD FOR THE GIVEN
+TIME AFTER EVERY60S.
+True speed True heading
+GPS outage LOSO Chrono. LOSO Chrono.
+None+3.8% +5.6% +33.7% +49.9%
+30 s+3.7% +4.7% +38.3% +45.2%
+60 s−0.1% +3.7% +32.2% +45.6%
+120 s+0.2% +2.1% +29.1% +33.2%
+B. Chronological shift and the OOD gate
+Under the chronological shift the UDE is again worse on all
+11 scored sessions (mean 9.80 m to 17.55 m,p= 9.8×10 −4,
+median−76.9%, worst−153.6%on 2012-11-17). The UDE
+with OOD gate is close to the physics scaffold but consistently
+slightly worse: median−1.6%, better on 0 of 11 sessions
+(p= 9.8×10 −4).
+The gate closes on a median of25.3%of steps in LOSO
+evaluation (range22.4%–31.0%) and26.5%under the chrono-
+logical shift. Applied to the physics scaffold’s own speed, the
+same detectors close on only8.0%and9.0%of steps; applied
+to the UDE’s own, ungated speed, they would close on94.5%
+and94.3%(at least88.8%on every LOSO session). This
+suggests that most closures are caused by the residual moving
+the filter’s speed out of the training distribution, not by novel
+conditions in the data: the gate mainly limits damage the UDE
+does to itself.
+C. Synthetic positive control
+The pipeline does find a residual when one exists. On
+synthetic sessions with the injected residual, the UDE beats
+the physics scaffold on 25 of 27 sessions (median residual
+gain+5.8%,p= 1.0×10 −6). With no injected residual it has
+no significant effect (median−0.3%,p= 0.20). The control
+uses the same discretization, features, training and protocol as
+the real-data results.
+D. Diagnoses
+Headroom:Even the smoothed ground-truth speed would
+help little on NCLT. Replacing the physics scaffold’s speed
+with it reduces position RMSE by a median of+3.8%in
+LOSO evaluation (p= 2.2×10 −5) and+5.6%under the
+chronological shift (Table III). The headroom shrinks when
+GPS is withheld, to+0.2%with 120 s outages, the opposite of
+what dead reckoning would suggest. Heading carries the error
+instead: replacing the heading with the ground truth reduces
+it by+33.7%(LOSO, better on 26 of 27,p= 4.5×10 −8)
+and+49.9%(chronological shift), and still+29.1%with 120 s
+outages.
+The residual weakens the damping:Figure 4 shows the
+velocity transition factor (4) at each step of the UDE in LOSO
+evaluation. The physics scaffold’s factor ise −∆t/τ =0.45
+atτ= 0.125s. With the residual, the per-session median is
+12-01-08
+12-01-15
+12-01-22
+12-02-02
+12-02-04
+12-02-05
+12-02-12
+12-02-18
+12-02-19
+12-03-17
+12-03-25
+12-03-31
+12-04-29
+12-05-11
+12-05-26
+12-06-15
+12-08-04
+12-08-20
+12-09-28
+12-10-28
+12-11-04
+12-11-16
+12-11-17
+12-12-01
+13-01-10
+13-02-23
+13-04-05
+0.50
+0.75
+1.00
+1.25
+∂v + /∂v per step
+ physics scaffold, e−Δt/τ no damping
+Fig. 4. Velocity transition factor∂v +/∂vper step of the UDE, per session
+(LOSO evaluation; boxes: quartiles, whiskers: 1st and 99th percentiles). Each
+session’s physics-scaffold factor, at its fold’sτ, is marked in green; above the
+dashed line the step amplifies the speed error.
+0.72 (0.93 under the chronological shift); the residual makes
+the speed less damped than the scaffold on98%of steps,
+and on a median20.1%of steps (up to32.2%) the factor
+exceeds 1, so the step amplifies the speed error. The trained
+network has learned∂g θ/∂v >0, which weakens the lag
+that damps the scaffold’s speed (and nearly cancels it under
+the chronological shift). The speed estimate then drifts into
+states the network never saw in training, where it extrapolates:
+the ungated residual averages 3.40 m/s2 in magnitude (median
+session; mean−2.15m/s 2), against 0.35 m/s2 on the steps the
+OOD gate admits. Its sign flips under the chronological shift
+(mean+1.18m/s 2), and it falls with wheel speed (Spearman
+−0.58) but not with turning (−0.03).
+Training on the filter’s speed:Narrowing the mismatch
+between training and filtering inputs does not help. Retrained
+on features built from the physics scaffold’s filtered speed,
+which is closer to what the filter feeds the network than the
+ground truth, the UDE is worse than the original UDE on 26
+of 27 sessions. On 14 of them its error grows beyond10 16 m,
+so its median residual gain is itself a blow-up, and the UDE
+with OOD gate diverges on 1 of the 27.
+E. What predicts a regression
+No session condition we measured correlates with the
+UDE’s regression, though with so few sessions these tests
+have little power. We computed 26 Spearman correlations
+per protocol, of residual gain (UDE and UDE with OOD
+gate) with minimum, maximum and mean temperature, snow,
+snow depth, foliage, calendar date, ground-truth speed and
+its variability, and the Mahalanobis distance and gate rate
+of the physics scaffold and of the UDE, each on its own,
+ungated, speed. Over the session conditions, the UDE’s gain
+has|ρ| ≤0.31 andp≥0.12in LOSO evaluation, and
+|ρ| ≤0.26 andp≥0.44under the chronological shift.
+No correlation of either gain, with a condition or a filter
+statistic, survives a Bonferroni correction for one protocol’s 26
+tests (p <1.9×10 −3): 0 pass in LOSO evaluation and 0 under
+the chronological shift, whose smallestp-values are2.6×10 −3
+and5.1×10 −3. The strongest, which we report as exploratory
+only, are in LOSO evaluation the gated UDE’s gain with the
+UDE’s Mahalanobis distance (ρ= +0.56,p= 2.6×10 −3)
+and with mean ground-truth speed (ρ= +0.54,p= 3.6×
+10−3), and the UDE’s with the UDE’s Mahalanobis distance
+(ρ= +0.53,p= 4.7×10 −3); and the gated UDE’s with
+NCLT’s snow label (ρ= +0.77,p= 5.1×10 −3) under the
+chronological shift. The UDE’s regression does not follow the
+conditions we measured; it is consistent with what the residual
+does to the filter’s dynamics.
+The physics scaffold itself is insensitive toτfor most
+sessions: the median session’s RMSE changes by+0.2%at
+τ= 1s and+1.4%at 2 s relative to the chosenτ, though a
+few sessions are fragile (up to+37.0%at 2 s).
+VI. DISCUSSION
+What the results mean:The diagnoses point to two con-
+tributing factors, neither of which needs a shift in conditions.
+A drift may add to them: on the sessions the chronological
+shift scores, the UDE’s median residual gain is−56.4%in
+LOSO evaluation but−76.9%when it is trained only on
+the earlier sessions, although fewer training sessions could
+explain that too. First, the residual corrects a channel with
+little to correct: on NCLT, even the smoothed ground-truth
+speed reduces the error by only+3.8%, and by less when
+GPS is withheld, while the ground-truth heading reduces it by
++33.7%. Second, the residual is trained by regression on per-
+step targets and then used in closed loop. Nothing in training
+penalizes a state-dependent residual that weakens the physics
+scaffold’s damping, and the trained networks show exactly
+that. In the filter the speed estimate then drifts out of the
+training distribution and the network extrapolates. The OOD
+gate interrupts this loop, which is consistent with its bringing
+the UDE back close to the scaffold; but it does so by switching
+the residual off on a median25.3%of steps, and what remains
+of the residual adds nothing. The positive control makes a
+broken pipeline unlikely: when the residual is inside the model
+class and has something to win, the same code finds it.
+Two lessons carry beyond this system. Measure the head-
+room of each channel with an oracle before learning a cor-
+rection for it; here that test needs no training and would have
+pointed to heading. And check the closed-loop transition factor
+of a learned residual, not only its fit: a residual that fits its
+targets can still remove the damping the physics provides.
+Limitations:The residual is tied to this system. Its
+features are specific to a wheeled robot with encoders and
+an IMU, and they would have to be redesigned for another
+platform; the method is not a component that transfers without
+that work. It also needs a physics model that is differentiable
+in the state, here the first-order lag, both to discretize the UDE
+exactly and to propagate the covariance through∂g θ/∂v. The
+network is trained on features built from ground-truth speed
+but, in the filter, sees the filter’s own speed estimate, so its
+inputs differ between training and use; our filter-speed ablation
+tests one way of partially reducing that difference. The residual
+is fitted by regression on per-step targets, not through the
+filter, so nothing in training penalizes a residual that changes
+the filter’s dynamics. The reference is not independent of the
+inputs: NCLT’s ground truth is a SLAM solution over all
+sessions that also uses the RTK GPS, with odometry between
+its nodes.Ris therefore the covariance of the GPS against a
+reference partly built from it, and the ground-truth speed may
+lean towards the wheel speed between nodes, which would
+lower the speed headroom. Leak-free here means that no fitted
+component saw its scored session; the reference is a joint
+solution, and the filter starts at the scored session’s ground-
+truth pose. The heading headroom may partly reflect our use of
+the IMU’s yaw rate without a bias state; the fiber-optic gyro,
+which Brossard and Bonnabel propagate with [4], or a bias
+state, is a classical fix to try before a learned one. Finally, the
+study uses one dataset, one platform, one seed per fold and
+an oracle built from smoothed ground truth.
+Future work:Three changes address the failure directly:
+training the residual through the filter, so that its closed-
+loop effect is part of the loss; constraining∂g θ/∂v≤0, or
+removing the speed from its inputs, so that it cannot cancel
+the damping; and moving the residual to the yaw rate, where
+the heading oracle shows the headroom is. A comparison with
+KalmanNet retrained under this protocol, and more sessions
+and platforms, would place the result.
+VII. CONCLUSION
+Under a leak-free protocol, a learned UDE residual in the
+speed equation of an EKF makes localization on NCLT worse
+on every session, although the same pipeline recovers a resid-
+ual in a positive control. The residual corrects a channel with
+almost no headroom and, trained by regression, weakens the
+physics scaffold’s damping; an OOD gate limits the damage
+but does not turn it into a gain. Learned residuals in filters
+should be evaluated with leak-free folds, an oracle headroom
+check per channel, and a check of the closed-loop transition
+factor.
+ACKNOWLEDGMENTS
+Claude (Anthropic) was used for code development, data
+analysis, internal reviews and citation checks, and manuscript
+drafting and editing. The authors checked all results and
+references and take full responsibility for the content.
+REFERENCES
+[1] R. E. Kalman, “A new approach to linear filtering and prediction
+problems,”Journal of Basic Engineering, vol. 82, no. 1, pp. 35–45,
+1960.
+[2] Y . Bar-Shalom, X. R. Li, and T. Kirubarajan,Estimation with Applica-
+tions to Tracking and Navigation. John Wiley & Sons, 2001.
+[3] C. Rackauckas, Y . Ma, J. Martensen, C. Warner, K. Zubov, R. Supekar,
+D. Skinner, A. Ramadhan, and A. Edelman, “Universal differential equa-
+tions for scientific machine learning,”arXiv preprint arXiv:2001.04385,
+2020.
+[4] M. Brossard and S. Bonnabel, “Learning wheel odometry and IMU
+errors for localization,” inIEEE International Conference on Robotics
+and Automation (ICRA), 2019, pp. 291–297.
+[5] Z. El Asri, C. Rambour, N. Thome, and V . Le Guen, “Residual
+model-based reinforcement learning for physical dynamics,” inNeurIPS
+2022 Workshop on Offline Reinforcement Learning, 2022. [Online].
+Available: https://openreview.net/forum?id=k81 jXYsfKy
+[6] N. Carlevaris-Bianco, A. K. Ushani, and R. M. Eustice, “University
+of Michigan North Campus long-term vision and LIDAR dataset,”
+International Journal of Robotics Research, vol. 35, no. 9, pp. 1023–
+1035, 2016.
+[7] R. T. Q. Chen, Y . Rubanova, J. Bettencourt, and D. Duvenaud, “Neural
+ordinary differential equations,” inAdvances in Neural Information
+Processing Systems (NeurIPS), 2018.
+[8] P. Kidger, “On neural differential equations,” Ph.D. dissertation, Univer-
+sity of Oxford, 2021, arXiv:2202.02435.
+[9] S. Greydanus, M. Dzamba, and J. Yosinski, “Hamiltonian neural
+networks,” inAdvances in Neural Information Processing Systems
+(NeurIPS), 2019.
+[10] M. Cranmer, S. Greydanus, S. Hoyer, P. Battaglia, D. Spergel, and S. Ho,
+“Lagrangian neural networks,” inICLR Workshop on Integration of Deep
+Neural Models and Differential Equations, 2020.
+[11] M. Lutter, C. Ritter, and J. Peters, “Deep lagrangian networks: Using
+physics as model prior for deep learning,” inInternational Conference
+on Learning Representations (ICLR), 2019.
+[12] M. Raissi, P. Perdikaris, and G. E. Karniadakis, “Physics-informed
+neural networks: A deep learning framework for solving forward and
+inverse problems involving nonlinear partial differential equations,”
+Journal of Computational Physics, vol. 378, pp. 686–707, 2019.
+[13] G. E. Karniadakis, I. G. Kevrekidis, L. Lu, P. Perdikaris, S. Wang, and
+L. Yang, “Physics-informed machine learning,”Nature Reviews Physics,
+vol. 3, no. 6, pp. 422–440, 2021.
+[14] J. Willard, X. Jia, S. Xu, M. Steinbach, and V . Kumar, “Integrating
+scientific knowledge with machine learning for engineering and envi-
+ronmental systems,”ACM Computing Surveys, vol. 55, no. 4, pp. 1–37,
+2022.
+[15] M. Brossard, A. Barrau, and S. Bonnabel, “AI-IMU dead-reckoning,”
+IEEE Transactions on Intelligent Vehicles, vol. 5, no. 4, pp. 585–595,
+2020.
+[16] M. Brossard, S. Bonnabel, and A. Barrau, “Denoising IMU gyroscopes
+with deep learning for open-loop attitude estimation,”IEEE Robotics
+and Automation Letters, vol. 5, no. 3, pp. 4796–4803, 2020.
+[17] Y . Qiu, C. Wang, C. Xu, Y . Chen, X. Zhou, Y . Xia, and S. Scherer,
+“AirIMU: Learning uncertainty propagation for inertial odometry,”arXiv
+preprint arXiv:2310.04874, 2023.
+[18] S. Lee, H.-B. Kim, and K.-S. Kim, “Legged robot state estimation using
+invariant neural-augmented Kalman filter with a neural compensator,” in
+IEEE/RSJ International Conference on Intelligent Robots and Systems
+(IROS), 2025, pp. 15 445–15 452.
+[19] W. Liu, Z. Lai, K. Bacsa, and E. Chatzi, “Neural extended Kalman filters
+for learning and predicting dynamics of structural systems,”Structural
+Health Monitoring, vol. 23, no. 2, pp. 1037–1052, 2024.
+[20] T. Haarnoja, A. Ajay, S. Levine, and P. Abbeel, “Backprop KF: Learning
+discriminative deterministic state estimators,” inAdvances in Neural
+Information Processing Systems (NeurIPS), 2016.
+[21] R. Jonschkowski, D. Rastogi, and O. Brock, “Differentiable particle
+filters: End-to-end learning with algorithmic priors,” inRobotics: Science
+and Systems (RSS), 2018.
+[22] N. Shlezinger, G. Revach, A. Ghosh, S. Chatterjee, S. Tang, T. Im-
+biriba, J. Dun ´ık, O. Straka, P. Closas, and Y . C. Eldar, “Artificial
+intelligence-aided Kalman filters: AI-augmented designs for Kalman-
+type algorithms,”IEEE Signal Processing Magazine, vol. 42, no. 3, pp.
+52–76, 2025.
+[23] S. Feng, X. Li, S. Zhang, Z. Jian, H. Duan, and Z. Wang, “A review:
+State estimation based on hybrid models of Kalman filter and neural
+network,”Systems Science & Control Engineering, vol. 11, no. 1, p.
+2173682, 2023.
+[24] G. Revach, N. Shlezinger, X. Ni, A. L ´opez Escoriza, R. J. G. van Sloun,
+and Y . C. Eldar, “KalmanNet: Neural network aided Kalman filtering
+for partially known dynamics,”IEEE Transactions on Signal Processing,
+vol. 70, pp. 1532–1547, 2022.
+[25] G. Revach, N. Shlezinger, T. Locher, X. Ni, R. J. G. van Sloun, and
+Y . C. Eldar, “Unsupervised learned Kalman filtering,” in30th European
+Signal Processing Conference (EUSIPCO), 2022, pp. 1571–1575.
+[26] X. Ni, G. Revach, N. Shlezinger, R. J. G. van Sloun, and Y . C.
+Eldar, “RTSNet: Deep learning aided Kalman smoothing,” inIEEE
+International Conference on Acoustics, Speech and Signal Processing
+(ICASSP), 2022, pp. 5902–5906.
+[27] J. Song, W. Mei, Y . Xu, Q. Fu, and L. Bu, “Practical implementation
+of KalmanNet for accurate data fusion in integrated navigation,”IEEE
+Signal Processing Letters, vol. 31, pp. 1890–1894, 2024.
+[28] Y . Ovadia, E. Fertig, J. Ren, Z. Nado, D. Sculley, S. Nowozin, J. V .
+Dillon, B. Lakshminarayanan, and J. Snoek, “Can you trust your model’s
+uncertainty? evaluating predictive uncertainty under dataset shift,” in
+Advances in Neural Information Processing Systems (NeurIPS), 2019.
+[29] R. S. Bucy and P. D. Joseph,Filtering for Stochastic Processes with
+Applications to Guidance. Interscience Publishers, 1968.
+[30] A. Savitzky and M. J. E. Golay, “Smoothing and differentiation of data
+by simplified least squares procedures,”Analytical Chemistry, vol. 36,
+no. 8, pp. 1627–1639, 1964.
+[31] D. P. Kingma and J. Ba, “Adam: A method for stochastic optimization,”
+inInternational Conference on Learning Representations (ICLR), 2015.
+[32] P. C. Mahalanobis, “On the generalized distance in statistics,”Proceed-
+ings of the National Institute of Sciences of India, vol. 2, no. 1, pp.
+49–55, 1936.
+[33] O. Ledoit and M. Wolf, “A well-conditioned estimator for large-
+dimensional covariance matrices,”Journal of Multivariate Analysis,
+vol. 88, no. 2, pp. 365–411, 2004.
+[34] F. Wilcoxon, “Individual comparisons by ranking methods,”Biometrics
+Bulletin, vol. 1, no. 6, pp. 80–83, 1945.

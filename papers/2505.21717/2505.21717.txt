@@ -1,0 +1,1068 @@
+Parallelization of Non-linear State-Space Models:
+Scaling Up Liquid-Resistance Liquid-Capacitance
+Networks for Efficient Sequence Modeling
+Mónika Farsang1 Ramin Hasani2,3 Daniela Rus2,3 Radu Grosu1
+Abstract
+We present LrcSSM, anon-linearrecurrent model that processes long sequences
+as fast as today’ s linear state-space layers. By forcing its Jacobian matrix to be di-
+agonal, the full sequence can be solved in parallel, giving O (T D) computational
+work and memory and onlyO (logT ) sequential depth, for input-sequence length
+T and a state dimension D. Moreover, LrcSSM offers a formal gradient-stability
+guarantee that other input-varying systems such as Liquid-S4 and Mamba do
+not provide. Importantly, the diagonal Jacobian structure of our model results in
+no performance loss compared to the original model with dense Jacobian, and
+the approach can be generalized to other non-linear recurrent models, demon-
+strating broader applicability. On a suite of long-range forecasting tasks, we
+demonstrate that LrcSSM outperforms Transformers, LRU, S5, and Mamba.
+1 Introduction
+With the advent of linear structured state space models (SSMs), more and more architectures
+have emerged, with increasingly better accuracy and efficiency. While they can be efficiently
+parallelized, for example with the aid of the parallel scan operator, this is considerably more
+difficult for traditional, non-linear models. This led to a decreasing interest in non-linear recurrent
+neural networks (RNNs), although these should arguably capture input correlations in a more
+refined way through their state.
+Fortunately, recent work has shown how to apply the parallel scan operator to non-linear RNNs, by
+linearizing them in every time step, and by implementing this idea in their DEER framework [27].
+Unfortunately, the state-transition matrix (the Jacobian of the model) was not diagonal, which
+precluded scaling it up to very long sequences. Subsequent work however, succeeded to scale up
+non-linear RNNs by simply taking the diagonal of the Jacobian matrix, and stabilizing the DEER
+updates with trust regions. They called this method ELK (evaluating Levenberg-Marquardt via
+Kalman) [8].
+In this paper, we propose an alternative approach to scaling up non-linear RNNs. Instead of
+disregarding the non-diagonal elements of the model’ s Jacobian, which might contain important
+information about the multistep interaction among neurons along feedback loops, we learn a
+model whose Jacobian matrix is constrained to be diagonal, and whose entries depend on both
+the current state and current input. As for linear SSMs, our main intuition is that intricate loops
+of the non-linear SSM state (neural connectivity) matrix can be well summarized by its complex
+eigenvalues. After all, the synaptic parameters define constant matrices that can be themselves
+diagonalized.
+Preprint.
+1Technische Universität Wien (TU Wien)
+2MIT CSAIL
+3Liquid AI
+Corr. author: monika.farsang@tuwien.ac.at
+arXiv:2505.21717v6  [cs.LG]  14 Dec 2025
+Process
+Input 
+encoder
+Decoder
+ MLP
+...
+...
+...
+Post-Normalization
+Iterative 
+parallelizable 
+state 
+updates
+Non-linear 
+input- 
+and 
+state- 
+dependent 
+LRC
+(DxT)
+Input 
+sequence 
+(pxT)
+Output
+skip 
+connection
+Pre-Normalization
+LrcSSM 
+block 
+repeat 
+#blocks 
+times
+Figure 1: Liquid-Resistance Liquid-Capacitance SSM (LrcSSM) architecture. The input sequence
+of length T and input dimension p is first passed through an input encoder, followed by a normal-
+ization layer. The core component is a non-linear, state-and-input dependent LRC with hidden
+dimension D and sequence length T . This SSM is computed by a parallelizable iterative lineariza-
+tion method. The final state values are then processed by an MLP , with a skip connection added to
+preserve information flow. The LrcSSM block can be stacked and repeated an arbitrary number of
+times (we use 2, 4, 6layers in our experiments). A post-normalization layer is applied before the
+output is passed to the decoder, which produces the final output.
+To test our idea, we modified and scaled up LRCs (liquid-resistance, liquid-capacitance neural net-
+works), a bio-inspired non-linear RNN [5] that considerably increased LTCs (liquid time-constant
+networks) accuracy while also decreasing their convergence time [14], by capturing saturation
+effects in biological neurons, and accounting for the state-and-input dependent nature of their
+capacitance. Most importantly, we introduce an inherent diagonal form to LRCs, forcing the
+system’ s Jacobian to be diagonal. This modification enables exact updates during parallelization -
+rather than approximations.
+Our experimental results on the Heartbeat, SelfRegulationSCP1, SelfRegulationSCP2, EthanolCon-
+centration, MotorImagery, and EigenWorms long-sequence benchmarks show that LrcSSMs are
+either on par or outperform state-of-the-art SSMs such as NRDE, NCDE, Log-NCDE, LRU, S5, S6,
+Mamba, LinOSS-IMEX and LinOSS-IM and Transformer variants.
+In summary, our main contributions in this paper are the following ones:
+• We discuss in detail how to scale LRCs to LrcSSMs having a diagonal non-linear state-
+and-input dependent state matrix, resulting in an inherently diagonal Jacobian matrix,
+which allows exact computations via efficient parallelization.
+• We demonstrate that LrcSSMs can capture long-horizon tasks in a very competitive
+fashion on a set of standard benchmarks used to assess accuracy and efficiency of SSMs.
+• We show that LrcSSMs consistently outperform many of the state-of-the-art SSMs, in-
+cluding LRU, S5, S6, and Mamba, especially on the EthanolConcentration benchmark.
+• We show how our diagonal model approach can be generalized to other non-linear
+recurrent models, broadening the impact of its design.
+2 Background
+Here we introduce the necessary background for understanding LrcSSMs: Firstly, the bio-inspired
+non-linear liquid networks - LTCs, STCs, and LRCs - known for their dynamic expressivity. Secondly,
+the parallelization techniques enabling efficient training of traditionally sequential non-linear
+models.
+Our code is available athttps://github.com/MoniFarsang/LrcSSM
+2
+2.1 Bio-inspired Liquid Neural Networks
+Electrical Equivalent Circuits (EECs) are simplified models defining the dynamic behavior of the
+membrane potential (MP) of a postsynaptic neuron, as a function of the MP of its presynaptic
+neurons and external input signals [19, 42]. In ML, EECs with chemical synapses are termed liquid
+time-constant networks (LTCs) [26, 14]. For a neuron i with m presynaptic neurons of MPsxand
+n inputs of valueu, the forget conductance fi (x, u) and update conductance zi (x, u) are defined
+as:
+fi (x,u)=
+m+nX
+j=1
+g max
+j i σ(a j i y j +b j i)+g l eak
+i (1)
+zi (x,u)=
+m+nX
+j=1
+kmax
+j i σ(a j i y j +b j i)+g l eak
+i , (2)
+wherey =[x, u] concatenates the MP (state) of all neurons and the inputs. In Equation (1), g max
+j i
+represents the maximum synaptic channel conductance, a j i and b j i parameterize the sigmoidal
+activation governing channel openness, and g l eak
+i is the leaking conductance. In Equation (2),
+kmax
+j i =g max
+j i er ev
+j i /el eak
+i , where er ev
+j i is the synaptic reversal potential (equilibrium membrane po-
+tential) and el eak
+i is the leaking potential. Since g max
+j i ≥ 0, the sign of kmax
+j i depends on er ev
+j i /el eak
+i .
+LTC-Equation(4) states that the rate of change of xi of neuron i , is the sum of its forget current
+−f i xi and its update current zi el eak
+i . LTCs ignore saturation aspects, which were introduced in
+saturated LTCs (STCs) in [4]. Asf i (x,u) is positive, it is saturated with a sigmoid, and asz i (x,u) is
+either positive or negative, it is saturated with a tanh. Saturation is captured in STC-Equation (5).
+Finally, both LTCs and STCs assume that the membrane capacitance is constant, and for simplicity
+equal to 1 in Equations (4)-(5), as the capacitance can be learned jointly with the other parameters.
+However, this assumption does not hold in biological neurons. In reality, the capacitance has a
+non-linear dependence on the MP of presynaptic neurons and the external input as they both may
+cause the neuron to deform [18, 38, 23]. This behavior can be modeled by the following elastance:
+σ(ϵi (x,u))=σ(
+m+nX
+j=1
+w j i y j +v j ), (3)
+wherey = [x, u], as before. LRCs incorporate this biological behavior of neurons, by introducing the
+elastance (which is the reciprocal of the capacitance) as a multiplicative term in LRC-Equation (6).
+LTC: ˙xi = −f i (x,u)x i +z i (x,u)e l eak
+i (4)
+STC: ˙xi = −σ(f i (x,u))x i +τ(z i (x,u))e l eak
+i (5)
+LRC: ˙xi =(−σ(f i (x,u))x i +τ(z i (x,u))e l eak
+i )σ(ϵ i (x,u)) (6)
+The time constant of LRCs is 1
+RC =σ (f(x,u)) σ(ϵ(x,u)), which factors into a liquid resistance
+R = 1/σ(f(x,u)) and a liquid capacitanceC = 1/σ(ϵ(x,u)). While the resistive liquidity is the
+core of both LTCs and STCs, the capacitive liquidity acts as an additional control in LRCs.
+The statesxof LRCs at timetcan be computed using the explicit Euler integration scheme as:
+LRC:x t =x t−1 +∆t ˙xt−1 (7)
+2.2 Parallelization Techniques
+The DEER method [27] formulates next-state computation in non-linear RNNs as a fixed-point
+problem and solves it using a parallel version of the Newton’ s method. At each iteration step,
+DEER linearizes the model. This approximation is widely effective across many domains, and
+often yields accurate estimates and fast convergence. The main limitation of DEER is the use of a
+square Jacobian, which does not scale up to long sequences when included in the parallel scan.
+The second limitation is its numerical instability, which arises from the nature of Newton’ s method.
+In particular, the undamped version lacks global convergence guarantees and often diverges in
+practice [43, 8].
+3
+As an improvement, [8] introduces quasi-DEER, which scales DEER by using the diagonal of the
+Jacobian, only. This is shown to achieve convergence comparable to Newton’ s method while using
+less memory and running faster. Nevertheless, quasi-DEER still suffers from limited stability.
+To stabilize its convergence, the connection between the Levenberg-Marquardt algorithm and
+Kalman smoothing is leveraged in the ELK (Evaluating Levenberg-Marquardt with Kalman) algo-
+rithm [8]. This stabilisation of the Newton iteration by constraining the step size within a trust
+region prevents large and numerically unstable updates. As a result, updates are computed using
+a parallel Kalman smoother, with a running time that is logarithmic in the length of the sequence.
+Algorithm 1 below, presents these methods [8].
+Algorithm 1DEER/ELK method with optional quasi approximation [8]
+1:procedurePARALLELIZERNN(f,s 0, init_guess, tol,method, quasi)
+2:diff← ∞
+3:states←init_guess
+4:whilediff>toldo
+5:shifted_states←[s 0, states[:−1]]
+6:f s ←f(shifted_states)
+7:J s ←GETJACOBIANS(f,shifted_states)
+8:ifquasi:J s ←DIAG(J s)
+9:b s ←f s −J s ·shifted_states
+10:new_states←method(J s,b s, states,s0)
+11:diff← ∥states−new_states∥ ∞
+12:states←new_states
+13:end while
+14:returnstates
+15:end procedure
+3 Scaling Up Non-linear LRCs
+A scalable DEER or ELK approximation, first computes the dense Jacobian of the non-linear RNN,
+as shown in Line 7 of Algorithm 1, and then extracts its diagonal as shown in Line 8. This results in
+a quasi approximation of the original DEER/ELK technique, called quasi-DEER and quasi-ELK [8].
+Our Parallelization.Instead of following this approach, we directly modify the underlying non-
+linear LRC-Equation (6), such that its Jacobian is diagonal by the model formulation itself. The
+main idea of this modification is that the state-connectivity submatrices ax, w x and g max,x are
+constant parameter matrices that are themselves diagonalizable. Consequently, all cross terms
+are zeroed out in the LRC through diagonalization. Accordingly, we learn the complex diagonal
+matrices (vectors) directly, instead.
+As a result, our own algorithm is no longer a quasi-approximation, as we do not explicitly remove
+non-diagonal entries of the Jacobian during parallelization. Instead, we inherently learn their
+contribution to the dynamics in the model, within the complex eigenvalues of the diagonal. Conse-
+quently, Line 8, Js ←Diag(Js) of Algorithm 1, is not needed anymore, and the update computations
+become more efficient. In this way, we retain the best of both approaches: A much more precise,
+more stable, and more scalable, parallelization technique by model design.
+3.1 Proposed Model
+In order to achieve a diagonal Jacobian for the LRCs by model design, we first modify the Equa-
+tions (1)-(3), by splitting their summation terms into a state-dependent and an input-dependent
+group, respectively. For the former, we only keep the self-loop synaptic parameters, and zero
+out all the cross-state synaptic parameters in the associated matrices. For the latter we keep the
+influence of all external inputs u through their cross-input synaptic parameters, as this part is
+zeroed out anyway in the Jacobian. To highlight the separation of the terms, we include an extra
+superscript x for the learnable parameters in the state-dependent part, and the superscript of u
+for the parameters in the input-dependent part. This separation results in Equations (8)-(10).
+4
+As a consequence, instead of keeping cross-synaptic activations, where each individual synapse
+between neuron j and i has its own g max
+j i , b j i and kmax
+j i as it was in Equation (1) and (2), we now
+only keep the self-loop neural activations, where the synaptic parameters from the same neuron
+are equal. Note that instead of theijindices, we have only the i index for g max and kmax , and j
+forbin Equations (8) and (9).
+We denote the modified equations of the LRCs with an asterisk. This gives us the following
+equations for thef ∗
+i (xi ,u),z ∗
+i (xi ,u), andϵ ∗
+i (xi ,u) terms:
+f ∗
+i (xi ,u)=g max,x
+i σ(a x
+i xi +b x
+i )
+| {z }
+xi state-dependent
++g max,u
+i σ(
+nX
+j=1
+au
+j iu j +b u
+j )
+| {z }
+uinput-dependent
++g l eak
+i (8)
+z∗
+i (xi ,u)=k max,x
+i σ(a x
+i xi +b x
+i )
+| {z }
+xi state-dependent
++k max,u
+i σ(
+nX
+j=1
+au
+j iu j +b u
+j )
+| {z }
+uinput-dependent
++g l eak
+i (9)
+ϵ∗
+i (xi ,u)=w x
+i xi +v x
+i| {z }
+xi state-dependent
++
+nX
+j=1
+w u
+j iu j +v u
+j
+| {z }
+uinput-dependent
+(10)
+LrcSSM: ˙xi = −σ(f ∗
+i (xi ,u))σ(ϵ ∗
+i (xi ,u))x i +τ(z ∗
+i (xi ,u))σ(ϵ ∗
+i (xi ,u))e l eak
+i (11)
+For the final form our proposed LRC model, Equation (11) can be formulated into the form of
+SSMs, by taking the vectorial form of the statesxof sizemand input vectoruof sizen:
+LrcSSM: ˙x=A(x,u)x+b(x,u), (12)
+where
+A(x,u)=diag
+
+
+−σ(f ∗
+1 (x1,u))σ(ϵ ∗
+1 (x1,u))
+...
+−σ(f ∗
+i (xi ,u))σ(ϵ ∗
+i (xi ,u))
+...
+−σ(f ∗
+m(xm,u))σ(ϵ ∗
+m(xm,u))
+
+
+, (13)
+and
+b(x,u)=
+
+
+τ(z ∗
+1 (x1,u))σ(ϵ ∗
+1 (x1,u))e l eak
+1
+...
+τ(z ∗
+i (xi ,u))σ(ϵ ∗
+i (xi ,u))e l eak
+i
+...
+τ(z ∗
+m(xm,u))σ(ϵ ∗
+m(xm,u))e l eak
+m
+
+
+. (14)
+This reduced diagonal A(x,u) form of Equation (13) and the reduced version of b(x,u) in Equa-
+tion (14) results in a diagonal Jacobian matrix which makes the parallelizable iterative state updates
+exact and efficient, that is, this is not anymore a quasi-approximation of the Jacobian.
+3.2 Comparison to Linear State Space Models
+State-of-the-art time-invariant linear SSMs typically take the following general form:
+˙x=Ax+Bu(15)
+y=Cx+Du(16)
+The main differences between LrcSSM and time-invariant linear SSMs are the following:
+• There is no non-linearity in the recurrent state and input update (AandB, respectively) in
+time-invariant linear SSMs, which allows them to be parallelized over the time dimension.
+Here, we investigate non-linear recurrent update and non-linear input update too.
+5
+• There are two key aspects of the matrices that state-of-the-art linear SSMs usually follow:
+(1) First, matrixAis generally time-invariant (constant), although recent work has intro-
+duced an input-dependent variant A(u) [15, 10]. In our model however, this matrix
+is both state- and input-dependent,A(x , u). Second, instead of using a traditionalB
+matrix that is simply multiplied by the inputu, we adopt the formb(x , u), allowing
+the input to have a more embedded influence on the state update.
+(2) Modern linear SSMs typically require a special initialization, such as diagonal plus
+low rank parameterization of the state matrix of the linear SSMs via higher-order
+polynomial projection (HiPPO) matrix [ 11] or only diagonal state matrices with
+specific parameterization [12, 32]. In our case, we calculate the entries ofAandb
+from biology-grounded equations of (13) and (14).
+3.3 Comparison to Liquid-Resistance Liquid-Capacitance Networks (LRCs)
+In summary, our approach of LrcSSM differs from LRCs [5] in the following ways:
+• Learning in LRCs, like in traditional non-linear RNN models, is inherently sequential. In
+contrast, we aim for an efficient, parallelizable version in LrcSSMs.
+• We modified entries ofAandbto only depend on the self states, rather than on all other
+states, while still allowing them to depend on the full input. This change yields diagonal
+Jacobians, exact solutions, and improved efficiency in the update computations.
+• While the original LRCs use a single computation layer (a single computation block), we
+have restructured the LRC architecture into a block-wise design in LrcSSMs, similar to
+the linear SSM-styled models such as LRU and S5. This design is illustrated in Figure 1.
+3.4 Theoretical Insights
+The LrcSSM architecture enjoys three important theoretical properties. Firstly, by forcing the
+state-transition matrix of LrcSSMs to be diagonal and learned at every time step, the full sequence
+can be solved in parallel, giving O (T D) time and memory and only O (logT ) sequential depth,
+whereTis the input-sequence length, andDis the state dimension.
+Secondly, LrcSSMs offer a formal gradient-stability guarantee that other input-varying systems
+such as Liquid-S4 and Mamba do not provide. Lastly, because LrcSSM forward and backward
+passes cost Θ(T D L) FLOPs, where L is the network depth of the LrcSSM architecture, for its low
+sequential depth and parameter count Θ(D L), the model follows the compute-optimal scaling law
+regime (β≈ 0.42) recently observed for Mamba, outperforming quadratic-attention Transformers
+at equal compute while avoiding the memory overhead of FFT-based long convolutions.
+The full proof of all these properties is given in Appendix A. In particular we provide details about
+LrcSSMs stability in A.1 and scalability in A.2.
+4 Related Work
+Linear Structural State-Space Models.Since the introduction of S4 [ 13], linear SSMs rapidly
+evolved in sequence modeling. S4 used FFT to efficiently solve linear recurrences, and inspired sev-
+eral variants, including S5 [39], which replaced FFT with parallel scans. Liquid-S4 [15] introduced
+input-dependent state matrices, moving beyond the static structure but relied on FFT . Recent
+work, such as S6 and Mamba [10], adapted the concept of input-dependency and continued to
+push linear SSMs to more efficient computation with a hardware-aware parallel algorithm.
+Parallelizing Non-linear Recurrent Neural Networks.While traditional non-linear RNNs have
+been favored for their memory efficiency, their major limitation lies in the lack of parallelizability
+over the sequence length. This has led to the development of parallelizable alternatives, such
+as [28, 32, 31, 9]. One notable example is the Linear Recurrent Unit (LRU) [32], which uses complex
+diagonal recurrent state matrices with stable exponential parameterization, achieving comparable
+performance with SSMs. While LRUs argue that linear recurrence is sufficient, in this work we
+show that incorporating non-linearity in the transition dynamics can offer significant advantages.
+6
+Importantly, these approaches achieve parallelism through entirely new architectures, without
+addressing how to parallelize existing non-linear RNNs. Techniques like DEER [27] and ELK [8] fill
+this gap by enabling parallel training and inference for arbitrary non-linear recurrent models.
+Positioning LrcSSM in Recent Advances.Our LrcSSM aligns with the structured state-space
+duality (SSD) framework introduced by [3], as its main focus is on designing an RNN that behaves
+almost like an SSM (diagonalizable and parallelizable). In addition, recent work on parallel
+state-free inference [33] can be also combined with LrcSSMs to further enhance their efficiency.
+5 Experiments
+We follow the same classification evaluation benchmark proposed in [41] and then used by [37].
+These tasks are part of the UEA Multivariate Time Series Classification Archive (UEA-MTSCA). All
+of these datasets consist of biologically or physiologically grounded time-series data, derived from
+real-world measurements of dynamic systems, which can be human, animal, or chemical. They
+capture continuous temporal signals such as neural activity, bodily movements, or spectroscopic
+readings, making them very well-suited for benchmarking models that need to learn complex
+temporal dependencies.
+5.1 Short- and Long-Horizon Sequence Tasks
+We compare LrcSSMs against eleven models representing the state of the art for a range of long-
+sequence tasks. These include the Neural Controlled Differential Equations (NCDE) [22], Neural
+Rough Differential Equations (NRDE) [30] and Log-NCDE [41], Linear Recurrent Unit (LRU) [32],
+S5 [39], MAMBA [10], S6 [10], Linear Oscillatory State-Space models with implicit-explicit time
+integration (LinOSS-IMEX [37]) and with implicit time integration (LINOSS-IM [37]), Transform-
+ers [40] and RFormers [29].
+We followed the exact same hyperparameter-tuning protocol of [37], using a grid search over the
+validation accuracy. More details on these experiments are given in Appendix B.2. After fixing the
+hyperparameters, we compare the average test set accuracy over five different random splits of
+the dataset. As we are reporting the most of the model results from Rusch et. al [37], we also used
+the exact same seeds for the dataset splitting as well. When presenting the results, we highlight
+the top three performing models.
+Short-Horizon Sequence Tasks.In the first block of Table 1, we report results on datasets with
+sequence lengths shorter than 1,500 elements. These datasets include the Heartbeat dataset
+(Heart) [7], which contains heart sound recordings, as well as SelfRegulationSCP1 (SCP1) and
+SelfRegulationSCP2 (SCP2) [ 1], which include data on cortical potentials. We report the test
+accuracy results. We found that our LrcSSM model performed average on these tasks, and we
+suspect that these datasets lack interesting input correlations.
+Long-Horizon Sequence Tasks.Next, we focus on the tasks that require learning long-range
+interactions, especially those with a sequence length above 1,500, up to 18,000. These include
+the EthanolConcentration dataset (Ethanol) [ 25], which contains spectroscopic recordings of
+solutions, the MotorImagery dataset (Motor) [24], which captures data from the motor cortex, and
+the EigenWorms (Worms) [44] dataset of postural dynamics of the wormC. elegans. As shown in
+the second block of Table 1, our LrcSSM model outperforms all other state-of-the-art SSM methods
+on the EthanolConcentration task and achieves second-best performance on the MotorImagery
+and EigenWorms datasets too. We believe that EthanolConcentration contains interesting input
+correlations, which LrcSSMs can capture through its input- and state-dependence.
+Average Performance Across Datasets.In the rightmost column of Table 1, we also report the av-
+erage accuracy across all six datasets considered from the UEA-MTSCA archive. LrcSSM achieved
+an accuracy of 66.3%, placing it at the forefront alongside the LinOSS-IM model, outperforming
+all other state-of-the-art models, including LRU, S5, S6, Mamba, and LinOSS-IMEX. The implicit
+integration scheme of the LinOSS-IM model, seems to have played an important role, and we plan
+to investigate a similar integration scheme for LrcSSM, too. Our current scheme is just a simple
+explicit Euler.
+7
+Table 1: Test accuracy comparison of different models across relativelyshort-horizondatasets
+(<1,500) in the left block andlong-horizondatasets (>1,500) in the middle block. Average test accu-
+racy with standard error (%) across all datasets is in the rightmost block. The performance of the
+models marked by † is reported from [37], and those with ‡ from [29]. The same hyperparameter
+tuning protocol and dataset splitting over the same 5 seeds were used.
+Heart SCP1 SCP2 Ethanol Motor Worms Average
+Sequence length 405 896 1,152 1,751 3,000 17,984
+Input size 61 6 7 2 63 6
+#Classes 2 2 2 4 2 5
+NRDE† 73.9±2.6 76.7±5.6 48.1±11.4 31.4±4.5 54.0±7.8 77.2±7.1 60.2±7.7
+NCDE† 68.1±5.8 80.0±2.0 49.1±6.2 22.0±1.0 51.6±6.2 62.2±2.2 55.5±8.1
+Log-NCDE† 74.2±2.0 82.1±1.4 54.0±2.6 35.9±6.157.2±5.6 82.8±2.7 64.4±7.6
+LRU† 78.1±7.684.5±4.6 47.4±4.0 23.8±2.8 51.9±8.6 85.0±6.2 61.8±10.1
+S5† 73.9±3.187.1±2.1 55.1±3.3 25.6±3.5 53.0±3.9 83.9±4.1 63.1±9.5
+Mamba† 76.2±3.880.7±1.4 48.2±3.9 27.9±4.5 47.7±4.5 70.9±15.8 58.6±8.4
+S6† 76.5±8.382.8±2.7 49.9±9.4 26.4±6.4 51.3±4.7 85.0±16.1 62.0±9.5
+LinOSS-IMEX† 75.5±4.387.5±4.0 58.9±8.1 29.9±1.057.9±5.380.0±2.7 65.0±8.5
+LinOSS-IM† 75.8±3.787.8±2.6 58.2±6.9 29.9±0.660.0±7.5 95.0±4.4 67.8±9.7
+Transformer‡ 70.5±0.1 84.3±6.3 49.1±2.5 40.5±6.350.5±3.0 OOM 59.0±8.0
+RFormer‡ 72.5±0.1 81.2±2.8 52.3±3.7 34.7±4.1 55.8±6.690.3±0.1 64.5±8.4
+LrcSSM (Ours) 72.7±5.7 85.2±2.1 53.9±7.2 36.9±5.3 58.6±3.1 90.6±1.4 66.3±8.3
+5.2 Generalizing the Technique of Diagonal Model Design
+Other non-linear RNNs can be transformed into an efficient, parallelizable form by following
+steps similar to those outlined in Section 3. In Appendix D, we provide a sketch of how this
+transformation of any non-linear recurrent model can be achieved, and in Table 2, we present
+results comparing LrcSSM with other non-linear SSM models constructed using the same diagonal
+model design. In the line of this work, we extend our method to build up other non-linear SSMs
+from Minimal Gated Units (MGU) [45], Gated Recurrent Units (GRU) [2], and Long Short-Term
+Memory (LSTM) [16], which we refer to as MguSSM, GruSSM and LstmSSM, respectively. Our
+experiments show that the LrcSSM model outperforms the other non-linear models across the six
+classification benchmarks.
+Table 2: Experimentation with different non-linear RNN models formulated into efficient SSMs.
+For these experiments, we use a fixed configuration with input encoding of 64 and 6 blocks of
+SSMs with 64 units. For each dataset, the average test accuracy and standard deviation (%) are
+reported, and the last row presents the mean and standard error aggregated across datasets.
+MguSSM GruSSM LstmSSM LrcSSM (ours)
+Heart 74.0±4.875.7±4.7 75.0±3.5 75.0±2.6
+SCP1 78.3±6.6 80.2±4.2 78.8±3.184.8±2.8
+SCP2 49.6±9.9 52.5±3.3 51.1±9.555.4±7.7
+Ethanol 31.1±4.2 34.5±1.9 32.6±5.636.1±1.1
+Motor56.4±4.749.6±7.3 54.3±3.355.7±4.1
+Worms90.0±5.286.1±6.3 82.2±4.5 85.6±5.4
+Average 63.2±8.8 63.1±8.4 62.34±8.065.4±8.0
+5.3 Ablation Studies
+In Appendix E, we present ablation studies to analyze the contributions of different design choices.
+First, we compare liquid capacitance (as in LRCs (6)) with constant capacitance (as in STCs (5))
+when scaled up to SSMs. Second, we show that simplifying the model to enforce a diagonal
+Jacobian does not degrade performance, based on experiments against the original full LRC model
+with dense Jacobians. Finally, we evaluate the impact of input- and state-dependency, as well as
+the use of real versus complex-valued matrices.
+8
+6 Discussion
+Competitive Long-Horizon Performance.Our experimental evaluations show that the Lrc-
+SSM model performs moderately well on short-horizon datasets, while demonstrating highly
+competitive performance on datasets with long input sequences, as shown in Table 1. In those
+long-sequence tasks, LrcSSMs outperform LRUs, Mamba, and S6, and also achieve better average
+performance across all datasets.
+The only model that LrcSSMs generally does not outperform is the LinOSS-IM model, except
+on the EthanolConcentration dataset (for both LinOSS-IMEX and LinOSS-IM versions), and on
+MotorImagery and EigenWorms (in the case of LinOSS-IMEX). This may be attributed to the fact
+that LinOSS is based on forced linear second-order ODEs, whereas LrcSSMs are built upon LRCs,
+which are non-linear first-order ODEs. Another possible reason lies in the integration technique:
+while we were able to outperform the implicit-explicit (IMEX) integration scheme, we did not
+surpass the fully implicit one (IM) in average test accuracy. This suggests that more sophisticated
+integration schemes for LrcSSMs (which currently use explicit Euler) may be worth investigating.
+Biological Inspirations in Sequence Modeling.We find it particularly interesting that the LinOSS
+model also exhibits biological relevance, as it models cortical dynamics through harmonic oscilla-
+tions. In contrast, our approach models information transmission through chemical synapses,
+which is a different biological phenomenon. The strong performance of both approaches, de-
+spite being grounded in different aspects of neuroscience, highlights the significant potential of
+biologically inspired models as a foundation for future research in sequence modeling.
+Efficient Sequence Modeling with Diagonalized Jacobians.In this paper, we focused on the
+biologically inspired non-linear LRC model, and demonstrated how this model can be made more
+efficient for long-sequence modeling, by redesigning its underlying state-recurrence matrixA
+and its input-transition vectorb, such that the resulting Jacobian is a diagonal matrix, for the
+state-update iterations. This matrix can then be directly used in the parallelizable methods of [8],
+which gives an exact parallel update, and not an approximation. As we have shown, this approach
+can also be applied to other non-linear RNNs of interest.
+Limitations.As pointed out in Section A.2, this parallelized version holds a good promise towards
+efficient non-linear RNNs compared to sequential computation costs. Linear SSMs have also the
+same costs. However, we also have to take into account that LRCs need multiple Newton steps to
+converge at each iteration, which linear SSMs do not require. The number of iterations depends
+on the convergence of the state updates, which stops once the difference between the consecutive
+state updates gets below a defined threshold (see Line 4 of Algorithm 1). The number of iterations
+per datasets for LrcSSM is shown in Figure 2.
+7 Conclusion
+In this work, we revisited the potential of non-linear RNNs in the era of efficient, scalable linear
+SSMs. While linear SSMs have seen remarkable success due to their parallelizable structure and
+computational efficiency, non-linear RNNs have largely been sidelined due to their inherently
+sequential nature. However, recent advances, particularly the DEER [27] and ELK methods, and
+their quasi-variants [8] have opened the door to parallelizing non-linear RNNs, thus challenging
+their long-standing scalability limitation.
+Building on these developments, we introduced the liquid-resistance liquid-capacitance non-
+linear state-space model (LrcSSM), a novel SSM architecture that combines the expressive power of
+bio-inspired non-linear RNNs with the scalability of modern SSMs. By adapting the parallelization
+methods and carefully redesigning the internal structure of LRCs, we enable efficient parallel
+computation by inherently learning diagonal Jacobian matrices, while still preserving the dynamic
+richness of non-linear state updates in biological neurons. Our design allows for exact parallel
+updates, rather than relying on quasi-approximations.
+Our experiments demonstrate that LrcSSM not only matches but often exceeds the performance
+of leading linear SSMs such as LRU, S5, S6, and Mamba, particularly in long-horizon sequence
+9
+modeling tasks. These results suggest that non-linear-RNN-based SSMs are not only a feasible
+solution but can also be competitive, offering a promising direction for future research in sequence
+modeling.
+In summary, this work bridges the gap between the expressive flexibility of non-linear dynamics
+and the computational advantages of parallelism, within the LrcSSMs architecture, opening new
+pathways for scalable, biologically inspired architectures in modern deep learning.
+Acknowledgements
+M.F . has received funding from the European Union’ s Horizon 2020 research and innovation
+programme under the Marie Skłodowska-Curie grant agreement No 101034277. Experiments
+were performed on the dataLab cluster at TU Wien, whose support and infrastructure contributed
+significantly to these research results. We also thank Liquid AI for providing extra computational
+resources. Finally, we thank the anonymous NeurIPS reviewers for their valuable feedback and
+comments, which helped to improve our work.
+References
+[1] Niels Birbaumer, Nimr Ghanayim, Thilo Hinterberger, Iver Iversen, Boris Kotchoubey, Andrea
+Kübler, Juri Perelmouter, Edward Taub, and Herta Flor. A spelling device for the paralysed.
+Nature, 398(6725):297–298, 1999.
+[2] Junyoung Chung, Caglar Gulcehre, KyungHyun Cho, and Yoshua Bengio. Empir-
+ical evaluation of gated recurrent neural networks on sequence modeling, 2014.
+doi:10.48550/arXiv.1412.3555.
+[3] Tri Dao and Albert Gu. Transformers are ssms: Generalized models and efficient algorithms
+through structured state space duality.arXiv preprint arXiv:2405.21060, 2024.
+[4] Mónika Farsang, Mathias Lechner, David Lung, Ramin Hasani, Daniela Rus, and Radu Grosu.
+Learning with chemical versus electrical synapses does it make a difference? In2024 IEEE
+International Conference on Robotics and Automation (ICRA), pages 15106–15112. IEEE, 2024.
+[5] Mónika Farsang, Sophie A Neubauer, and Radu Grosu. Liquid resistance liquid capacitance
+networks. InThe First Workshop on NeuroAI@ NeurIPS2024, 2024.
+[6] Daniel Y Fu, Hermann Kumbong, Eric Nguyen, and Christopher Ré. Flashfftconv: Efficient
+convolutions for long sequences with tensor cores.arXiv preprint arXiv:2311.05908, 2023.
+[7] Ary L Goldberger, Luis AN Amaral, Leon Glass, Jeffrey M Hausdorff, Plamen Ch Ivanov,
+Roger G Mark, Joseph E Mietus, George B Moody, Chung-Kang Peng, and H Eugene Stan-
+ley. Physiobank, physiotoolkit, and physionet: components of a new research resource for
+complex physiologic signals.circulation, 101(23):e215–e220, 2000.
+[8] Xavier Gonzalez, Andrew Warrington, Jimmy Smith, and Scott Linderman. Towards scalable
+and stable parallelization of nonlinear rnns.Advances in Neural Information Processing
+Systems, 37:5817–5849, 2024.
+[9] Riccardo Grazzi, Julien Siems, Arber Zela, Jörg K. H. Franke, Frank Hutter, and Massimiliano
+Pontil. Unlocking state-tracking in linear rnns through negative eigenvalues, 2025.
+[10] Albert Gu and Tri Dao. Mamba: Linear-time sequence modeling with selective state spaces.
+InFirst Conference on Language Modeling, 2024.
+[11] Albert Gu, Tri Dao, Stefano Ermon, Atri Rudra, and Christopher Ré. Hippo: Recurrent memory
+with optimal polynomial projections.Advances in neural information processing systems,
+33:1474–1487, 2020.
+[12] Albert Gu, Karan Goel, Ankit Gupta, and Christopher Ré. On the parameterization and
+initialization of diagonal state space models.Advances in Neural Information Processing
+Systems, 35:35971–35983, 2022.
+10
+[13] Albert Gu, Karan Goel, and Christopher Ré. Efficiently modeling long sequences with struc-
+tured state spaces, 2022. doi:10.48550/arXiv.2111.00396.
+[14] Ramin Hasani, Mathias Lechner, Alexander Amini, Daniela Rus, and Radu Grosu. Liquid
+time-constant networks. InProc. of the AAAI Conference on Artificial Intelligence, volume
+35(9), pages 7657–7666, 2021. doi:10.1609/aaai.v35i9.16936.
+[15] Ramin Hasani, Mathias Lechner, Tsun-Hsuan Wang, Makram Chahine, Alexander Amini, and
+Daniela Rus. Liquid structural state-space models. InThe Eleventh International Conference
+on Learning Representations, 2023.
+[16] Sepp Hochreiter and Jürgen Schmidhuber. LSTM can solve hard long time lag problems. In
+Advances in Neural Information Processing Systems 9, NIPS, Denver , CO, USA, December 2-5,
+1996, pages 473–479. MIT Press, 1996.
+[17] Jordan Hoffmann, Sebastian Borgeaud, Arthur Mensch, Elena Buchatskaya, Trevor Cai, Eliza
+Rutherford, Diego de Las Casas, Lisa Anne Hendricks, Johannes Welbl, Aidan Clark, et al.
+Training compute-optimal large language models.arXiv preprint arXiv:2203.15556, 2022.
+[18] B. Howell, L.E. Medina, and W .M. Grill. Effects of frequency-dependent membrane capaci-
+tance on neural excitability.Neural Engineering, 12(5):56015–56015, October 2015.
+[19] Eric R Kandel, James H Schwartz, Thomas M Jessell, Steven Siegelbaum, A James Hudspeth,
+Sarah Mack, et al.Principles of neural science, volume 4. McGraw-hill New York, 2000.
+[20] Jared Kaplan, Sam McCandlish, Tom Henighan, Tom B. Brown, Benjamin Chess, Rewon Child,
+Scott Gray, Alec Radford, Jeffrey Wu, and Dario Amodei. Scaling Laws for Neural Language
+Models, 2020. Version Number: 1.
+[21] Jared Kaplan, Sam McCandlish, Tom Henighan, Tom B Brown, Benjamin Chess, Rewon Child,
+Scott Gray, Alec Radford, Jeffrey Wu, and Dario Amodei. Scaling laws for neural language
+models.arXiv preprint arXiv:2001.08361, 2020.
+[22] Patrick Kidger, James Morrill, James Foster, and Terry Lyons. Neural controlled differential
+equations for irregular time series.Advances in neural information processing systems,
+33:6696–6707, 2020.
+[23] Jitender Kumar, Patrick Das Gupta, and Subhendu Ghosh. Effects of nonlinear membrane
+capacitance in the hodgkin-huxley model of action potential on the spike train patterns of a
+single neuron.Europhysics Letters, 142(6):67002, jun 2023.
+[24] Thomas Lal, Thilo Hinterberger, Guido Widman, Michael Schröder, N Hill, Wolfgang Rosen-
+stiel, Christian Elger, Niels Birbaumer, and Bernhard Schölkopf. Methods towards invasive
+human brain computer interfaces.Advances in neural information processing systems, 17,
+2004.
+[25] James Large, E Kate Kemsley, Nikolaus Wellner, Ian Goodall, and Anthony Bagnall. Detecting
+forged alcohol non-invasively through vibrational spectroscopy and machine learning. In
+Pacific-Asia Conference on Knowledge Discovery and Data Mining, pages 298–309. Springer,
+2018.
+[26] Mathias Lechner, Ramin Hasani, Alexander Amini, Thomas A Henzinger, Daniela Rus, and
+Radu Grosu. Neural circuit policies enabling auditable autonomy.Nature Machine Intelli-
+gence, 2(10):642–652, 2020. doi:10.1038/s42256-020-00237-3.
+[27] Yi Heng Lim, Qi Zhu, Joshua Selfridge, and Muhammad Firmansyah Kasim. Parallelizing non-
+linear sequential models over the sequence length. InThe Twelfth International Conference
+on Learning Representations, 2024.
+[28] Eric Martin and Chris Cundy. Parallelizing linear recurrent neural nets over sequence length.
+arXiv preprint arXiv:1709.04057, 2017.
+11
+[29] Fernando Moreno-Pino, Álvaro Arroyo, Harrison Waldon, Xiaowen Dong, and Álvaro Cartea.
+Rough transformers: Lightweight and continuous time series modelling through signature
+patching. In A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang,
+editors,Advances in Neural Information Processing Systems, volume 37, pages 106264–106294.
+Curran Associates, Inc., 2024.
+[30] James Morrill, Cristopher Salvi, Patrick Kidger, and James Foster. Neural rough differential
+equations for long time series. InInternational Conference on Machine Learning, pages
+7829–7838. PMLR, 2021.
+[31] Sajad Movahedi, Felix Sarnthein, Nicola Muca Cirone, and Antonio Orvieto. Fixed-point rnns:
+From diagonal to dense in a few iterations.arXiv preprint arXiv:2503.10799, 2025.
+[32] Antonio Orvieto, Samuel L Smith, Albert Gu, Anushan Fernando, Caglar Gulcehre, Razvan
+Pascanu, and Soham De. Resurrecting recurrent neural networks for long sequences. In
+International Conference on Machine Learning, pages 26670–26698. PMLR, 2023.
+[33] Rom N Parnichkun, Stefano Massaroli, Alessandro Moro, Jimmy TH Smith, Ramin Hasani,
+Mathias Lechner, Qi An, Christopher Ré, Hajime Asama, Stefano Ermon, et al. State-free infer-
+ence of state-space models: The transfer function approach.arXiv preprint arXiv:2405.06147,
+2024.
+[34] Michael Poli, Stefano Massaroli, Eric Nguyen, Daniel Y Fu, Tri Dao, Stephen Baccus, Yoshua
+Bengio, Stefano Ermon, and Christopher Ré. Hyena hierarchy: Towards larger convolutional
+language models. InInternational Conference on Machine Learning, pages 28043–28078.
+PMLR, 2023.
+[35] Michael Poli, Armin W Thomas, Eric Nguyen, Pragaash Ponnusamy, Björn Deiseroth, Kristian
+Kersting, Taiji Suzuki, Brian Hie, Stefano Ermon, Christopher Ré, et al. Mechanistic design
+and scaling of hybrid architectures.arXiv preprint arXiv:2403.17844, 2024.
+[36] Attila Reiss, Ina Indlekofer, Philip Schmidt, and Kristof Van Laerhoven. Deep ppg: Large-scale
+heart rate estimation with convolutional neural networks.Sensors, 19(14):3079, 2019.
+[37] T Konstantin Rusch and Daniela Rus. Oscillatory state-space models. InThe Thirteenth
+International Conference on Learning Representations, 2025.
+[38] Daniel Severin, Sofia Shirley, Alfredo Kirkwood, and Jorge Golowasch. Daily and cell type-
+specific membrane capacitance changes in mouse cortical neurons.bioRxiv, 2022.
+[39] Jimmy TH Smith, Andrew Warrington, and Scott W Linderman. Simplified state space layers
+for sequence modeling. InICLR, 2023.
+[40] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez,
+Łukasz Kaiser, and Illia Polosukhin. Attention is all you need.Advances in neural information
+processing systems, 30, 2017.
+[41] Benjamin Walker, Andrew Donald McLeod, Tiexin Qin, Yichuan Cheng, Haoliang Li, and
+Terry Lyons. Log neural controlled differential equations: The lie brackets make a difference.
+InForty-first International Conference on Machine Learning, 2024.
+[42] Stephen R Wicks, Chris J Roehrig, and Catharine H Rankin. A dynamic network simulation
+of the nematode tap withdrawal circuit: predictions concerning synaptic function using
+behavioral criteria.Journal of Neuroscience, 16(12):4017–4031, 1996.
+[43] Stephen J Wright. Numerical optimization, 2006.
+[44] Eviatar Yemini, Tadas Jucikas, Laura J Grundy, André EX Brown, and William R Schafer. A
+database of caenorhabditis elegans behavioral phenotypes.Nature methods, 10(9):877–879,
+2013.
+[45] Guo-Bing Zhou, Jianxin Wu, Chen-Lin Zhang, and Zhi-Hua Zhou. Minimal gated unit for
+recurrent neural networks.International Journal of Automation and Computing, 13(3):226–
+234, 2016. doi:10.1007/s11633-016-1006-2.
+12
+Technical Appendices and Supplementary Material
+A Theoretical Insights
+A.1 Stability
+We analyze a single hidden dimension— because every recurrence is diagonal, all dimensions
+behave independently and identically. Recall the discrete-time update:
+xt+1 =λ t xt +b t , 0<λ t ≤ρ<1, (17)
+where ρ is a user–chosen radius (typically 0 .9−0.99) enforced by either thetanh-clampor the
+negative–softplus–exponentialparametrisation.
+One step is contractive.
+Lemma 1(ρ–contraction).For any x,y∈R D we have∥x t+1 −y t+1 ∥2 = ∥λ t (x−y)∥ 2 ≤ρ∥x−y∥ 2.
+Proof.λ t is diagonal with all entries ≤ρ , hence its operator (spectral) norm is ≤ρ ; multiplying by
+it can only shrink Euclidean distances.
+Forward states stay bounded.Iterating Lemma 1ttimes yields
+∥xt ∥2 ≤ρ t ∥x0∥2 + 1−ρ t
+1−ρ B,B:=max
+s≤t
+∥bs ∥2. (18)
+Therefore the hidden state cannever blow up, irrespective of sequence length.
+Back-propagated gradients never explode.
+Theorem 1(Gradient stability).Let a loss L depend only on the final statexT . Then for any0 ≤τ<T
+°°∇xτL
+°°
+2 ≤ρ T−τ °°∇xT L
+°°
+2,
+hence the Jacobian product norm is≤1and cannot explode.
+Proof. The Jacobian of one step is Jt =λ t , so ∥J t ∥2 ≤ρ . Back-propagation multiplies T−τ such
+Jacobians:∇ xτL=J ⊤
+τ · · ·J ⊤
+T−1 ∇xT L. Sub-multiplicativity of the spectral norm gives the result.
+Controlled vanishing.Because ρ istunable, gradients decay at most geometrically: choosing
+ρ≈0.99 keeps long-range signals alive; smaller values add regularisation.
+Deep stacks.For L stacked layers with radii ρℓ the bound becomes
+°°∇(layerL)
+xτ L
+°°
+2 ≤¡QL
+ℓ=1 ρ T−τ
+ℓ
+¢
+∥∇xT L∥2. Keeping everyρ ℓ close to 1 therefore preserves stability in depth.
+How others models handle forward/gradient stability. S4/S6keep Re(A) < 0 and collapse the
+recurrence into a single convolution kernel. In this setting, forward activations are bounded and
+back-propagated Jacobians never appear.Mambare-introduces recurrence via a gate σ(·)∈[0,1];
+if that gate is clipped the same ρ-Lipschitz bound as ours holds, but no proof is given.LinOSS
+discretizes a non-negative diagonal ODE with a symplectic IMEX step, proving both state and
+gradient norms stay ≤ 1.Liquid-S4adds an input term B ut without clamping the spectrum, so
+stability relies on empirical eigenvalue clipping. Thus, among truly recurrent models, only LrcSSM
+(and LinOSS under its specific integrator) enjoy a formal guarantee thatbothforward trajectories
+and full Jacobian chains remain inside the unit ball.
+LrcSSM has a stronger guarantee than Liquid-S4 or Mamba, and—unlike S4-type convolutions, can
+propagate gradients through actual recurrent steps while remaining provably safe from explosion.
+This makes training deep, long-sequence stacks straightforward: set ρ≈ 1, forget about gradient
+clipping, and tune ρ itself as a single parameter to trade off memory length versus regularization.
+13
+Table 3: Per–layer asymptotic complexity (sequence lengthT, widthD).
+Architecture F/B FLOPs Memory Parallel depth
+Mamba[10]O(T D)O(D)O(logT)
+LinOSS[37]O(T D)O(D)O(logT)
+Liquid-S4[15]O(T D)O(D)O(T)
+S4/Hyena[13, 34]O(TlogT D)O(T)O(logT)
+Transformer[21]O(T 2D)O(T 2 +T D)O(1)
+LrcSSM(ours)O(T D)O(T D)O(logT)
+A.2 Scalability
+Let T denote the input sequence length andD the state dimension. Sequential methods inherently
+cannot be parallelized, requiring O (D) memory complexity and O (T D2) computational work.
+Compared to this, the DEER [27] method is parallel but it comes with a major drawback, it requires
+O(T D 2) memory complexity andO(T D 3) computational cost.
+The ELK technique introduced in [ 8] achieves fast and stable parallelization by incorporating
+diagonal Jacobian computation for scalability. This reduces both memory and computational
+complexity significantly to O (T D). Our approach achieves the same complexity — O (T D) for both
+memory and computation, thanks to the use of inherently diagonal Jacobians.
+Now let’ s assess formal complexity and compute–optimal scaling laws for LrcSSM:
+Compute, throughput, and memory.Let FLOPs≈c f B T D L , be the dominant training cost,
+where B is the batch size, T the sequence length, D the hidden width, L the network depth, and c f
+an architecture–specific constant we define (lower for SSMs and higher for Transformers). The
+single-GPU throughput (tokens s−1 GPU−1) is throughput≈ T B
+wall-clock time Thememory footprint
+is the sum of peak activations and model parameters.
+Scaling-law[20, 17].Ascaling lawis any asymptotic or empirical relation of the form
+Loss(C)=A C −β +E,C=compute (FLOPs),β>0, (19)
+or a closed-form complexity identity such as FLOPs∝T D.
+Recent large-scale studies like [35] show that β depends on the operator’ s per-token cost:Dense
+attention: β≈ 0.48–0.50 [20].Linear-time RNN/SSM (Mamba, Hyena): β≈ 0.42–0.45 in 70 M–7 B
+runs [10, 34].Hybrid (recurrence + sparse attention):βcan reach 0.41 (MAD pipeline) [35].
+Table 3 summarizes the per–layer cost of the main long-sequence architectures in terms of for-
+ward/backward FLOPs, peak activation memory, and parallel depth over the sequence lengthT .
+Because LrcSSM shares the same O (T D) compute curve as Mamba but with a smaller constant c f
+(no low-rank gate, no FFT), we expect it to sit at—or slightly below—the 0 .42–0.45 band. The claim
+is compatible with existing data: Mamba-3B matches a 6-B Transformer at the same FLOPs [10],
+and LinOSS shows 2× lower NLL than Mamba on 50 k-token sequences at equal compute [37].
+Hence, β≈ 0.42 is a defensible prior for LrcSSM; a hybrid LrcSSM + local-attention block could
+plausibly moveβtoward 0.41.
+Sequence-length scaling.For single–GPU throughput K (T ), LrcSSM inherits the near-perfect
+linear behaviour K (T ) ∝T of the scan primitive, with practical speed-ups obtainable through
+width-w windowing and double buffering that saturate L2 cache bandwidth. Liquid-S4 degrades
+linearly inlatencybecause it remains sequential, whereas FFT-based S4/Hyena layers incur
+O (TlogT ) compute and become memory-bound beyond T≈ 64k tokens. Hence, for contexts up
+to 64k, LrcSSM (and Mamba) are thecompute winners; at larger T the FFT models may overtake
+them in raw FLOPs but pay a significant activation cost.
+Sequence-length scaling.Let K (T ) be the wall-clock time for a single forward pass of length
+T on one GPU. LrcSSM: K (T ) ≈ c
+SMs T (linear) but can drop to ≈ c
+SMs
+T
+w with a width-w scan
+and double-buffering—near -perfect L2-cache reuse, where SM is the number of CUDA Streaming
+Multiprocessors on the GPU, and c a hardware-and-kernel–dependent constant (e.g., time per
+14
+token per SM). Mamba [ 10]: same asymptotic, but the fused CUDA kernel shows ≈ 5× higher
+throughput than a Transformer on 4k tokens; on shorter sequences the constant cost of its scan
+kernel dominates. S4/Hyena (FFT): O (TlogT ); cross-over with linear methods occurs around
+T≈ 8–16k on A100s—FlashFFTConv reduces the constant 4 ×–8× [6]. Liquid -S4 [15]: remains
+sequential; throughput degrades linearly without remedy.
+Thus, for T≤ 64 k, LrcSSM and Mamba are compute winners; beyond 64 k, Hyena/S4 win in pure
+flops but can be memory-bound.
+B Experimental Details
+B.1 Training Setup
+We used A100 GPUs with 80 GB of memory. Training time ranged from less than 1 up to 2-3 hours
+per data split, depending on the dataset and model. Early stopping was used to prevent overfitting,
+which varies the training time.
+B.2 Hyperparameters
+We performed a grid search over the following set of hyperparameters:
+Table 4: Hyperparameter grid. Same values as in [41, 37].
+Parameter name Value
+learning rate 10 −5, 10−4,10 −3
+hidden dimension 16,64, 128
+state-space dimension 16,64, 256
+number of blocks (#blocks) 2, 4, 6
+Using the grid shown in Table 4, we selected the best configuration for each dataset based on
+the average validation accuracy across five data splits. The splits were generated using the same
+random seeds as in [37] to ensure full comparability. The final hyperparameters used to report the
+test accuracies are listed in Table 5.
+Table 5: Optimized hyperparameters used for LrcSSM per dataset.
+lr hidden dim. state-space dim. #blocks include time
+Heart 10 −3 64 64 4 False
+SCP1 10 −3 64 16 2 False
+SCP2 10 −3 128 64 2 False
+Ethanol 10 −4 128 16 2 False
+Motor 10 −4 16 16 4 False
+Worms 10 −4 64 16 4 False
+We found that, in general, LrcSSMs benefit from higher learning rates and are not particularly
+sensitive to the hidden dimension of the encoded input. However, a lower state-space dimension
+and fewer layers tend to be advantageous.
+B.3 Dataset Sources
+The datasets can be downloaded from the following links:
+• Short-horizon tasks:
+–Heartbeat (Heart)
+–SelfRegulationSCP1 (SCP1)
+–SelfRegulationSCP2 (SCP2)
+15
+• Long-horizon tasks:
+–EthanolConcentration (Ethanol)
+–MotorImagery (Motor)
+–EigenWorms (Worms)
+B.4 Additional Remarks on the Model Design
+Integration Scheme.As pointed out in Section 6, we used the explicit Euler integration scheme.
+This is a simple and straightforward solution, but it might be worth investigating more sophis-
+ticated and computationally expensive integration methods. In fact, we conducted some pre-
+liminary experiments with a hybrid explicit-implicit solver but did not observe any performance
+improvement, although we did not explore it across the full hyperparameter grid.
+Integration Timestep.For the integration step, we used a timestep of ∆t= 1 in all our experi-
+ments. As [37] investigated different ∆t values across the datasets and observed no substantial
+gain in performance, they also continued with ∆t= 1 for all their experiments. However, it might
+still be worth investigating this in our case as well.
+B.5 Run Times and Number of Iterations
+Table 6: Run time in seconds for the considered models for 1000 training steps. Values for the
+models other than LrcSSM are taken from [37].
+NRDE NCDE Log-NCDE LRU S5 Mamba S6 LinOSS-IMEX LinOSS-IM LrcSSM
+Heart 9539 1177 826 8 11 34 4 4 7 23
+SCP1 1014 973 635 9 17 7 3 42 38 12
+SCP2 1404 1251 583 9 9 32 7 55 22 15
+Ethanol 2256 2217 2056 16 9 255 4 48 8 15
+Motor 7616 3778 730 51 16 35 34 128 11 31
+Worms 5386 24595 1956 94 31 122 68 37 90 33
+Figure 2: Iterations needed for convergence for LrcSSM on average per dataset.
+In Table 6 we present the average run time of the best models for 1000 training steps for each
+dataset. The values for the models other than LrcSSM are reported from [37]. Figure 2 shows the
+number of iterations needed for convergence for LrcSSM on average per dataset. As one can see,
+we do not lose significant runtime due to the extra iterations that are needed for the states to
+converge through the Newton-steps.
+16
+C Additional Experiments
+We conducted additional experiments on the PPG-DaLiA dataset [ 36], and report the results
+(baselines are taken from [37]) in Table 7. We ran the hyperparameter tuning following the same
+protocol as before. LrcSSM achieves performance comparable to other models, demonstrating its
+competitiveness on this benchmark.
+Table 7: Mean squared error (MSE × 10 −2) for different models on PPG-DaLiA. As before, the
+performance of the models marked by † is reported from [37]. Results are averaged over 5 seeds.
+ModelMSE×10 −2
+NRDE† 9.90±0.97
+NCDE† 13.54±0.69
+Log-NCDE† 9.56±0.59
+LRU† 12.17±0.49
+S5† 12.63±1.25
+S6† 12.88±2.05
+Mamba† 10.65±2.20
+LinOSS-IMEX† 7.50±0.46
+LinOSS-IM† 6.40±0.23
+LrcSSM 10.89±0.96
+D Generalized Model Design
+Any non-linear RNN can be reformulated by considering its underlying differential equations using
+an explicit first-order Euler integration scheme with a unit time step. We assume the non-linear
+RNN has the following general form:
+xt =q t (xt−1 ,u t )x t−1 +s t (xt−1 ,u t ),
+whereq t =σ (fq(xt−1 , ut )) ands t =σ (fs(xt−1 , ut )) are non-linear, potentially state- and input-
+dependent gated (σ) functions, which we aim to express it as:
+˙x=A(x,u)x+b(x,u).
+To see this, consider:
+˙x=(q(x,u)−1)x+s(x,u),
+which yields (using Euler integration with∆t=1.0) the original equation:
+xt =x t−1 + ˙x∆t=x t−1 +(q t (xt−1 ,u t )−1)x t−1 +s t (xt−1 ,u t )=q t (xt−1 ,u t )x t−1 +s t (xt−1 ,u t ).
+Thus, in this general formulation:A(x,u)=q(x,u)−1,b(x,u)=s(x,u).
+To obtain the desired efficient model representation, we define:
+A(x,u)=diag
+¡
+[σ(f q1(x1,u))−1, . .. ,σ(f qi (xi ,u))−1, . .. ,σ(f qm (xm,u))−1]
+¢
+b(x,u)=[σ(f s1(x1,u)), .. .,σ(f si (xi ,u)), .. .,σ(f sm (xm,u))].
+D.1 Example of GRU
+The GRU equations are:
+zt =σ (Wz [ xt−1 ,u t ] +b z) =σ(f z)
+rt =σ (Wr [ xt−1 ,u t ] +b r ) =σ(f r )
+ct =tanh (Wh [ rt xt−1 ,u t ] +b h) =τ(f p)
+xt =(1−z t )x t−1 +z t ct
+Rewriting the update using the differential form:
+17
+˙x= z(−x + c) = −z x+ z c, to check, we get back to the original form (using Euler integration with
+∆t=1.0):
+xt =x t−1 + ˙x∆t=x t−1 −z t xt−1 +z t ct =(1−z t )x t−1 +z t ct .
+To express this in the form ˙x= A(x, u)x + b(x, u), we set: ˙x= A(x, u)x + b(x, u) = −z x+ z c, thus
+A(x,u)= −z, andb(x,u)=z c.
+Using our proposed formulation for constructingA(x,u) andb(x,u):
+A(x,u)=diag
+¡
+[−σ(f z1(x1,u)), .. .,−σ(f zi (xi ,u)), .. .,−σ(f zm (xm,u))]
+¢
+,
+b(x,u)=[σ(f z1(x1,u))τ(f p1(x1,u)), . .. ,σ(f ∗
+zi (xi ,u))τ(f pi (xi ,u)), . .. ,σ(f zm (xm,u))τ(f pm (xm,u))].
+This reformulation results in a diagonal Jacobian matrix, enabling more efficient and exact (rather
+than quasi) computations for the parallelization method.
+E Ablation Studies
+For the ablation studies below, due to the extensive hyperparameter search required, we fixed the
+architecture to 6 layers of SSM blocks, each with 64 states, an input encoding dimension of 64,
+and a learning rate of 10−4.
+Motivation for LRC and Model with Constant Capacitance.We considered models of non-
+spiking neurons, such as those based on electrical and chemical synapses. Electrical synapses can
+be modeled using continuous-time recurrent neural networks (CT-RNNs), but they tend to show
+degraded performance compared to models based on chemical synapses. In such models, part
+of the transition matrix is fixed, as in many state-space models (SSMs) before, and lacks input or
+state dependency, which offers nothing novel in this regard.
+Instead, we focused on models of chemical synapses, the so-called liquid neural networks, where
+the termliquidrefers to the input- and state-dependent dynamics of the transition matrix. These
+dynamics are non-linear. Within this family, Liquid Time-Constant Networks (LTCs) do not have
+saturation (or gating) terms in their dynamics of Eq. (4), which is desirable for achieving stable
+behavior. Fortunately, their saturated (gated) counterpart, Saturated LTCs (STCs), does include
+such terms as in Eq. (5).
+We modified the model of STCs the same way as LRCs, achieving a diagonal Jacobian matrix
+(without the elastance term indicated in orange in the equations) and ended up with StcSSMs.
+This model hasconstantcapacitance, as assumed in models derived from chemical synapse
+dynamics.
+We compared this model against LrcSSM across the datasets, using a fixed setup. We found that
+LrcSSM outperforms StcSSM, highlighting the need for the non-linear membrane capacitance as
+shown in Table 8.
+Table 8: Comparison of StcSSM with LrcSSM (proposed model) across datasets.
+StcSSM LrcSSM
+Heart75.7±5.0 75.0±2.6
+SCP1 78.8±4.384.8±2.8
+SCP2 50.4±6.955.4±7.7
+Ethanol36.8±4.0 36.1±1.1
+Motor 53.9±4.455.7±4.1
+Worms85.0±4.8 85.6±5.4
+Average 63.4±7.865.4±8.0
+Impact of Model Simplification.We evaluated the LrcSSM model with a dense Jacobian matrix as
+well, whereAandbhave all input- and state-dependencies in the model, to compare performance
+and assess any potential trade-offs. We used the same architectural design as before to ensure a
+fair comparison.
+18
+Table 9: Performance comparison of LrcSSM with the full model resulting in a dense vs. our
+proposed model with inherently diagonal Jacobian matrix.
+LrcSSM-full LrcSSM
+dense Jacobian diagonal Jacobian
+(ours)
+Heart 72.3±4.275.0±2.6
+SCP1 83.6±1.984.8±2.8
+SCP2 49.6±5.055.4±7.7
+Ethanol 33.9±1.536.1±1.1
+Motor55.7±5.7 55.7±4.1
+Worms 84.4±3.885.6±5.4
+Average 63.3±8.365.4±8.0
+These results in Table 9 show that empirically, we do not lose the expressive capabilities of LRCs
+by constraining the Jacobian matrix to be diagonal. We hypothesize that this is because the strict
+structure encourages the model to learn more efficient representations, while also enabling exact
+(rather than approximate) computations due to the design.
+Input- and State-dependency.We conducted ablation studies to assess the importance of incor-
+porating state-dependency in the state-transition matrixAand input-transition vectorb. As shown
+in Table 10, the average results indicate that learning both input- and state-dependent transitions
+yields better performance. We also suggest that future work could treat these dependencies as
+tunable hyperparameters, as some datasets may benefit from both forms of dependency, while
+others may perform well with input-dependency alone.
+Table 10: Experimentation with different input and state-dependent matrices. Here, we use a fixed
+configuration with input encoding of 64 and 6 blocks of SSMs with 64 units. For each dataset, the
+mean and standard deviation are reported, and the last row presents the mean and standard error
+aggregated across datasets. We found that excluding state dependency fromAand then fromb
+too, downgrades performance on average.
+LrcSSM LrcSSM LrcSSM
+(ours)
+AdependenceA(x,u)A(u)A(u)
+bdependenceb(x,u)b(x,u)b(u)
+Heart75.0±2.6 75.0±1.873.0±2.7
+SCP1 84.8±2.885.0±2.983.1±1.4
+SCP255.4±7.749.6±5.5 51.4±2.9
+Ethanol 36.1±1.137.6±3.934.2±2.9
+Motor 55.7±4.157.9±2.954.3±6.0
+Worms 85.6±5.4 85.0±5.586.7±5.4
+Average65.4±8.065.0±8.0 63.8±8.4
+Please note that results reported here for LrcSSM, do not match the results of the previous tables
+because we used a fix setup without hyperparameter tuning, to only focus on the importance of
+state-dependency and changed the underlying matrixAandbof ˙x= A(x, u)x + b(x, u). This results
+in having even better test accuracies reported here for Heartbeat and SelfRegulationSCP2.
+Complex-valued State-Transition Matrix and Input-Transition Vector.We also experimented
+with complex-valued learnable parameters, focusing on those interacting directly with the statex.
+In particular,we experimented with the parameters g max,x
+i of f ∗
+i (xi , u) and kmax,x
+i of z∗
+i (xi , u) as
+defined in Eq.(8) and (9), respectively, as well as their shared sigmoidal channel parametersax
+i and
+bx
+i . These were gradually converted to complex values, and experiments were conducted using a
+fixed configuration of 6 SSM blocks, each with 64 state dimensions and 64-dimensional encoded
+input, and a learning rate of 10 −4. As shown in Table 11, we found no significant performance
+19
+gains on average from using complex-valued parameters. As a result, we opted to use real-
+valued learnable parameters in our main experiments. Nevertheless, we also evaluated the tuned
+models with their complex-valued counterparts. The only notable improvement occurred on the
+MotorImagery dataset, where accuracy increased from 54.3 ± 3.1 to 58.6 ± 3.1. Substituting this
+result into the average accuracy reported in Table 1 would yield 65.6%, which still ranks our model
+as the second-best overall.
+Table 11: Experimentation with complex valued parameters. Here, we use a fixed configuration
+with input encoding of 64 and 6 blocks of SSMs with 64 units. For each dataset, the mean and
+standard deviation are reported, and the last row presents the mean and standard error aggregated
+across datasets. We found very similar average performance between real-valued and complex-
+valued parameters.
+LrcSSM LrcSSM LrcSSM LrcSSM
+(ours) with with with
+g max,x
+i ∈R∈C∈C∈C
+kmax,x
+i ∈R∈C∈C∈C
+ax
+i ∈R∈R∈C∈C
+bx
+i ∈R∈R∈R∈C
+Heart 75.0±2.6 74.3±5.2 73.75±3.2 73.0±4.0
+SCP1 84.8±2.8 82.9±2.7 83.1±4.2 84.8±2.2
+SCP2 55.4±7.7 50.4±4.4 53.6±3.6 58.6±3.5
+Ethanol 36.1±1.1 41.8±2.1 40.0±4.5 42.1±3.6
+Motor 55.7±4.1 53.2±2.6 53.9±3.5 52.5±4.3
+Worms 85.6±5.4 85.0±6.5 88.3±5.7 86.1±6.3
+Average 65.4±8.0 64.6±7.5 65.4±7.8 66.2±7.3
+20
