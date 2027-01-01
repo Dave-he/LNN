@@ -15,18 +15,18 @@ tags: [LNN, Neural-CDE, 连续时间, 不规则采样, 可逆流, 路径几何, 
 - **代码**：https://github.com/yongkyung-oh/FlowPath （主体）；可逆流组件复用 https://github.com/mbilos/neural-flows-experiments
 - **本地 PDF**：[papers/2511.10841/2511.10841.pdf](../../papers/2511.10841/2511.10841.pdf) ／ 纯文本 [papers/2511.10841/2511.10841.txt](../../papers/2511.10841/2511.10841.txt)（2173 行，含正文 + 完整补充材料）
 - **arXiv**：https://arxiv.org/abs/2511.10841
-- **关联概念**：Neural CDE（Kidger 2020, NeurIPS）/ Neural Flow（Bilos 2021, NeurIPS）/ Normalizing Flow（RealNVP, FFJORD）/ Coupling Flow / 谱归一化可逆残差 / 分裂路径积分（rough path, Morrill 2021）/ Adjoint 敏感方法 / Liouville 方程 / Rademacher 复杂度泛化界 / Wilcoxon 符号秩检验 + Holm-Bonferroni 校正
-- **本仓定位**：**一篇"家族外"论文——它既不含 LTC/CfC 基线，也不属于液态谱系**。它对本仓的价值**不在于"液态网络更好"的证据**（那条链它一条都不提供），而在于**提供了一条本仓至今空白的建模维度：控制路径（控制信号的几何）本身是可学习对象**。它同时是本仓**"关键词命中 ≠ 液态证据"纪律的高质量教学样本**：标题里的 "Flow" 是归一化流（可逆流），**不是** Liquid Flow。
+- **关联概念**：Neural CDE（Kidger 2020）/ Neural Flow（Bilos 2021）/ Normalizing Flow（RealNVP, FFJORD）/ Coupling Flow / 谱归一化可逆残差 / 粗糙路径（rough path, Morrill 2021）/ Adjoint 敏感方法 / Liouville 方程 / Rademacher 复杂度泛化界 / Wilcoxon 符号秩检验 + Holm-Bonferroni 校正
+- **本仓定位**：**一篇"家族外"论文——既不含 LTC/CfC 基线，也不属于液态谱系**。它对本仓的价值**不在于"液态网络更好"的证据**（那条链它一条都不提供），而在于**提供了一条本仓至今空白的建模维度：控制路径（控制信号的几何）本身是可学习对象**。它同时是本仓**"关键词命中 ≠ 液态证据"纪律的高质量教学样本**：标题里的 "Flow" 是归一化流（可逆流），**不是** Liquid Flow。
 
 ---
 
 ## 2. 核心问题
 
-不规则采样时间序列（ISTS）的连续时间建模，长期被一个未被言明的前提绑住：**输入序列必须先被"连成一条路"，才能驱动动力学**。Neural ODE（Chen 2018）从初值 $z(0)$ 出发积分，其连续性只解决"时间点不等距"，并不解决"新观测到达后如何续接"；Neural CDE（Kidger 2020）把输入时间序列表示成一条连续控制路径 $X(t)$，令隐藏状态以 Riemann–Stieltjes 积分沿这条路径演化 $z(t)=z(0)+\int_0^t f(\tau,z(\tau))\,dX(\tau)$，从而能对"整条输入流"连续响应。**但路径 $X(t)$ 怎么来？** 通行做法是固定插值——线性或三次样条（Morrill et al. 2021）。论文引用 Morrill et al. (2022)《On the Choice of Interpolation Scheme for Neural CDEs》指出：插值方案是一个**敏感的超参**，没有任何单一方法在所有任务上最优。这构成一个**结构性缺陷**：无论插值细节怎么调，你始终在**预设**"缺失点之间的数据流应该长什么样"这一几何假设，而这个假设恰恰在**高缺失率下最不可能成立**——缺失本身破坏了时间序列的连续结构（原文：raw observation "includes how missing values create discontinuities and distortions"）。
+ISTS 的连续时间建模长期被一个未被言明的前提绑住：**输入序列必须先被"连成一条路"，才能驱动动力学**。Neural ODE（Chen 2018）从初值 $z(0)$ 出发积分，其连续性只解决"时间点不等距"，不解决"新观测到达后如何续接"；Neural CDE（Kidger 2020）把输入序列表示成一条连续控制路径 $X(t)$，令隐藏状态以 Riemann–Stieltjes 积分沿这条路径演化 $z(t)=z(0)+\int_0^t f(\tau,z(\tau))\,dX(\tau)$。**但路径 $X(t)$ 怎么来？** 通行做法是固定插值——线性或三次样条（Morrill 2021）。论文引用 Morrill et al. (2022)《On the Choice of Interpolation Scheme for Neural CDEs》：插值方案是一个**敏感的超参**，没有单一方法在所有任务上最优。这构成一个**结构性缺陷**——无论插值细节怎么调，你始终在**预设**"缺失点之间的数据流应该长什么样"，而这个假设恰恰在**高缺失率下最不可能成立**（原文：raw observation "includes how missing values create discontinuities and distortions"）。
 
-第二个缺口在**已学路径的合法性**。已有工作用无约束网络替换固定插值：EXIT（Jhin 2022, WWW）与 LEAP（Jhin 2023, AAAI）用编码器–解码器学路径，ANCDE（Jhin 2024）用注意力重加权时间贡献。论文承认这些方法"enhance flexibility"，但指出"**may introduce instability when the learned path lacks structural constraints**"——一个自由的 MLP 路径可以任意拟合稀疏观测点，从而**过拟合观测点本身**而不是底层流形结构。作者由此提出一个反直觉立场：**在稀疏观测下的鲁棒分类任务里，"保持输入数据拓扑不被任意改变"这个约束，比"允许轨迹相交/打结"这种灵活性更有价值**（补充材料《Perspectives on NDEs' Robustness and Manifold Learning》明确把这写成一种建模取舍，与追求最大灵活性的 Characteristic Neural ODE（Xu 2023）形成对照）。
+第二个缺口在**已学路径的合法性**。已有工作用无约束网络替换固定插值：EXIT（Jhin 2022）与 LEAP（Jhin 2023）用编码器–解码器学路径，ANCDE（Jhin 2024）用注意力重加权时间贡献。论文承认这些方法"enhance flexibility"，但指出"**may introduce instability when the learned path lacks structural constraints**"——自由的 MLP 路径可以任意拟合稀疏观测点，从而**过拟合观测点本身**而不是底层流形结构。作者由此提出一个反直觉立场：**在稀疏观测下的鲁棒分类任务里，"保持输入数据拓扑不被任意改变"这个约束，比"允许轨迹相交/打结"这种灵活性更有价值**（补充材料《Perspectives on NDEs' Robustness and Manifold Learning》把这写成一种建模取舍，与追求最大灵活性的 Characteristic Neural ODE（Xu 2023）对照）。
 
-第三个缺口是**机制与证据的错配**。Neural Flow（Bilos 2021）证明可以**直接参数化** ODE 解的微分同胚 $F(t,x(0);\theta_F)$，从而绕开数值求解器；但它定位是端到端连续归一化流（生成建模），不是时序判别模型。FlowPath 的核心想法就是**把这两件互补的事拼起来**：不把 Neural Flow 当最终模型，而把它当作**控制路径的构造器**——用可逆流学出 $\Phi(t)=F(t,x(0);\theta_F)$，再让标准 Neural CDE 动力学在这条学出来的路径上演化。
+第三个缺口是**机制与证据的错配**。Neural Flow（Bilos 2021）证明可以**直接参数化** ODE 解的微分同胚 $F(t,x(0);\theta_F)$，从而绕开数值求解器；但它定位是端到端连续归一化流（生成建模），不是时序判别模型。FlowPath 的核心想法是**把这两件互补的事拼起来**：不把 Neural Flow 当最终模型，而把它当作**控制路径的构造器**——用可逆流学出 $\Phi(t)=F(t,x(0);\theta_F)$，再让标准 Neural CDE 动力学在这条学出来的路径上演化。
 
 ---
 
@@ -56,7 +56,7 @@ tags: [LNN, Neural-CDE, 连续时间, 不规则采样, 可逆流, 路径几何, 
    MLP 分类头  ŷ = MLP(z(T); θ_MLP)  →  交叉熵损失
 ```
 
-**关键设计点**：$\dot\Phi(t)$ 在实现中被当成**已知函数**（神经网络的输出），因此状态积分退化为标准 ODE 前向求解；路径的"学习"通过 $\theta_F$ 与 $\theta_f$ 一起经 adjoint 反向传播完成（补充材料 Algorithm 1：$a(t)$ 反向积分，$\partial L/\partial\theta=\int_0^T a(t)^\top\partial_\theta[f(t,z(t);\theta_f)\dot\Phi(t;\theta_F)]\,dt$）。
+**关键设计点**：$\dot\Phi(t)$ 在实现中被当成**已知函数**（神经网络输出），状态积分因此退化为标准 ODE 前向求解；路径的"学习"通过 $\theta_F$ 与 $\theta_f$ 一起经 adjoint 反向传播完成（补充材料 Algorithm 1：$a(t)$ 反向积分，$\partial L/\partial\theta=\int_0^T a(t)^\top\partial_\theta[f(t,z(t);\theta_f)\dot\Phi(t;\theta_F)]\,dt$）。
 
 ### 3.2 核心模块：可逆流构造控制路径 $\Phi(t)=F(t,x(0);\theta_F)$（Eq. 1）
 
@@ -64,7 +64,7 @@ tags: [LNN, Neural-CDE, 连续时间, 不规则采样, 可逆流, 路径几何, 
 
 $$\Phi(t)=F\bigl(t,\ x(0);\ \theta_F\bigr) \tag{1}$$
 
-其中 $x(0)\in\mathbb{R}^{d_x}$ 是该条不规则序列**最早可用观测**。三种实现（补充材料《Design of Flow Model》），全部继承自 Bilos 2021 / Brouwer 2019 / RealNVP：
+其中 $x(0)\in\mathbb{R}^{d_x}$ 是该条不规则序列**最早可用观测**。三种实现（补充材料《Design of Flow Model》，均继承自 Bilos 2021 / Brouwer 2019 / RealNVP）：
 
 - **ResNet Flow**：$F(t,z)=z+\varphi(t)f(t,z)$，可逆性由**谱归一化**保证（Behrmann 2019）。
 - **GRU Flow**：$F(t,z)=z+\varphi(t)\bigl(1-f_1(t,z)\bigr)\odot\bigl(f_2(t,z)-z\bigr)$，通过细心的门控约束保可逆。
@@ -80,7 +80,7 @@ $$\boxed{\ z(t)=z(0)+\int_0^t f\bigl(\tau, z(\tau);\theta_f\bigr)\, d\Phi(\tau)\
 
 $$\dot z(t)=f\bigl(t, z(t);\theta_f\bigr)\,\dot\Phi(t), \qquad z(0)=h\bigl(x(0)\bigr) \tag{3}$$
 
-其中 $h:\mathbb{R}^{d_x}\to\mathbb{R}^{d_z}$ 为嵌入层，$\dot\Phi$ 表示 $d\Phi/dt$。论文指出：**$\Phi$ 的光滑性假设保证时间上的 Lipschitz 连续性，可逆性则保证分布保持变换**；由于 $\Phi$ 是微分同胚，$t\mapsto\Phi(t)$ 存在良定义的逆与 Jacobian，从而支撑存在唯一性与万能逼近等理论保证。
+其中 $h:\mathbb{R}^{d_x}\to\mathbb{R}^{d_z}$ 为嵌入层，$\dot\Phi$ 表示 $d\Phi/dt$。论文指出：**$\Phi$ 的光滑性保证时间上的 Lipschitz 连续性，可逆性保证分布保持变换**；由于 $\Phi$ 是微分同胚，$t\mapsto\Phi(t)$ 存在良定义的逆与 Jacobian，从而支撑存在唯一性与万能逼近等理论保证。
 
 ### 3.4 三条理论性质（正文 Thm 1–3，补充材料给出完整证明）
 
@@ -88,9 +88,9 @@ $$\dot z(t)=f\bigl(t, z(t);\theta_f\bigr)\,\dot\Phi(t), \qquad z(0)=h\bigl(x(0)\
 
 $$\frac{d}{dt}\log p\bigl(z(t)\bigr)=-\operatorname{div}_z\Bigl(f\bigl(t,z(t)\bigr)\dot\Phi(t)\Bigr) \tag{4}$$
 
-即"瞬时对数密度的变化**完全由受控动力学的散度驱动**"，因此 $\Phi$ 既不塌缩也不任意扩张概率质量。证明走 Liouville 方程连续性 $\partial_t p+\nabla_z\cdot(pv)=0$（$v=f\dot\Phi$）；由于 $v$ 在紧域 $[0,T]\times\mathbb{R}^{d_z}$ 上对 $z$ 是 $C^1$，其散度有界，故密度在有限时间内既不趋于 0 也不趋于 $\infty$。
+即"瞬时对数密度的变化**完全由受控动力学的散度驱动**"，因此 $\Phi$ 既不塌缩也不任意扩张概率质量。证明走 Liouville 方程连续性 $\partial_t p+\nabla_z\cdot(pv)=0$（$v=f\dot\Phi$）；由于 $v$ 在紧域上对 $z$ 是 $C^1$，其散度有界，故密度在有限时间内既不趋于 0 也不趋于 $\infty$。
 
-**Theorem 2（解的存在唯一性）**：固定 $\theta_f$，$f(t,\cdot;\theta_f)$ 对 $t$ 连续、对 $z$ Lipschitz，$\Phi(t)$ 在 $[0,T]$ 上连续可微，则对任意 $z(0)$ 存在唯一连续解。证明：令 $M_\Phi=\sup_{t}\|\dot\Phi(t)\|<\infty$，则 $\|v(t,z_1)-v(t,z_2)\|\le L_fM_\Phi\|z_1-z_2\|$，套 Picard–Lindelöf。
+**Theorem 2（解的存在唯一性）**：固定 $\theta_f$，$f(t,\cdot;\theta_f)$ 对 $t$ 连续、对 $z$ Lipschitz，$\Phi(t)$ 在 $[0,T]$ 上连续可微，则对任意 $z(0)$ 存在唯一连续解。证明：令 $M_\Phi=\sup_t\|\dot\Phi(t)\|<\infty$，则 $\|v(t,z_1)-v(t,z_2)\|\le L_fM_\Phi\|z_1-z_2\|$，套 Picard–Lindelöf。
 
 **万能逼近（正文非定理形式）**：在 $\Phi$ 为 $C^1$-微分同胚、$f$ Lipschitz 下，可选 $f$ 使 $\sup_t\|f(t,z(t))-\dot\Phi(t)^{-1}\dot u(t)\|<\varepsilon'$，代入动力学积分得 $\sup_t\|z(t)-u(t)\|\le\varepsilon'\bigl(\sup_s\|\dot\Phi(s)\|\bigr)T$。由于 $\sup\|\dot\Phi\|$ 与 $T$ 有限，FlowPath 可在任意容差内逼近任意光滑轨迹。
 
@@ -104,11 +104,11 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 > 🔴 **本节是本仓引用纪律的核心。FlowPath 与本仓主线的 LTC/CfC 不是同一族，两者不能互相当证据。**
 
-| 模型 | 状态动力学形式 | "动态"来源 | 求解器 | 是否有"路径几何"自由度 |
+| 模型 | 状态动力学形式 | "动态"来源 | 求解器 | "路径几何"自由度 |
 |---|---|---|---|---|
 | **GRU-D**（Che 2018） | $h_{k+1}=\Psi(h_k,x_{k+1},\Delta t_k)$，离散更新 + 衰减/插补 | **不是**时间演化，只是离散近似 | 无 | ❌ |
 | **Neural ODE**（Chen 2018） | $\dot z=f(t,z),\ z(0)=h(x(0))$ | 连续时间积分 | 有 | ❌（无控制路径） |
-| **LTC**（Hasani 2021） | $\dot z=-z/\tau+f(x)W_x$，**输入依赖可变时间常数 $\tau(x)$** | 时间常数由输入决定 | 闭式/半闭式递推（离散步 + $\Delta t$ 缩放） | ❌ |
+| **LTC**（Hasani 2021） | $\dot z=-z/\tau+f(x)W_x$，**输入依赖可变时间常数 $\tau(x)$** | 时间常数由输入决定 | 闭式/半闭式递推 | ❌ |
 | **CfC**（Hasani 2022） | LTC 的闭式连续深度解，无求解器 | 同上 | 无（闭式一步） | ❌ |
 | **NCP**（Lechner 2020） | 固定 $\tau$ + 稀疏接线 | 稀疏拓扑 | ODE 数值解 | ❌ |
 | **Neural CDE**（Kidger 2020） | $z(t)=z(0)+\int_0^t f(\tau,z(\tau))\,dX(\tau)$，$X$ 由固定插值构造 | 沿路径的连续积分 | 有 | ✅（但**路径固定**） |
@@ -117,7 +117,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 **结论**：FlowPath 的"连续时间"是 **Riemann–Stieltjes 路径积分**（Neural CDE 路线）；**不是** LTC/CfC 的"输入依赖可变时间常数 $\tau$ 的 ODE 闭式解"路线。论文**全文零 LTC/CfC 基线**，因此：① 本篇**不能**作为"液态网络在 ISTS 上更好"的任何形式证据；② 本篇**不能**与本仓任何 CfC bench 结果并列比较；③ 本篇**能**提供的是"**在连续时间动力学之上，控制路径的几何是一个独立的、可学习、可加约束的建模维度**"这一**方法论**及该维度上的**消融范式**。
 
-另需注明：FlowPath 与 Neural Flow（Bilos 2021）**互补而非等价**。Neural Flow 端到端参数化解映射、**不需要求解器**；FlowPath 把 Neural Flow 降格为路径构造器，**仍需数值求解 Eq. 2/3**（原文："In practice, numerical solvers treat $\dot\Phi(t)$ as a known function ... and integrate $\dot z(t)$ forward in time"）。这在实测数字上留痕——把 Neural Flow 当端到端模型在 18 数据集上只有 **0.533 平均准确率**，远低于 Neural CDE 的 0.667。
+另需注明：FlowPath 与 Neural Flow（Bilos 2021）**互补而非等价**。Neural Flow 端到端参数化解映射、**不需要求解器**；FlowPath 把 Neural Flow 降格为路径构造器，**仍需数值求解 Eq. 2/3**（原文："numerical solvers treat $\dot\Phi(t)$ as a known function ... and integrate $\dot z(t)$ forward in time"）。这在实测数字上留痕——把 Neural Flow 当端到端模型在 18 数据集上只有 **0.533 平均准确率**，远低于 Neural CDE 的 0.667。
 
 ---
 
@@ -127,15 +127,15 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 |---|---|---|
 | Eq. (1) | $\Phi(t)=F\bigl(t,\ x(0);\ \theta_F\bigr)$ | **可逆流构造控制路径**：$F$ 关于 $x$ 是 $C^1$-微分同胚；$x(0)$ 为最早可用观测；替代固定样条插值 |
 | Eq. (2) | $z(t)=z(0)+\displaystyle\int_0^t f\bigl(\tau, z(\tau);\theta_f\bigr)\,d\Phi(\tau)$ | **Riemann–Stieltjes 积分动力学**：隐状态沿学出来的路径演化（Neural CDE 骨架） |
-| Eq. (3) | $\dot z(t)=f\bigl(t,z(t);\theta_f\bigr)\,\dot\Phi(t),\quad z(0)=h(x(0))$ | **等价的 ODE 形式**：$\dot\Phi$ 视为已知函数，数值求解器前向积分 |
-| Eq. (4) | $\dfrac{d}{dt}\log p\bigl(z(t)\bigr)=-\operatorname{div}_z\Bigl(f\bigl(t,z(t)\bigr)\dot\Phi(t)\Bigr)$ | **Thm 1 概率密度保持**：对数密度变化由受控动力学散度驱动，$\Phi$ 不塌缩/不任意扩张概率质量 |
+| Eq. (3) | $\dot z(t)=f\bigl(t,z(t);\theta_f\bigr)\,\dot\Phi(t),\quad z(0)=h(x(0))$ | **等价 ODE 形式**：$\dot\Phi$ 视为已知函数，数值求解器前向积分 |
+| Eq. (4) | $\dfrac{d}{dt}\log p\bigl(z(t)\bigr)=-\operatorname{div}_z\Bigl(f\bigl(t,z(t)\bigr)\dot\Phi(t)\Bigr)$ | **Thm 1 概率密度保持**：密度变化由受控动力学散度驱动，$\Phi$ 不塌缩/不扩张概率质量 |
 | Thm 2 | $\exists!\ z(t)=z(0)+\int_0^t f(s,z(s);\theta_f)\,d\Phi(s)$ | **存在唯一性**：$f$ 对 $t$ 连续、对 $z$ Lipschitz + $\Phi\in C^1$ ⇒ Picard–Lindelöf |
-| 万能逼近 | $\sup_t\|z(t)-u(t)\|\le\varepsilon'\bigl(\sup_s\|\dot\Phi(s)\|\bigr)T$ | 任意光滑目标轨迹可在任意容差内逼近（依赖 $\Phi$ 为 $C^1$-微分同胚 + $f$ Lipschitz） |
-| Thm 3 | $\bigl|R_{\mathrm{true}}(\hat f)-R_{\mathrm{emp}}(\hat f)\bigr|\le \dfrac{\alpha}{\sqrt n}+\sqrt{\dfrac{\ln(1/\delta)}{2n}}$ | **泛化界**：$\alpha$ 依赖 $\ell$、$L_f$、$M_\Phi=\sup_t\|\dot\Phi(t)\|$；经 Rademacher 复杂度 + McDiarmid 集中不等式 |
+| 万能逼近 | $\sup_t\|z(t)-u(t)\|\le\varepsilon'\bigl(\sup_s\|\dot\Phi(s)\|\bigr)T$ | 任意光滑目标轨迹可在任意容差内逼近（$\Phi$ 为 $C^1$-微分同胚 + $f$ Lipschitz） |
+| Thm 3 | $\bigl|R_{\mathrm{true}}(\hat f)-R_{\mathrm{emp}}(\hat f)\bigr\|\le \dfrac{\alpha}{\sqrt n}+\sqrt{\dfrac{\ln(1/\delta)}{2n}}$ | **泛化界**：$\alpha$ 依赖 $\ell$、$L_f$、$M_\Phi=\sup_t\|\dot\Phi(t)\|$；经 Rademacher 复杂度 + McDiarmid |
 | 流架构 A | $F(t,z)=z+\varphi(t)f(t,z)$ | ResNet Flow；可逆性由**谱归一化**保证 |
 | 流架构 B | $F(t,z)=z+\varphi(t)(1-f_1(t,z))\odot(f_2(t,z)-z)$ | GRU Flow；门控约束保可逆 |
 | 流架构 C | $F(t)_{d_1}=z_{d_1}\exp\bigl(u(t,z_{d_2})\varphi_u(t)\bigr)+v(t,z_{d_2})\varphi_v(t)$ | Coupling Flow；Jacobian 可高效计算 |
-| Adjoint | $\dot a(t)=-a(t)^\top\dfrac{\partial}{\partial z}\Bigl[f(t,z(t);\theta_f)\dot\Phi(t;\theta_F)\Bigr]$，$\partial L/\partial\theta=\int_0^T a(t)^\top\partial_\theta[f\dot\Phi]\,dt$ | 反向伴随状态，降低显存（补充材料 Algorithm 1） |
+| Adjoint | $\dot a(t)=-a(t)^\top\dfrac{\partial}{\partial z}\Bigl[f(t,z(t);\theta_f)\dot\Phi(t;\theta_F)\Bigr]$ | 反向伴随状态，降低显存（补充材料 Algorithm 1） |
 
 ---
 
@@ -145,7 +145,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 **实验口径（引用时必须一起带上）**：18 个 UEA&UCR 数据集（sktime 库），三域各 6 个（Motion & HAR / ECG & EEG / Sensor）；人为注入 30%/50%/70% 随机缺失得到三个派生集，加原始数据共 4 种设定；序列长度统一缩放到最长序列长度；**70/15/15** 训练/验证/测试切分；指标跨 **5 次迭代**平均；超参在**原始数据集**上调好后**固定套用到缺失场景**（不按缺失率重调）。硬件：Ubuntu 22.04 + Xeon Gold 6242 + A100 40GB。
 
-**Table 1（18 数据集平均准确率，括号内为跨数据集/场景标准差）**：
+**Table 1（18 数据集平均准确率，括号内为跨数据集/场景标准差；此处列最优与关键对照，全部 16 个方法见原文 Table 1 / 补充材料 Table 9）**：
 
 | 方法 | Regular | 30% Missing | 50% Missing | 70% Missing | Average | Avg Rank |
 |---|---|---|---|---|---|---|
@@ -154,28 +154,25 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 | Neural CDE | 0.681 (0.073) | 0.672 (0.068) | 0.661 (0.070) | 0.652 (0.091) | 0.667 (0.075) | 7.1 |
 | ANCDE | 0.662 (0.083) | 0.661 (0.083) | 0.639 (0.080) | 0.631 (0.073) | 0.649 (0.080) | 7.2 |
 | GRU-ODE | 0.663 (0.072) | 0.661 (0.069) | 0.664 (0.069) | 0.659 (0.081) | 0.662 (0.073) | 6.7 |
-| Neural RDE | 0.649 (0.082) | 0.648 (0.071) | 0.633 (0.078) | 0.607 (0.079) | 0.634 (0.078) | 7.7 |
 | GRU | 0.674 (0.080) | 0.639 (0.065) | 0.611 (0.076) | 0.606 (0.088) | 0.633 (0.077) | 7.8 |
 | GRU-Δt | 0.629 (0.065) | 0.636 (0.069) | 0.651 (0.068) | 0.649 (0.074) | 0.641 (0.069) | 7.7 |
+| Neural RDE | 0.649 (0.082) | 0.648 (0.071) | 0.633 (0.078) | 0.607 (0.079) | 0.634 (0.078) | 7.7 |
 | ODE-RNN | 0.652 (0.085) | 0.632 (0.076) | 0.626 (0.086) | 0.653 (0.059) | 0.641 (0.076) | 6.8 |
-| GRU-D | 0.593 (0.088) | 0.579 (0.087) | 0.580 (0.075) | 0.599 (0.062) | 0.588 (0.078) | 9.7 |
 | EXIT | 0.595 (0.087) | 0.580 (0.088) | 0.578 (0.086) | 0.564 (0.072) | 0.579 (0.083) | 9.7 |
-| ODE-LSTM | 0.566 (0.074) | 0.518 (0.069) | 0.501 (0.068) | 0.474 (0.068) | 0.515 (0.070) | 11.5 |
-| LSTM | 0.588 (0.067) | 0.552 (0.075) | 0.516 (0.073) | 0.505 (0.067) | 0.540 (0.071) | 10.1 |
 | Neural Flow | 0.530 (0.069) | 0.531 (0.072) | 0.537 (0.073) | 0.535 (0.082) | 0.533 (0.074) | 10.2 |
 | LEAP | 0.490 (0.062) | 0.459 (0.070) | 0.466 (0.074) | 0.451 (0.074) | 0.466 (0.070) | 13.0 |
-| RNN | 0.560 (0.072) | 0.484 (0.075) | 0.471 (0.082) | 0.453 (0.068) | 0.492 (0.074) | 12.6 |
+
+（其余四行原文数值：GRU-D 0.593/0.579/0.580/0.599，平均 0.588，秩 9.7；LSTM 0.588/0.552/0.516/0.505，平均 0.540，秩 10.1；ODE-LSTM 0.566/0.518/0.501/0.474，平均 0.515，秩 11.5；RNN 0.560/0.484/0.471/0.453，平均 0.492，秩 12.6。）
 
 **读表要点（务必带口径）**：
 
 - FlowPath 在**四种设定下均为最高平均准确率**（0.731 / 0.743 / 0.726 / 0.718），四设定平均 0.730，平均秩 3.5。
-- 相对最强基线 DualDynamics（同课题组 AAAI-25 前作）：四设定平均 **+2.2 pt**（0.730 vs 0.708）。**逐设定并不一致**：Regular 0.731 vs 0.724（+0.7pt）、30% 0.743 vs 0.720（+2.3pt）、50% 0.726 vs 0.691（+3.5pt）、70% 0.718 vs 0.697（+2.1pt）——**收益确实随缺失率放大，符合"连续时间机制收益归因于不规则/缺失输入"这条本仓纪律**。
-- 相对 Neural CDE（同族、固定样条路径）：四设定平均 **+6.3 pt**（0.730 vs 0.667），逐设定 +5.0 / +7.1 / +6.5 / +6.6 pt。
-- **Table 2（对 DualDynamics 的逐数据集配对比较，18 数据集）** Wins/Ties/Losses = Regular 8/2/8，30% 11/1/6，50% 11/2/5，70% 10/1/7，全设定合计 40/6/26。原文措辞："Performance is similar in the regular setting, but our model gains more wins as the missing rate increases."
-- **"统计显著"的检验方式（Table 13）**：FlowPath 与每个基线在 4 个缺失档 + 1 个汇总档上做**单侧 Wilcoxon 符号秩检验**（Demšar 2006），**Holm-Bonferroni 多重比较校正**，在**校正后 $p<0.05$** 判显著（Benavoli 2016）。表中格式 "Wins/Ties/Losses(\*)"，带 \* 为校正后显著。
+- 相对最强基线 DualDynamics（同课题组 AAAI-25 前作）：四设定平均 **+2.2 pt**（0.730 vs 0.708）。**逐设定并不一致**：Regular +0.7pt（0.731 vs 0.724）、30% +2.3pt（0.743 vs 0.720）、50% +3.5pt（0.726 vs 0.691）、70% +2.1pt（0.718 vs 0.697）——**收益确实随缺失率放大，符合"连续时间机制收益归因于不规则/缺失输入"这条本仓纪律**。相对 Neural CDE（同族、固定样条路径）：四设定平均 **+6.3 pt**（0.730 vs 0.667），逐设定 +5.0 / +7.1 / +6.5 / +6.6 pt。
+- **Table 2（对 DualDynamics 的逐数据集配对比较，18 数据集）** Wins/Ties/Losses = Regular 8/2/8，30% 11/1/6，50% 11/2/5，70% 10/1/7，全设定合计 40/6/26。原文："Performance is similar in the regular setting, but our model gains more wins as the missing rate increases."
+- **"统计显著"的检验方式（Table 13）**：FlowPath 与每个基线在 4 个缺失档 + 1 个汇总档上做**单侧 Wilcoxon 符号秩检验**（Demšar 2006），**Holm-Bonferroni 多重比较校正**，**校正后 $p<0.05$** 判显著（Benavoli 2016）。表中格式 "Wins/Ties/Losses(\*)"，带 \* 为校正后显著。
   - 🔴 **对 DualDynamics：Regular 8/2/8、30% 11/1/6、50% 11/2/5、70% 10/1/7 —— 四个单档位均无 \*（未达校正后显著）**，只有**全设定汇总 40/6/26(\*)** 显著。
   - 对 Neural CDE：Regular 12/1/5（**无 \***）、30% 16/1/1(\*)、50% 13/1/4(\*)、70% 16/0/2(\*)、汇总 57/3/12(\*)。
-  - 对 GRU / GRU-Δt / ODE-RNN / GRU-ODE 也存在单档位不显著（如 GRU Regular 12/0/6 无 \*、70% 14/0/4 无 \*）。
+  - 对 GRU / GRU-Δt / ODE-RNN / GRU-ODE 也存在单档位不显著（GRU Regular 12/0/6 无 \*、70% 14/0/4 无 \*）。
   - ⇒ **引用"统计显著"必须区分"单档位显著"与"汇总档显著"：对最强基线 DualDynamics，摘要里的 "statistically significant improvements" 只在跨全部设定的汇总口径下成立。**
 
 **Table 3（消融：Neural CDE / +MLP 非可逆学路径 / FlowPath）**：
@@ -188,7 +185,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 补充材料 Table 9 给出三种流架构单独结果：**ResNet Flow** 0.705/0.724/0.697/0.693（平均 0.705）、**GRU Flow** 0.715/0.713/0.701/0.681（平均 0.702）、**Coupling Flow** 0.713/0.720/0.708/0.691（平均 0.708）。
 
-> 🔴 **一个必须写明的口径**：Table 1 的 "FlowPath" 行是**每个数据集在三种流架构中择优后的结果**（补充材料："we optimize the best flow model for each dataset"），而 "with ResNet/GRU/Coupling Flow" 三行是**固定单一架构**的平均。⇒ **头条数字 0.730 含一个"每数据集模型选择"的 oracle 增益**；单一架构的诚实数字是 0.702–0.708（与 DualDynamics 的 0.708 已基本持平）。引用 0.730 时必须标注这一点。
+> 🔴 **必须写明的口径**：Table 1 的 "FlowPath" 行是**每个数据集在三种流架构中择优后的结果**（补充材料："we optimize the best flow model for each dataset"），而三行 "with ResNet/GRU/Coupling Flow" 是**固定单一架构**的平均。⇒ **头条数字 0.730 含一个"每数据集模型选择"的 oracle 增益**；单一架构的诚实数字是 0.702–0.708（与 DualDynamics 的 0.708 已基本持平）。引用 0.730 时必须标注。
 
 **Table 10/11/12（分域）——三域中 FlowPath 并非全域领先**：
 
@@ -198,7 +195,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 | ECG & EEG（Table 11） | 0.701 | 0.624 | 0.654 | **0.710** | 3.4（DualDynamics 5.2） |
 | Sensor（Table 12） | 0.707 | 0.643 | 0.677 | **0.708** | 4.4（DualDynamics 4.3） |
 
-⇒ **ECG & EEG 域 FlowPath 略低于 DualDynamics（0.701 vs 0.710）；Sensor 域几乎持平（0.707 vs 0.708，秩也略逊 4.4 vs 4.3）。FlowPath 的优势集中在 Motion & HAR 域。** 正文"consistently ranks among the top-performing models"的措辞比"全面最优"更准确。
+⇒ **ECG & EEG 域 FlowPath 略低于 DualDynamics（0.701 vs 0.710）；Sensor 域几乎持平（0.707 vs 0.708，秩也略逊 4.4 vs 4.3）。优势集中在 Motion & HAR 域。** 正文"consistently ranks among the top-performing models"比"全面最优"更准确。
 
 **真实世界数据集一：PAMAP2（HAR，传感器 dropout）**
 
@@ -215,7 +212,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 | 40% | 57.7 ±1.6 | 58.8 ±2.8 | **65.9 ±1.9** | 59.6 ±1.0 | 60.8 ±1.1 |
 | 50% | 51.6 ±1.0 | 50.7 ±2.0 | **57.9 ±0.2** | 54.1 ±1.0 | 54.2 ±3.1 |
 
-- 规律：**缺失越重，可逆流方案优势越大**（50% dropout：ResNet 57.9 vs Spline 51.6，**+6.3 F1**）；而在 0%/10% 轻度缺失时 **MLP 方案反而低于固定样条**（93.9 vs 95.0），说明"无约束学路径"在低缺失下是**净负担**——与本仓"连续时间机制收益归因于不规则/缺失输入"的纪律完全一致。
+- **缺失越重，可逆流方案优势越大**（50% dropout：ResNet 57.9 vs Spline 51.6，**+6.3 F1**）；而在 0%/10% 轻度缺失时 **MLP 方案反而低于固定样条**（93.9 vs 95.0），说明"无约束学路径"在低缺失下是**净负担**——与本仓"连续时间机制收益归因于不规则/缺失输入"的纪律完全一致。
 - **Table 5（全传感器、原始不规则采样）**：FlowPath **Accuracy 94.8±0.2 / Precision 95.8±0.4 / Recall 95.5±0.2 / F1 95.6±0.2**；Neural CDE 94.2/95.2/94.8/95.0；CoFormer 91.2；TITD 90.7；Raindrop 88.5；DGM2-O 82.4；Transformer 83.5；GRU-D 83.3；mTAND 74.6；SeFT 67.1。
 - **Table 6 / 15（传感器 dropout 10%–50%）**：Accuracy FlowPath 86.6 / 77.0 / 67.3 / 58.1 / 52.0 vs Neural CDE 85.8 / 74.4 / 65.5 / 55.8 / 49.9；F1 FlowPath 88.3 / 79.1 / 70.0 / 59.6 / 54.1 vs Neural CDE 87.3 / 76.8 / 67.1 / 57.7 / 51.6。**缺口随 dropout 率单调扩大**（Accuracy 差 +0.8 → +2.6 → +1.8 → +2.3 → +2.1 pt；F1 差 +1.0 → +2.3 → +2.9 → +1.9 → +2.5 pt）。
 - ⚠️ **一处表间不自洽（复算时发现）**：补充材料 Table 15 中 Raindrop 在 0% 缺失档记为 **74.3±3.8 / 75.6±2.1 / 77.9±2.8 / 76.6±2.8**，而正文 Table 5 中 Raindrop 同一指标记为 **88.5±1.5 / 89.9±1.5 / 89.9±0.6 / 89.8±1.0**；Table 15 这组数字与 Table 5 中 **IP-Net 行**（74.3±3.8 / 75.6±2.1 / 77.9±2.8 / 76.6±2.8）**逐位相同** ⇒ 高度疑似补充材料 Table 15 的 Raindrop 0% 单元格被 **IP-Net 行覆盖（copy-paste 错误）**。不影响 FlowPath 自身数字（两表一致），但说明 **补充材料 Table 15 的基线 0% 列不可直接引用**。
@@ -242,20 +239,20 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 ### 5.2 机制分析
 
-**Fig. 1 / Fig. 2（BasicMotions 定性收敛）** 'BasicMotions'（80 样本 / 4 类 / 6 维 / 长度 100），比较 RNN、GRU-Δt、GRU-D、ODE-LSTM、Neural CDE、ANCDE、Neural Flow、FlowPath。**Regular 与 50% Missing 两种设定下，FlowPath 一致取得最低损失、最高准确率，收敛更快更稳**。原文挂钩理论：Thm 2 的适定性贡献训练稳定性，Thm 3 的泛化能力说明强经验性能可迁移到未见测试数据。（Fig. 1/2 只给曲线，**未给具体数值**；BasicMotions 每 0.1 秒采样、持续 10 秒，与 Table 8 记录的长度 100 一致。）
+**Fig. 1 / 2（BasicMotions 定性收敛）** 'BasicMotions'（80 样本 / 4 类 / 6 维 / 长度 100），比较 RNN、GRU-Δt、GRU-D、ODE-LSTM、Neural CDE、ANCDE、Neural Flow、FlowPath。**Regular 与 50% Missing 两种设定下，FlowPath 一致取得最低损失、最高准确率，收敛更快更稳**。原文挂钩理论：Thm 2 的适定性贡献训练稳定性，Thm 3 的泛化能力说明强经验性能可迁移到未见测试数据。（Fig. 1/2 只给曲线，**未给具体数值**。）
 
-**Fig. 3（三种路径构造定性对比，BasicMotions + 50% 缺失）**：(a) 原始稀疏观测；(b) **非可逆 MLP 路径**——"exhibiting a biased curve toward the observed points"，过拟合稀疏点、路径无序；(c) **FlowPath 可逆路径**——更结构化、更稳定的流形。**作者明确声明目标不是重建真实路径**："Our goal is not to reconstruct the exact path but to learn a meaningful continuous representation $\Phi(t)$ for classification."
+**Fig. 3（三种路径构造定性对比，BasicMotions + 50% 缺失）** (a) 原始稀疏观测；(b) **非可逆 MLP 路径**——"exhibiting a biased curve toward the observed points"，过拟合稀疏点、路径无序；(c) **FlowPath 可逆路径**——更结构化、更稳定的流形。**作者明确声明目标不是重建真实路径**："Our goal is not to reconstruct the exact path but to learn a meaningful continuous representation $\Phi(t)$ for classification."
 
-**Fig. 4（相空间投影）**：非对角为相空间轨迹、对角为边缘直方图。稀疏观测（灰）因缺失失去时间连续性；MLP 路径（红）不稳定且偏离原始几何（黑），疑似过拟合观测点；FlowPath（蓝）保持更平滑连贯的轨迹。
+**Fig. 4（相空间投影）** 非对角为相空间轨迹、对角为边缘直方图。稀疏观测（灰）因缺失失去时间连续性；MLP 路径（红）不稳定且偏离原始几何（黑），疑似过拟合观测点；FlowPath（蓝）保持更平滑连贯的轨迹。
 
-**Fig. 5 / Fig. 6 / Fig. 12 / Fig. 13（KDE 分布对齐）**：Fig. 5 为 1D/2D 核密度估计，FlowPath（蓝）在边缘空间与联合空间都比 MLP（红）更贴近原始分布（黑）；Fig. 6 给出 Dim1–Dim2 的 2D KDE 四联图（原始 / 稀疏观测 / MLP / Flow）；Fig. 12/13 为补充材料中 BasicMotions + 50% 缺失的 6 维完整版。⚠️ Fig. 13 原文自陈很克制："**While this does not imply full recovery of the underlying distribution, it indicates that FlowPath better approximates its underlying structure under sparse sampling.**" ⇒ **这是"更好逼近"，不是"恢复"，引用时不要拔高。**
+**Fig. 5 / 6 / 12 / 13（KDE 分布对齐）** Fig. 5 为 1D/2D 核密度估计，FlowPath（蓝）在边缘空间与联合空间都比 MLP（红）更贴近原始分布（黑）；Fig. 6 给出 Dim1–Dim2 的 2D KDE 四联图（原始 / 稀疏观测 / MLP / Flow）；Fig. 12/13 为补充材料中 BasicMotions + 50% 缺失的 6 维完整版。⚠️ Fig. 13 原文自陈很克制："**While this does not imply full recovery of the underlying distribution, it indicates that FlowPath better approximates its underlying structure under sparse sampling.**" ⇒ **这是"更好逼近"，不是"恢复"，引用时不要拔高。**
 
-**Fig. 7（性能–计算量权衡）**：横轴 $\log_{10}$(参数量) 约 3.5–5.5（约 $3\times10^3$–$3\times10^5$ 参数），纵轴准确率；对比 Neural CDE、Neural CDE + MLP、FlowPath(ResNet/GRU/Coupling)。结论："FlowPath variants consistently outperform the Neural CDE baseline **at matched parameter counts**, with performance gaps widening under higher missingness." ⚠️ **具体参数量与准确率数值未给表格（只有图），不可引用具体数字**；论文亦未报告训练时间 / 显存占用。
+**Fig. 7（性能–计算量权衡）** 横轴 $\log_{10}$(参数量) 约 3.5–5.5（约 $3\times10^3$–$3\times10^5$ 参数），纵轴准确率；对比 Neural CDE、Neural CDE + MLP、FlowPath(ResNet/GRU/Coupling)。结论："FlowPath variants consistently outperform the Neural CDE baseline **at matched parameter counts**, with performance gaps widening under higher missingness." ⚠️ **具体参数量与准确率数值未给表格（只有图），不可引用具体数字**；论文亦未报告训练时间 / 显存占用。
 
 ### 5.3 贡献清单
 
-1. **把"控制路径几何"从固定先验提升为可学习对象**，并用**可逆性（微分同胚）作为结构约束**——这是核心方法论贡献，也是与 EXIT/LEAP/ANCDE 等"无约束学路径"路线的分界线。
-2. **给出三条配套理论**：概率密度保持（Thm 1，Liouville 展开 + 散度有界性）、解的存在唯一性（Thm 2，Picard–Lindelöf）、以及带 Rademacher 复杂度推导的**泛化界**（Thm 3），并论证 FlowPath 具备万能逼近性。
+1. **把"控制路径几何"从固定先验提升为可学习对象**，并用**可逆性（微分同胚）作为结构约束**——核心方法论贡献，也是与 EXIT/LEAP/ANCDE 等"无约束学路径"路线的分界线。
+2. **给出三条配套理论**：概率密度保持（Thm 1）、解的存在唯一性（Thm 2）、以及带 Rademacher 复杂度推导的**泛化界**（Thm 3），并论证万能逼近性。
 3. **一套干净的"路径构造方式"消融范式**：固定样条 → 非可逆 MLP 学路径 → 可逆流学路径（Table 3），并给出**同参数量下的性能–计算量权衡**（Fig. 7）与三种流架构横向对照。
 4. **在 18 个基准数据集 + PAMAP2 + PhysioNet Sepsis 上给出带 Wilcoxon 符号秩 + Holm-Bonferroni 校正的统计证据**，并展示**收益随缺失率单调放大**（18 数据集：+0.7 → +2.3 → +3.5 → +2.1 pt vs DualDynamics；PAMAP2 F1：+6.3 pt @50% 传感器 dropout）。
 
@@ -265,26 +262,24 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 ### 6.1 作者自陈局限
 
-论文**未设独立的 Limitations 章节**；自陈局限集中于 **Conclusion 段最后一段**（原文两句话）：
-
-1. **额外参数开销**："its use of invertible flows introduces additional parameters. Exploring more efficient architectures could reduce this overhead."
-2. **任务范围仅限分类**："our evaluation also focuses on classification, and the performance of FlowPath on tasks such as **forecasting and generative modeling remains an important area for future investigation**."
+论文**未设独立的 Limitations 章节**；自陈局限集中于 **Conclusion 段最后一段**（原文两句话）：① **额外参数开销**——"its use of invertible flows introduces additional parameters. Exploring more efficient architectures could reduce this overhead."；② **任务范围仅限分类**——"our evaluation also focuses on classification, and the performance of FlowPath on tasks such as **forecasting and generative modeling remains an important area for future investigation**."
 
 （补充材料《Perspectives on NDEs' Robustness and Manifold Learning》另有**方法论层面的自我定位**：FlowPath **不约束**向量场 $f$，而是通过约束控制路径 $\Phi$ 获得鲁棒性——"regularizes the system by ensuring the data manifold that drives the dynamics is well-behaved, rather than by limiting the flexibility of the dynamics that evolve upon it"；并明确与 Neural Manifold ODE（Lou 2020）、Riemannian Flow（Mathieu & Nickel 2020）、Metric Flow Matching（Chen & Lipman 2024 / Kapuśniak 2024）的区别是"**更模块化**：学出来的流形只用来定义控制路径，动力学本身仍在 NDE 的环境空间里演化"。）
 
 ### 6.2 隐含局限（本仓视角，非论文主张）
 
-1. 🔴 **头条 FlowPath 数字含"每数据集流架构择优"**（§5.1）：Table 1 的 0.730 是三种流在每个数据集上择优后的结果；单一架构诚实区间 0.702（GRU）–0.708（Coupling）。
+1. 🔴 **头条 FlowPath 数字含"每数据集流架构择优"**：Table 1 的 0.730 是三种流在每个数据集上择优后的结果；单一架构诚实区间 0.702（GRU）–0.708（Coupling）。
 2. 🔴 **对最强基线 DualDynamics 的统计显著性只在汇总口径成立**（Table 13）：四个单缺失档位均未过 Holm-Bonferroni 校正后的 $p<0.05$。
 3. 🔴 **并非全域领先**：ECG & EEG 域平均准确率略低于 DualDynamics（0.701 vs 0.710），Sensor 域基本持平（0.707 vs 0.708）。
 4. 🔴 **PhysioNet Sepsis 的"最高 AUROC"只在 With OI 设定成立**；Without OI 下 FlowPath 三个变体全部低于 GSDE / LNSDE / LSDE / DualDynamics。
 5. **"Regular" ≠ "等间隔规则采样"**：论文的 Regular 指"**未人为注入缺失**的原始 UEA&UCR 数据"，这些数据集本身时间戳并非严格等距，且全部序列被**统一缩放到最长长度**。⇒ 论文并未提供"等间隔规则输入"这一本仓最关心的对照档位，**无法据此判断"连续时间在规则输入上收益≈0"这一命题**。
-6. **超参固定协议的双刃**：超参只在原始数据上调好后套用到缺失场景（论文明确说明），保证口径一致，但意味着**缺失场景数字不是各档位最优**；每个数据集各方法各调一遍超参（用 Ray），**总计算预算很大**，但论文**未报告总训练时长 / 显存 / 碳耗**。
+6. **超参固定协议的双刃**：超参只在原始数据上调好后套用到缺失场景，保证口径一致，但意味着**缺失场景数字不是各档位最优**；每个数据集各方法各调一遍超参（用 Ray），**总计算预算很大**，但论文**未报告总训练时长 / 显存 / 碳耗**。
 7. **路径学习的信用分配未被分离**：FlowPath 同时训练 $\theta_f$ 与 $\theta_F$，但**没有做"冻结路径 / 冻结动力学"的正交消融**——Table 3 只对比路径的三种来源，无法回答"是路径学得更好，还是联合训练带来额外自由度/正则化效应"。这是本仓做该方向实验时**必须补上的对照**。
 8. **机制论证停留在定性可视化**：Fig. 3–6 / 12–13 全是图，**没有量化指标**（如 Wasserstein 距离、JSD、相空间 Hausdorff 距离、路径曲率/总变差的统计检验）。"可逆路径几何更接近真实流形"这一核心主张**在本文中没有定量证据**。
 9. **零液态基线**（再次强调）：全文无 LTC / CfC / NCP 对照 ⇒ 本篇**不能**用于任何"LNN 家族优势"的论证。
 10. **补充材料 Table 15 的 Raindrop 0% 单元格疑似 copy-paste 自 IP-Net 行**（§5.1），补充材料表格整体可靠性需打折。
 11. **数据集规模小、部分极小**：StandWalkJump 仅 **27 个样本 / 3 类 / 长度 2500**，ToeSegmentation1 268 样本 —— 如此小的数据集上做 70/15/15 切分 + 5 次迭代，**单次样本抖动量级不可忽略**，这也正是必须用逐数据集 Wilcoxon 检验的原因。
+12. 🔴 **头条数字自身存在一个未解释的反常**：FlowPath 的 "30% Missing" 准确率 **0.743 反而高于 "Regular" 的 0.731**（Table 1 / Table 3 / Table 9 三表一致）；在 Table 10 的 Motion & HAR 域中更明显（**0.770 → 0.799**）。而同表的 Neural CDE 基线是**单调下降**（全体 0.681 → 0.672；Motion&HAR 0.751 → 0.728），DualDynamics 也是下降（0.724 → 0.720）⇒ **该反常是 FlowPath 独有的，不是评测管线的普遍现象**。论文**全文未做任何归因**。合理猜测是：注入缺失相当于一种**数据增广/正则**，抑制了对原始采样模式的过拟合；也可能与"全部序列统一缩放到最长长度"后的补齐策略有关。**引用时必须照抄这一点**：不得把 "30% > Regular" 读成"缺失数据反而更好"，更不得把它当作"不规则采样有利"的独立证据 —— 原文没有做任何归因实验，也没有对应的消融。
 
 ### 6.3 未来方向
 
@@ -300,7 +295,7 @@ $\alpha$ 依赖 $\ell$（损失 Lipschitz）、$L_f$、$M_\Phi$。证明链：$\
 
 **先说不能做的**：不能把 FlowPath 直接当"LNN 变体"引入本仓变体库——它是 Neural CDE + Neural Flow 的组合，与本仓 CfC/LTC 谱系**不同族**（§3.5）。若在 `variants.py` 里放一个 `FlowPathCDE` 类并计入"液态变体"目录，会直接违反本仓"家族区分"纪律。
 
-**真正可做的、有价值的两条**：
+**真正可做的两条**：
 
 1. **`LearnablePathCfCCell`（方法论移植，🔴 本仓至今空白的维度）**：本仓 `lnn/core/variants.py` 全部 14 个变体（`StrictCfC*` / `HybridCfC*` / `CTLTCCell` / `LiquidS4*` / `LRCCell` / `CfCDT*` / `EulerLTCDT*`）**至今全部是逐元素（element-wise）指数形式**：$\text{decay}=\exp(-\Delta t\cdot\text{gate}\cdot\text{softplus}(\tau))$，**没有通道耦合维度、没有矩阵指数、没有可逆流**（610 行 `variants.py` 中可逆/矩阵类操作缺席）。FlowPath 提示的正是：**除"时间常数 $\tau$ 可学"（LTC/CfC 路线）和"$\Delta t$ 可学"（$\Delta t$ 变体路线）之外，还有第三个正交维度——"驱动信号的几何"可学**。在 CfC 上对应的具体形式是：**用可逆流（或其简化版，如逐通道仿射耦合 Coupling）替换"线性插值出的隐状态轨迹"，让插值器本身被学习**，并加"Jacobian 可逆"结构约束。工程上可先用 **Coupling Flow 最小形态**（两段拆分 + 一段可逆仿射）起步，参数增量小、Jacobian 有闭式。
 2. **`PathGeometryAblation` 消融骨架（非变体，是 bench 侧资产）**：见 7.3。
